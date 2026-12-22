@@ -33,8 +33,11 @@
     export SCCACHE_CACHE_SIZE="10G"
     export SCCACHE_BASEDIRS="$PWD"
     export RUSTC_WRAPPER="sccache"
-    mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR"
-    echo "grater devshell ready — target: $CARGO_TARGET_DIR | cache: $SCCACHE_DIR"
+    # Keep temp files in-project: avoids stale /tmp/nix-shell-* TMPDIR baked into
+    # devenv's cached shell when entering via nix-shell.
+    export TMPDIR="$PWD/target/test-tmp"
+    mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR" "$TMPDIR"
+    echo "grater devshell ready — target: $CARGO_TARGET_DIR | cache: $SCCACHE_DIR | tmp: $TMPDIR"
   '';
 
   scripts = {
