@@ -21,11 +21,9 @@
     pkgs.yamllint
     pkgs.markdownlint-cli2
     pkgs.lefthook
-    pkgs.prettier
     pkgs.ruff
+    pkgs.shellcheck
     pkgs.python3Packages.pyyaml
-    pkgs.python3Packages.pydantic
-    pkgs.python3Packages.pillow
   ];
 
   enterShell = ''

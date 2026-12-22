@@ -6,7 +6,9 @@
 - **Flutter on demand:** `tools/with-flutter.sh "<command>"` or `comma flutter`. Flutter is excluded from the default devshell because nixpkgs' Flutter wrapper downloads Android SDK artifacts during evaluation (slow, unreliable cache).
 - **Never build grater's Rust crates in nix-store.** `CARGO_TARGET_DIR=$PWD/target` and `SCCACHE_DIR=$PWD/.sccache` are forced inside this project directory. Only prebuilt nixpkgs derivations enter nix-store.
 - Interactive alternative: `comma <command>` (opens an interactive picker; requires a TTY).
-- Lightweight fallback without devenv: `tools/with-toolchain.sh "<command>"` (prebuilt Rust + Python binaries only).
+- Lightweight fallback without devenv: `tools/with-toolchain.sh "<command>"` (prebuilt Rust + Python + lint binaries).
+- Non-interactive shells where `devenv` isn't on `PATH` can use the already-materialized local profile: `PATH="$PWD/.devenv/profile/bin:$PATH"`.
+- Keep even test temp files inside the repo by setting `TMPDIR="$PWD/target/test-tmp"` (both test suites use RAII cleanup guards).
 
 ## Bootstrap
 
@@ -75,6 +77,10 @@ python3 tools/check_content.py --db out/content.db
 ## Fixture caution
 
 `gate-pyq/` is gitignored and **not recoverable from this repo**. Never run `git clean -fdx` in this directory — it deletes ignored files including the entire upstream corpus (122 MB of crops + 14.7 MB JSON). Use `git clean -fd` (without `-x`) instead.
+
+- `python3 tools/grater.py check` verifies the local repo including `gate-pyq/data/questions.json`; pass `--allow-missing-corpus` in CI (where `gate-pyq/` is gitignored).
+- `python3 tools/grater.py test` supports `--rust-only` and skips Flutter automatically if `flutter` is not on `PATH`.
+- `cargo-deny` and `cargo-audit` are available in the devshell (`make deny`, `make audit`); `prettier`, `pydantic`, and `pillow` were trimmed as unused.
 
 ## Daily loop (T8 onward)
 

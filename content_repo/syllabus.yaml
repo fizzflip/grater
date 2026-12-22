@@ -1,85 +1,85 @@
 # content_repo/syllabus.yaml
-# GATE CS 2027 knowledge-graph DAG (54 leaf nodes).
+# GATE CS 2027 knowledge-graph DAG (54 active + 2 deprecated leaf nodes).
 # Weights represent historical expected marks (total = 100.0: 15 GA + 13 EM + 72 Core CS).
-# Source: Gemini - GATE 2027 App Design.md, section 4.2.
+# Source: docs/reference/design-blueprint.md, section 4.2.
 version: "2027.1"
 paper: "CS"
 
 topics:
   # --- GENERAL APTITUDE (15.0) ---
-  - { id: ga.verbal,        domain: ga,   weight: 4.5, mins: 30, prereqs: [] }
-  - { id: ga.quant,         domain: ga,   weight: 5.5, mins: 45, prereqs: [] }
-  - { id: ga.analytical,    domain: ga,   weight: 3.0, mins: 30, prereqs: [ga.quant] }
-  - { id: ga.spatial,       domain: ga,   weight: 2.0, mins: 25, prereqs: [] }
+  - { id: ga.verbal,        domain: ga,  title: "Verbal Aptitude",              weight: 4.5, mins: 30, prereqs: [] }
+  - { id: ga.quant,         domain: ga,  title: "Quantitative Aptitude",        weight: 5.5, mins: 45, prereqs: [] }
+  - { id: ga.analytical,    domain: ga,  title: "Analytical Aptitude",          weight: 3.0, mins: 30, prereqs: [ga.quant] }
+  - { id: ga.spatial,       domain: ga,  title: "Spatial Aptitude",             weight: 2.0, mins: 25, prereqs: [] }
 
   # --- SECTION 1: ENGINEERING MATHEMATICS (13.0) ---
-  - { id: em.logic,         domain: em,   weight: 2.0, mins: 45, prereqs: [] }
-  - { id: em.sets_rel_lat,  domain: em,   weight: 1.5, mins: 45, prereqs: [em.logic] }
-  - { id: em.groups,        domain: em,   weight: 1.0, mins: 40, prereqs: [em.sets_rel_lat] }
-  - { id: em.graphs,        domain: em,   weight: 1.5, mins: 45, prereqs: [em.sets_rel_lat] }
-  - { id: em.combinatorics, domain: em,   weight: 1.5, mins: 50, prereqs: [em.sets_rel_lat] }
-  - { id: em.lin_alg,       domain: em,   weight: 2.5, mins: 60, prereqs: [] }
-  - { id: em.calculus,      domain: em,   weight: 1.5, mins: 45, prereqs: [] }
-  - { id: em.prob_stats,    domain: em,   weight: 1.5, mins: 50, prereqs: [em.combinatorics, em.calculus] }
+  - { id: em.logic,         domain: em,  title: "Propositional & FOL Logic",    weight: 2.0, mins: 45, prereqs: [] }
+  - { id: em.sets_rel_lat,  domain: em,  title: "Sets, Relations & Lattices",   weight: 1.5, mins: 45, prereqs: [em.logic] }
+  - { id: em.groups,        domain: em,  title: "Groups & Algebraic Structures", weight: 1.0, mins: 40, prereqs: [em.sets_rel_lat] }
+  - { id: em.graphs,        domain: em,  title: "Graph Theory",                 weight: 1.5, mins: 45, prereqs: [em.sets_rel_lat] }
+  - { id: em.combinatorics, domain: em,  title: "Combinatorics & Recurrences",  weight: 1.5, mins: 50, prereqs: [em.sets_rel_lat] }
+  - { id: em.lin_alg,       domain: em,  title: "Linear Algebra",               weight: 2.5, mins: 60, prereqs: [] }
+  - { id: em.calculus,      domain: em,  title: "Calculus",                     weight: 1.5, mins: 45, prereqs: [] }
+  - { id: em.prob_stats,    domain: em,  title: "Probability & Statistics",     weight: 1.5, mins: 50, prereqs: [em.combinatorics, em.calculus] }
 
   # --- SECTION 2: DIGITAL LOGIC (5.5) ---
-  - { id: dl.boolean_kmap,  domain: dl,   weight: 2.0, mins: 40, prereqs: [em.logic] }
-  - { id: dl.combinational, domain: dl,   weight: 1.5, mins: 45, prereqs: [dl.boolean_kmap] }
-  - { id: dl.sequential,    domain: dl,   weight: 1.0, mins: 50, prereqs: [dl.combinational] }
-  - { id: dl.num_rep,       domain: dl,   weight: 1.0, mins: 40, prereqs: [] }
+  - { id: dl.boolean_kmap,  domain: dl,  title: "Boolean Algebra & K-Maps",     weight: 2.0, mins: 40, prereqs: [em.logic] }
+  - { id: dl.combinational, domain: dl,  title: "Combinational Circuits",       weight: 1.5, mins: 45, prereqs: [dl.boolean_kmap] }
+  - { id: dl.sequential,    domain: dl,  title: "Sequential Circuits & FSMs",   weight: 1.0, mins: 50, prereqs: [dl.combinational] }
+  - { id: dl.num_rep,       domain: dl,  title: "Number Representation",        weight: 1.0, mins: 40, prereqs: [] }
 
   # --- SECTION 3: COA (8.5) ---
-  - { id: coa.isa_addr,     domain: coa,  weight: 1.5, mins: 45, prereqs: [dl.num_rep] }
-  - { id: coa.alu_ctrl,     domain: coa,  weight: 1.5, mins: 45, prereqs: [dl.combinational, dl.sequential, coa.isa_addr] }
-  - { id: coa.cache_mem,    domain: coa,  weight: 3.0, mins: 60, prereqs: [dl.num_rep, coa.isa_addr] }
-  - { id: coa.io_dma,       domain: coa,  weight: 0.5, mins: 30, prereqs: [coa.isa_addr] }
-  - { id: coa.pipelining,   domain: coa,  weight: 2.0, mins: 55, prereqs: [coa.alu_ctrl] }
-  - { id: coa.mag_disk,     domain: coa,  weight: 0.0, mins: 15, prereqs: [], deprecated_2027: true }
+  - { id: coa.isa_addr,     domain: coa, title: "Instructions & Addressing",    weight: 1.5, mins: 45, prereqs: [dl.num_rep] }
+  - { id: coa.alu_ctrl,     domain: coa, title: "ALU & Control Unit",           weight: 1.5, mins: 45, prereqs: [dl.combinational, dl.sequential, coa.isa_addr] }
+  - { id: coa.cache_mem,    domain: coa, title: "Cache & Memory Hierarchy",     weight: 3.0, mins: 60, prereqs: [dl.num_rep, coa.isa_addr] }
+  - { id: coa.io_dma,       domain: coa, title: "I/O Interface & DMA",          weight: 0.5, mins: 30, prereqs: [coa.isa_addr] }
+  - { id: coa.pipelining,   domain: coa, title: "Instruction Pipelining",       weight: 2.0, mins: 55, prereqs: [coa.alu_ctrl] }
+  - { id: coa.mag_disk,     domain: coa, title: "Magnetic Disks (Deprecated)",  weight: 0.0, mins: 15, prereqs: [], deprecated_2027: true }
 
   # --- SECTION 4: PROGRAMMING & DATA STRUCTURES (10.5) ---
-  - { id: pds.c_pointers,   domain: pds,  weight: 3.5, mins: 60, prereqs: [dl.num_rep] }
-  - { id: pds.recursion,    domain: pds,  weight: 2.0, mins: 45, prereqs: [pds.c_pointers] }
-  - { id: pds.linear_ds,    domain: pds,  weight: 1.5, mins: 40, prereqs: [pds.c_pointers] }
-  - { id: pds.trees_bst,    domain: pds,  weight: 2.5, mins: 55, prereqs: [pds.recursion, pds.linear_ds] }
-  - { id: pds.heaps_graphs, domain: pds,  weight: 1.0, mins: 40, prereqs: [pds.trees_bst, em.graphs] }
+  - { id: pds.c_pointers,   domain: pds, title: "C Programming & Pointers",     weight: 3.5, mins: 60, prereqs: [dl.num_rep] }
+  - { id: pds.recursion,    domain: pds, title: "Recursion",                    weight: 2.0, mins: 45, prereqs: [pds.c_pointers] }
+  - { id: pds.linear_ds,    domain: pds, title: "Arrays, Lists, Stacks & Queues", weight: 1.5, mins: 40, prereqs: [pds.c_pointers] }
+  - { id: pds.trees_bst,    domain: pds, title: "Binary Trees & BSTs",          weight: 2.5, mins: 55, prereqs: [pds.recursion, pds.linear_ds] }
+  - { id: pds.heaps_graphs, domain: pds, title: "Binary Heaps & Graph DS",      weight: 1.0, mins: 40, prereqs: [pds.trees_bst, em.graphs] }
 
   # --- SECTION 5: ALGORITHMS (8.5) ---
-  - { id: alg.asymptotics,  domain: alg,  weight: 2.0, mins: 45, prereqs: [em.combinatorics, pds.recursion] }
-  - { id: alg.sort_hash,    domain: alg,  weight: 2.0, mins: 45, prereqs: [alg.asymptotics, pds.heaps_graphs] }
-  - { id: alg.greedy_dc,    domain: alg,  weight: 2.0, mins: 55, prereqs: [alg.asymptotics] }
-  - { id: alg.dp,           domain: alg,  weight: 1.0, mins: 60, prereqs: [pds.recursion, alg.asymptotics] }
-  - { id: alg.graph_algs,   domain: alg,  weight: 1.5, mins: 50, prereqs: [pds.heaps_graphs, alg.greedy_dc] }
+  - { id: alg.asymptotics,  domain: alg, title: "Asymptotic Analysis",          weight: 2.0, mins: 45, prereqs: [em.combinatorics, pds.recursion] }
+  - { id: alg.sort_hash,    domain: alg, title: "Sorting, Searching & Hashing", weight: 2.0, mins: 45, prereqs: [alg.asymptotics, pds.heaps_graphs] }
+  - { id: alg.greedy_dc,    domain: alg, title: "Greedy & Divide-and-Conquer",  weight: 2.0, mins: 55, prereqs: [alg.asymptotics] }
+  - { id: alg.dp,           domain: alg, title: "Dynamic Programming",          weight: 1.0, mins: 60, prereqs: [pds.recursion, alg.asymptotics] }
+  - { id: alg.graph_algs,   domain: alg, title: "Graph Algorithms",             weight: 1.5, mins: 50, prereqs: [pds.heaps_graphs, alg.greedy_dc] }
 
   # --- SECTION 6: THEORY OF COMPUTATION (8.5) ---
-  - { id: toc.reg_fa,       domain: toc,  weight: 3.0, mins: 55, prereqs: [em.sets_rel_lat] }
-  - { id: toc.cfg_pda,      domain: toc,  weight: 2.5, mins: 55, prereqs: [toc.reg_fa] }
-  - { id: toc.pumping_clos, domain: toc,  weight: 1.5, mins: 45, prereqs: [toc.reg_fa, toc.cfg_pda] }
-  - { id: toc.tm_undecid,   domain: toc,  weight: 1.5, mins: 50, prereqs: [toc.cfg_pda, em.logic] }
+  - { id: toc.reg_fa,       domain: toc, title: "Regular Languages & FA",       weight: 3.0, mins: 55, prereqs: [em.sets_rel_lat] }
+  - { id: toc.cfg_pda,      domain: toc, title: "CFGs & Pushdown Automata",     weight: 2.5, mins: 55, prereqs: [toc.reg_fa] }
+  - { id: toc.pumping_clos, domain: toc, title: "Pumping Lemma & Closure",      weight: 1.5, mins: 45, prereqs: [toc.reg_fa, toc.cfg_pda] }
+  - { id: toc.tm_undecid,   domain: toc, title: "Turing Machines & Undecidability", weight: 1.5, mins: 50, prereqs: [toc.cfg_pda, em.logic] }
 
   # --- SECTION 7: COMPILER DESIGN (5.0) ---
-  - { id: cd.lex_parse,     domain: cd,   weight: 2.5, mins: 60, prereqs: [toc.reg_fa, toc.cfg_pda] }
-  - { id: cd.sdt_runtime,   domain: cd,   weight: 1.0, mins: 45, prereqs: [cd.lex_parse, pds.c_pointers] }
-  - { id: cd.icg_opt_dfa,   domain: cd,   weight: 1.5, mins: 50, prereqs: [cd.sdt_runtime, em.sets_rel_lat] }
+  - { id: cd.lex_parse,     domain: cd,  title: "Lexical Analysis & Parsing",   weight: 2.5, mins: 60, prereqs: [toc.reg_fa, toc.cfg_pda] }
+  - { id: cd.sdt_runtime,   domain: cd,  title: "SDT & Runtime Environments",   weight: 1.0, mins: 45, prereqs: [cd.lex_parse, pds.c_pointers] }
+  - { id: cd.icg_opt_dfa,   domain: cd,  title: "IR, Optimization & Data-Flow", weight: 1.5, mins: 50, prereqs: [cd.sdt_runtime, em.sets_rel_lat] }
 
   # --- SECTION 8: OPERATING SYSTEMS (9.5) ---
-  - { id: os.proc_threads,  domain: os,   weight: 1.5, mins: 40, prereqs: [coa.isa_addr, pds.c_pointers] }
-  - { id: os.sync_ipc,      domain: os,   weight: 2.5, mins: 60, prereqs: [os.proc_threads] }
-  - { id: os.deadlock,      domain: os,   weight: 1.0, mins: 35, prereqs: [os.sync_ipc] }
-  - { id: os.scheduling,    domain: os,   weight: 1.5, mins: 40, prereqs: [os.proc_threads] }
-  - { id: os.virt_mem,      domain: os,   weight: 2.5, mins: 60, prereqs: [coa.cache_mem, os.proc_threads] }
-  - { id: os.file_sys,      domain: os,   weight: 0.5, mins: 30, prereqs: [os.virt_mem] }
+  - { id: os.proc_threads,  domain: os,  title: "Processes & Threads",          weight: 1.5, mins: 40, prereqs: [coa.isa_addr, pds.c_pointers] }
+  - { id: os.sync_ipc,      domain: os,  title: "Synchronization & IPC",        weight: 2.5, mins: 60, prereqs: [os.proc_threads] }
+  - { id: os.deadlock,      domain: os,  title: "Deadlocks",                    weight: 1.0, mins: 35, prereqs: [os.sync_ipc] }
+  - { id: os.scheduling,    domain: os,  title: "CPU Scheduling",               weight: 1.5, mins: 40, prereqs: [os.proc_threads] }
+  - { id: os.virt_mem,      domain: os,  title: "Memory Mgmt & Virtual Memory", weight: 2.5, mins: 60, prereqs: [coa.cache_mem, os.proc_threads] }
+  - { id: os.file_sys,      domain: os,  title: "File Systems",                 weight: 0.5, mins: 30, prereqs: [os.virt_mem] }
 
   # --- SECTION 9: DATABASES (8.0) ---
-  - { id: db.er_rel_alg,    domain: db,   weight: 2.0, mins: 45, prereqs: [em.sets_rel_lat, em.logic] }
-  - { id: db.sql,           domain: db,   weight: 1.5, mins: 45, prereqs: [db.er_rel_alg] }
-  - { id: db.norm_fd,       domain: db,   weight: 2.0, mins: 50, prereqs: [db.er_rel_alg] }
-  - { id: db.indexing,      domain: db,   weight: 1.0, mins: 45, prereqs: [pds.trees_bst] }
-  - { id: db.txn_conc,      domain: db,   weight: 1.5, mins: 55, prereqs: [os.sync_ipc, db.er_rel_alg] }
+  - { id: db.er_rel_alg,    domain: db,  title: "ER Model & Relational Algebra", weight: 2.0, mins: 45, prereqs: [em.sets_rel_lat, em.logic] }
+  - { id: db.sql,           domain: db,  title: "SQL",                          weight: 1.5, mins: 45, prereqs: [db.er_rel_alg] }
+  - { id: db.norm_fd,       domain: db,  title: "FDs & Normalization",          weight: 2.0, mins: 50, prereqs: [db.er_rel_alg] }
+  - { id: db.indexing,      domain: db,  title: "File Org & Indexing (B/B+)",   weight: 1.0, mins: 45, prereqs: [pds.trees_bst] }
+  - { id: db.txn_conc,      domain: db,  title: "Transactions & Concurrency",   weight: 1.5, mins: 55, prereqs: [os.sync_ipc, db.er_rel_alg] }
 
   # --- SECTION 10: COMPUTER NETWORKS (8.0) ---
-  - { id: cn.dll_mac,       domain: cn,   weight: 2.0, mins: 50, prereqs: [dl.boolean_kmap] }
-  - { id: cn.routing,       domain: cn,   weight: 1.5, mins: 45, prereqs: [alg.graph_algs] }
-  - { id: cn.ipv4_cidr_nat, domain: cn,   weight: 2.0, mins: 50, prereqs: [dl.num_rep] }
-  - { id: cn.tcp_sockets,   domain: cn,   weight: 2.0, mins: 55, prereqs: [cn.dll_mac, cn.ipv4_cidr_nat] }
-  - { id: cn.dns_http,      domain: cn,   weight: 0.5, mins: 25, prereqs: [cn.tcp_sockets] }
-  - { id: cn.legacy_proto,  domain: cn,   weight: 0.0, mins: 15, prereqs: [], deprecated_2027: true }
+  - { id: cn.dll_mac,       domain: cn,  title: "Data Link, Error & MAC",       weight: 2.0, mins: 50, prereqs: [dl.boolean_kmap] }
+  - { id: cn.routing,       domain: cn,  title: "Routing Protocols",            weight: 1.5, mins: 45, prereqs: [alg.graph_algs] }
+  - { id: cn.ipv4_cidr_nat, domain: cn,  title: "IPv4, CIDR & NAT",             weight: 2.0, mins: 50, prereqs: [dl.num_rep] }
+  - { id: cn.tcp_sockets,   domain: cn,  title: "TCP, Congestion & Sockets",    weight: 2.0, mins: 55, prereqs: [cn.dll_mac, cn.ipv4_cidr_nat] }
+  - { id: cn.dns_http,      domain: cn,  title: "Application Layer (DNS/HTTP)", weight: 0.5, mins: 25, prereqs: [cn.tcp_sockets] }
+  - { id: cn.legacy_proto,  domain: cn,  title: "Legacy Protocols (Deprecated)", weight: 0.0, mins: 15, prereqs: [], deprecated_2027: true }

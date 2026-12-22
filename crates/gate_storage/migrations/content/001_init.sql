@@ -56,7 +56,8 @@ CREATE TABLE questions (
 CREATE TABLE assets (
   asset_id        TEXT PRIMARY KEY, -- sha256 hex
   mime_type       TEXT NOT NULL,
-  zstd_bytes      BLOB NOT NULL
+  encoding        TEXT NOT NULL CHECK (encoding IN ('raw','zstd')),
+  data            BLOB NOT NULL
 );
 
 CREATE VIRTUAL TABLE search_fts USING fts5(

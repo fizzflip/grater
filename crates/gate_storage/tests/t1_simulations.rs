@@ -198,6 +198,9 @@ fn parse_syllabus_yaml(path: &Path) -> Vec<SyllabusNode> {
             let (val, consumed) = if after.starts_with('[') {
                 let end = after.find(']').unwrap();
                 (&after[1..end], chunk.len() - after.len() + end + 1)
+            } else if let Some(unquoted) = after.strip_prefix('"') {
+                let end = unquoted.find('"').unwrap();
+                (&unquoted[..end], chunk.len() - after.len() + end + 2)
             } else if let Some(comma) = after.find(',') {
                 (after[..comma].trim(), chunk.len() - after.len() + comma + 1)
             } else {
@@ -689,25 +692,73 @@ fn sim_upstream_corpus_content_db_dry_run() {
     let subject_defaults = load_subject_defaults(&root.join("content_repo/topic_aliases.yaml"));
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(&q_path).unwrap()).unwrap();
+    let topics_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("gate-pyq/data/topics.json")).unwrap(),
+    )
+    .unwrap();
+    let syl_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("gate-pyq/data/syllabus.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(rows.len(), 3406);
+
+    let mut q_topic_slug: HashMap<String, (String, String)> = HashMap::new();
+    for (subj, blob) in topics_json.as_object().unwrap() {
+        if let Some(assign) = blob.get("assign").and_then(|v| v.as_object()) {
+            for (qid, slug) in assign {
+                q_topic_slug.insert(
+                    qid.clone(),
+                    (subj.clone(), slug.as_str().unwrap().to_string()),
+                );
+            }
+        }
+    }
+    let mut topic_nl: HashSet<(String, String)> = HashSet::new();
+    for (subj, slugs) in syl_json["not_listed"].as_object().unwrap() {
+        for slug in slugs.as_object().unwrap().keys() {
+            topic_nl.insert((subj.clone(), slug.clone()));
+        }
+    }
+    let q_nl: HashSet<String> = syl_json["questions"]["not_listed"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    let q_listed: HashSet<String> = syl_json["questions"]["listed"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
 
     let dir = TempDirGuard::new("corpus_dry_run");
     let content = dir.path().join("content.db");
     let conn = StorageEngine::create_content_db(&content).unwrap();
     populate_syllabus(&conn, &nodes);
 
-    let (mut inserted, mut mta_count, mut unmatched_discrepancy, mut matched_total) =
+    let (mut inserted, mut mta_count, mut matched_total, mut excluded_total) =
         (0usize, 0usize, 0usize, 0usize);
-    let (mut matched_excl, mut matched_with_disc, mut matched_mta, mut matched_2020_2026) =
+    let (mut clean_official, mut clean_2020_2026, mut matched_2020_2026) = (0usize, 0usize, 0usize);
+    let (mut matched_excl, mut matched_with_disc, mut matched_mta, mut disc_official) =
         (0usize, 0usize, 0usize, 0usize);
 
     let tx = conn.unchecked_transaction().unwrap();
     for row in &rows {
+        let qid = row["question_id"].as_str().unwrap();
+        let (real_subj, slug) = q_topic_slug
+            .get(qid)
+            .unwrap_or_else(|| panic!("missing topics.json assignment for {qid}"));
+        let is_excluded = (q_nl.contains(qid)
+            || topic_nl.contains(&(real_subj.clone(), slug.clone())))
+            && !q_listed.contains(qid);
+        if is_excluded {
+            excluded_total += 1;
+        }
         let status = row
             .get("verification_status")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let subject = row.get("subject").and_then(|v| v.as_str()).unwrap_or("");
         let has_disc = row
             .get("discrepancy_ids")
             .and_then(|v| v.as_array())
@@ -716,10 +767,15 @@ fn sim_upstream_corpus_content_db_dry_run() {
             continue;
         };
 
+        let paper = row.get("paper_id").and_then(|v| v.as_str()).unwrap_or("");
+        let is_2020_2026 = (2020..=2026).any(|y| paper.contains(&format!("CS-{y}")));
         let is_matched = status == "official_key_matched";
         if is_matched {
             matched_total += 1;
-            if subject == "excluded" {
+            if is_2020_2026 {
+                matched_2020_2026 += 1;
+            }
+            if is_excluded {
                 matched_excl += 1;
             }
             if has_disc {
@@ -727,10 +783,6 @@ fn sim_upstream_corpus_content_db_dry_run() {
             }
             if is_mta(ans) {
                 matched_mta += 1;
-            }
-            let paper = row.get("paper_id").and_then(|v| v.as_str()).unwrap_or("");
-            if (2020..=2026).any(|y| paper.contains(&format!("CS-{y}"))) {
-                matched_2020_2026 += 1;
             }
         }
         if is_mta(ans) {
@@ -746,16 +798,19 @@ fn sim_upstream_corpus_content_db_dry_run() {
         let spec: AnswerSpec = parse_official_answer(qt, ans).unwrap();
         let marks = row.get("marks").and_then(|v| v.as_i64()).unwrap();
         assert!(marks == 1 || marks == 2);
-        let qid = row["question_id"].as_str().unwrap();
         let topic_id = subject_defaults
-            .get(subject)
-            .unwrap_or_else(|| panic!("missing subject_default for {subject}"));
-        let tier = if subject == "excluded" {
+            .get(real_subj)
+            .unwrap_or_else(|| panic!("missing subject_default for {real_subj}"));
+        let tier = if is_excluded {
             "EXCLUDED"
         } else if has_disc || status == "discrepancy_open" {
-            unmatched_discrepancy += 1;
+            disc_official += 1;
             "DISCREPANCY"
         } else if is_matched {
+            clean_official += 1;
+            if is_2020_2026 {
+                clean_2020_2026 += 1;
+            }
             "OFFICIAL"
         } else {
             "DERIVED"
@@ -767,8 +822,8 @@ fn sim_upstream_corpus_content_db_dry_run() {
         let title = row
             .get("question_title")
             .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
             .unwrap_or(qid);
-        let paper = row.get("paper_id").and_then(|v| v.as_str()).unwrap_or("");
         let year = paper.split('-').nth(1).and_then(|s| s.parse::<i64>().ok());
 
         tx.execute(
@@ -790,7 +845,7 @@ fn sim_upstream_corpus_content_db_dry_run() {
                 if marks == 1 { 90 } else { 150 },
                 paper,
                 year,
-                i64::from(subject == "excluded"),
+                i64::from(is_excluded),
                 tier,
                 serde_json::to_string(&spec).unwrap(),
                 q_text,
@@ -809,7 +864,11 @@ fn sim_upstream_corpus_content_db_dry_run() {
 
     assert_eq!(inserted, 1680);
     assert_eq!(mta_count, 10);
+    assert_eq!(excluded_total, 165);
     assert_eq!(matched_total, 1580);
+    assert_eq!(clean_official, 1505);
+    assert_eq!(matched_2020_2026, 680);
+    assert_eq!(clean_2020_2026, 664);
 
     let integrity: String = conn
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
@@ -837,7 +896,7 @@ fn sim_upstream_corpus_content_db_dry_run() {
     }
 
     println!(
-        "[sim_upstream_corpus_content_db_dry_run] inserted={inserted} mta={mta_count} official_key_matched={matched_total} matched_2020_2026={matched_2020_2026} matched_excl={matched_excl} matched_with_disc={matched_with_disc} matched_mta={matched_mta} disc_official={unmatched_discrepancy} fts=[{}]",
+        "[sim_upstream_corpus_content_db_dry_run] inserted={inserted} mta={mta_count} syllabus_excluded={excluded_total} official_key_matched={matched_total} clean_official={clean_official} matched_2020_2026={matched_2020_2026} clean_2020_2026={clean_2020_2026} matched_excl={matched_excl} matched_with_disc={matched_with_disc} matched_mta={matched_mta} disc_official={disc_official} fts=[{}]",
         fts_summary.join(", ")
     );
 }

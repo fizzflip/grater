@@ -7,5 +7,9 @@ class SprintRunnerScreen extends StatelessWidget {
   const SprintRunnerScreen({super.key, required this.questionIds});
 
   @override
-  Widget build(BuildContext context) => Scaffold(body: Center(child: Text('Sprint (T7): ${questionIds.length} questions')));
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Text('Sprint (T7): ${questionIds.length} questions'),
+        ),
+      );
 }

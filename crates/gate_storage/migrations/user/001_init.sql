@@ -54,7 +54,8 @@ CREATE TABLE mock_sessions (
   finished_at_ms  INTEGER,
   total_score     REAL,
   neg_bleed       REAL,
-  state_json      TEXT
+  state_json      TEXT,
+  CHECK (finished_at_ms IS NULL OR finished_at_ms >= started_at_ms)
 );
 
 CREATE TABLE user_prefs (
@@ -63,6 +64,7 @@ CREATE TABLE user_prefs (
 );
 
 CREATE INDEX idx_attempts_topic_time ON attempts(topic_id, attempted_at_ms DESC);
+CREATE INDEX idx_attempts_session    ON attempts(session_id) WHERE session_id IS NOT NULL;
 CREATE INDEX idx_attempts_error      ON attempts(error_tag, attempted_at_ms DESC);
 CREATE INDEX idx_fsrs_due            ON fsrs_states(due_at_ms);
 CREATE INDEX idx_events_unpushed     ON sync_events(pushed_batch) WHERE pushed_batch IS NULL;

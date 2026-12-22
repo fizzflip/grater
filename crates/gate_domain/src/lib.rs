@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 
 // ---------- Syllabus DAG ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyllabusFile {
     pub version: String,
     pub paper: String,
     pub topics: Vec<TopicDef>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopicDef {
     pub id: String,
     pub domain: String,
@@ -39,6 +39,7 @@ pub enum QuestionType {
 }
 
 impl QuestionType {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Mcq => "MCQ",
@@ -57,6 +58,7 @@ pub enum ConfidenceLevel {
 }
 
 impl ConfidenceLevel {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Sure => "SURE",
@@ -78,6 +80,7 @@ pub enum ErrorCategory {
 }
 
 impl ErrorCategory {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::ConceptGap => "CONCEPT_GAP",
@@ -105,6 +108,7 @@ pub enum AnswerTier {
 }
 
 impl AnswerTier {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Official => "OFFICIAL",
@@ -132,6 +136,7 @@ pub enum AnswerSpec {
 }
 
 /// Returns true for marks-to-all keys, which must be dropped from the graded bank.
+#[must_use]
 pub fn is_mta(raw: &str) -> bool {
     let s = raw.trim().to_uppercase();
     s.is_empty() || s == "MTA" || s == "MARKS TO ALL"
@@ -221,7 +226,7 @@ pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSp
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompiledOption {
     pub key: String, // "A".."D"
     pub ast: Vec<AstBlock>,
@@ -229,7 +234,7 @@ pub struct CompiledOption {
 
 // ---------- Pre-compiled render AST ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum AstBlock {
     Heading {
@@ -264,7 +269,7 @@ pub enum AstBlock {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum InlineNode {
     Text { v: String },
@@ -277,14 +282,14 @@ pub enum InlineNode {
 
 // ---------- Sync event payload ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryStateSnapshot {
     pub stability: f32,
     pub stability_fast: f32,
     pub difficulty: f32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SyncEventPayload {
     #[serde(rename_all = "snake_case")]

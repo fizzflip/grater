@@ -18,7 +18,11 @@ class GraterApp extends StatelessWidget {
       title: 'grater · GATE CS 2027',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true, brightness: Brightness.dark),
+      darkTheme: ThemeData(
+        colorSchemeSeed: Colors.indigo,
+        useMaterial3: true,
+        brightness: Brightness.dark,
+      ),
       home: const Scaffold(
         body: Center(child: Text('grater — initialized (T0)')),
       ),

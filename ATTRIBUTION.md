@@ -21,4 +21,4 @@ The GATE question papers, official answer keys, and the cropped question images 
 
 ## Design blueprint
 
-The architecture and initial specifications derive from `Gemini - GATE 2027 App Design.md` in this directory (personal conversation export).
+The architecture and initial specifications derive from `docs/reference/design-blueprint.md` (personal conversation export).

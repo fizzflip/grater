@@ -22,6 +22,17 @@ yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.ym
 echo "== markdownlint (Markdown) =="
 markdownlint-cli2
 
+echo "== repo & docs checks =="
+python3 tools/grater.py check --allow-missing-corpus
+python3 tools/grater.py docs-check
+
+if command -v shellcheck >/dev/null 2>&1; then
+  echo "== shellcheck (Shell) =="
+  shellcheck scripts/*.sh tools/*.sh
+else
+  echo "== shellcheck: skipped (not installed in current shell profile) =="
+fi
+
 if command -v dart >/dev/null 2>&1; then
   echo "== dart format + analyze =="
   (cd app && dart format --output=none --set-exit-if-changed lib && flutter analyze)

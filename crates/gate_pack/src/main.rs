@@ -4,5 +4,5 @@
 //! FTS5 indexing, manifest checksum.
 
 fn main() {
-    println!("gate_pack: not implemented yet (T3)");
+    println!("{}", gate_pack::status_message());
 }

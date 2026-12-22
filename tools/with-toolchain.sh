@@ -11,17 +11,25 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+export SCCACHE_DIR="${SCCACHE_DIR:-$ROOT/.sccache}"
+export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
+mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR"
 
 PKGS=(
   rustc
   cargo
   rustfmt
   clippy
+  sccache
+  cargo-nextest
+  taplo
+  ruff
+  yamllint
+  markdownlint-cli2
+  sqlite
   gnumake
   pkg-config
   python3Packages.pyyaml
-  python3Packages.pydantic
-  python3Packages.pillow
 )
 
 if [ "$#" -eq 0 ]; then

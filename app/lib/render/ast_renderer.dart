@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 /// Renders pre-compiled AST JSON blocks emitted by gate_pack.
 ///
-/// TODO(T7): heading, paragraph, display_math (flutter_math_fork), code_block,
-/// bullet_list, callout, asset_image (getAssetBytes + flutter_svg/Image.memory),
-/// table, inline spans (text, strong, emphasis, inline_code, inline_math, line_break).
+/// TODO(T7): heading, paragraph, display_math (plain/fallback), code_block,
+/// bullet_list, callout, asset_image (getAssetBytes + Image.memory for WebP),
+/// table, inline spans (text, strong, emphasis, inline_code, inline_math,
+/// line_break). Note: upstream gate-pyq has zero LaTeX.
 class AstView extends StatelessWidget {
   final String astJson;
   final TextStyle? baseStyle;

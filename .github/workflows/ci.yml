@@ -36,8 +36,13 @@ jobs:
       - run: ruff check tools && ruff format --check tools
       - run: yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml
       - run: markdownlint-cli2
-      - run: python3 tools/grater.py check && python3 tools/grater.py docs-check
-      - run: python3 tools/import_nlplug.py --gate-pyq gate-pyq --out content_repo
+      - run: python3 tools/grater.py check --allow-missing-corpus && python3 tools/grater.py docs-check
+      - run: |
+          if [ -f gate-pyq/data/questions.json ]; then
+            python3 tools/import_nlplug.py --gate-pyq gate-pyq --out content_repo
+          else
+            echo "gate-pyq/ absent (gitignored local corpus); skipping importer smoke step"
+          fi
 
   flutter:
     runs-on: ubuntu-latest

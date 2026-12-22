@@ -62,14 +62,27 @@ def load_upstream(path: Path) -> list[UpstreamQuestion]:
     ]
 
 
-def classify_tier(q: UpstreamQuestion) -> str:
-    """TODO(T2): implement tiering + year/discrepancy rules (docs/03-CONTENT-PIPELINE.md)."""
-    if q.subject == "excluded":
+def is_mta(raw: str | None) -> bool:
+    """Return True for empty / marks-to-all official keys (not gradeable)."""
+    if raw is None:
+        return True
+    s = raw.strip().upper()
+    return s == "" or s in {"MTA", "MARKS TO ALL"}
+
+
+def classify_tier(q: UpstreamQuestion, *, is_syllabus_excluded: bool = False) -> str:
+    """TODO(T2): wire syllabus.json exclusions (never rely on q.subject == 'excluded').
+
+    `subject == 'excluded'` in questions.json is identical to `13-other-topics`
+    and traps 176 in-syllabus Engineering Math questions (see docs/BLOCKERS.md).
+    """
+    if is_syllabus_excluded:
         return AnswerTier.EXCLUDED
     if q.discrepancy_ids or q.verification_status == "discrepancy_open":
         return AnswerTier.DISCREPANCY
     if (
         q.official_answer is not None
+        and not is_mta(q.official_answer)
         and q.verification_status == "official_key_matched"
     ):
         return AnswerTier.OFFICIAL

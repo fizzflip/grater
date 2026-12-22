@@ -9,7 +9,7 @@
   "globs": ["**/*.md"],
   "ignores": [
     "gate-pyq/**",
-    "Gemini - GATE 2027 App Design.md",
+    "docs/reference/design-blueprint.md",
     "target/**",
     ".devenv/**",
     ".direnv/**"

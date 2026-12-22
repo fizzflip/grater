@@ -6,10 +6,12 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 
 | File | Role |
 |---|---|
-| `data/questions.json` | 3,406 records, 1991–2026, 46 papers; `question_text`, `solution`, `official_answer`, `derived_answer`, `verification_status`, `discrepancy_ids`. |
-| `data/topics.json` | Per-subject topic slugs and `assign` map: `question_id -> topic_slug`. |
-| `data/syllabus.json` | GATE 2027 syllabus classification (`listed` / `borderline` / `not_listed`). |
-| `site-assets/q/` | 4,352 cropped question images (~122.6 MB). |
+| `data/questions.json` | 3,406 records, 1991–2026, 46 papers; `question_text`, `solution`, `official_answer`, `derived_answer`, `verification_status`, `discrepancy_ids`. Note: `question_title` is empty/null on 1,040 records (`974` of `official_key_matched`). |
+| `data/topics.json` | Nested per subject: `topics.json[subject]["assign"]` maps `question_id -> topic_slug`. **4 slugs collide across subjects** (`other`, `arithmetic`, `hashing`, `complexity`). |
+| `data/syllabus.json` | GATE 2027 syllabus classification: topic-level `not_listed[subject][slug]` (114 Qs) + per-question `questions.not_listed` (52 Qs) / `questions.borderline` (8 Qs) / `questions.listed` (1 override: `CS-2025-S1-Q13`). |
+| `data/repeats.json` | 70 source-reviewed repeated-question pairs (**flagged for T2** as optional repeat metadata). |
+| `data/display-answers.json`, `papers.json`, `problem-patterns.json`, `DISCREPANCIES.md` | Optional local extras (54 display answers, 46 paper records, 376 pattern groups, 145 KB discrepancy notes). |
+| `site-assets/q/` | 4,351 `.webp` crops (~122.6 MB; 3,871 unique SHA-256 → 480 duplicates auto-deduped) + `manifest.json`. Zero missing crops across 3,406 Qs; 731 Qs have 2–5 crops. |
 
 ## Field mapping
 
@@ -17,25 +19,25 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 |---|---|
 | `questions.id` | `question_id` |
 | `questions.year`, `source_label` | `paper_id`, `source_question_number` |
-| `questions.topic_id` | `subject` + `topics.json:assign` via `topic_aliases.yaml` → 54-node DAG |
+| `questions.topic_id` | `subject` + `topics.json[subject]["assign"]` via subject-qualified `topic_aliases.yaml` (`subject/slug`) → 54-node active DAG (+2 deprecated) |
 | `questions.q_type` | `question_type`: `MCQ`/`MSQ`/`NAT` kept; legacy descriptive/fill-in/matching marked non-graded |
 | `questions.marks`, `neg_marks` | `marks` (1/2 for graded pool); `-1/3` or `-2/3` for MCQ, `0` otherwise |
 | `questions.answer_json` | Parsed `official_answer` (or `derived_answer` for `DERIVED` tier) |
-| `questions.prompt_ast` | `[AssetImage{crop_id}, Paragraph{question_text}]` — image primary |
-| `questions.solution_ast` | `solution` compiled to AST blocks |
-| `questions.deprecated_2027` | `subject == 'excluded'` OR syllabus `not_listed` OR DAG deprecated node |
+| `questions.prompt_ast` | All `AssetImage{crop_id}` entries in `site-assets/q/manifest.json` order, then `Paragraph{question_text}` — images primary |
+| `questions.solution_ast` | `solution` compiled to AST blocks (upstream has zero LaTeX; only 12 code blocks and 2 tables) |
+| `questions.deprecated_2027` | `(qid in questions.not_listed OR (subject, slug) in syllabus.json.not_listed) AND qid not in questions.listed` (`165` Qs). **Do NOT use `subject == "excluded"`** (that equals all 238 `13-other-topics` Qs, trapping 176 in-syllabus Engineering Math Qs!). |
 | `questions.answer_source` | Tier (see below) |
-| `assets` | `site-assets/q/{question_id}*` zstd-compressed, SHA-256 addressed |
-| `search_fts` | `question_text`, `solution`, `question_title`, source label |
+| `assets` | `site-assets/q/` WebP crops referenced by `manifest.json`, SHA-256 addressed; store `.webp` as `encoding = 'raw'` (`gzip-6` only achieves ~99.1% on sample WebPs) and reserve `zstd` for compressible future assets. |
+| `search_fts` | `question_text`, `solution`, `question_title` (fallback: `source_label` / `question_id` when empty), source label |
 
 ## Answer tiers
 
 | Tier | Rule | Graded by default? |
 |---|---|---|
-| `OFFICIAL` | `official_answer != null` AND `verification_status == 'official_key_matched'` (1,580 Qs; 2020–2026 ≈ 680) | Yes |
+| `EXCLUDED` | `deprecated_2027 == true` via `syllabus.json` (`165` Qs; `64` overlap `official_key_matched`, `6` in 2020–2026) | No — `deprecated_2027 = true` |
+| `DISCREPANCY` | `discrepancy_ids` non-empty or `verification_status == 'discrepancy_open'` (`490` Qs; `10` overlap `official_key_matched`, `9` in 2020–2026) | No — show official key + derivation side by side |
+| `OFFICIAL` | `official_answer != null` AND `!is_mta(official_answer)` AND `verification_status == 'official_key_matched'` (`1,505` clean Qs; `664` in 2020–2026; excludes `CS-2023-Q2` which is `MTA`) | Yes |
 | `DERIVED` | `derived_answer` only (mostly 1991–2010) | Opt-in, badge shown |
-| `DISCREPANCY` | `discrepancy_ids` non-empty or `verification_status == 'discrepancy_open'` (≈490 Qs) | No — show official key + derivation side by side |
-| `EXCLUDED` | `subject == 'excluded'` or `not_listed` (238 Qs) | No — deprecated_2027 = true |
 
 ## Answer parsing
 

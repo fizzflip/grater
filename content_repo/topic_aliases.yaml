@@ -1,7 +1,13 @@
 # content_repo/topic_aliases.yaml
-# Maps gate-pyq subjects and topic slugs onto the 54-node syllabus.yaml DAG.
-# T2 extends this with per-topic overrides from gate-pyq/data/topics.json.
-# Unmapped items are reported to docs/BLOCKERS.md, never silently dropped.
+# Maps gate-pyq subjects and subject-qualified slugs (`subject/slug`) onto the
+# 54 active + 2 deprecated nodes in syllabus.yaml.
+#
+# Subject-qualification prevents collisions on slugs shared across subjects
+# (`other`, `arithmetic`, `hashing`, `complexity`).
+# IMPORTANT: `questions.json` sets `subject: excluded` for ALL 238 records in
+# `topics.json["13-other-topics"]` — including 176 in-syllabus Engineering Math
+# questions. T2 must resolve topics via `topics.json[subject]["assign"]` and
+# determine `deprecated_2027` exclusively from `gate-pyq/data/syllabus.json`.
 
 subject_defaults:
   01-digital-logic: dl.boolean_kmap
@@ -17,61 +23,96 @@ subject_defaults:
   11-general-aptitude: ga.quant
   12-discrete-mathematics: em.sets_rel_lat
   13-other-topics: em.lin_alg
-  excluded: cn.legacy_proto
 
 topic_overrides:
   # Digital Logic
-  boolean-algebra: dl.boolean_kmap
-  minimization: dl.boolean_kmap
-  combinational: dl.combinational
-  sequential: dl.sequential
-  counters: dl.sequential
-  state-machines: dl.sequential
-  number-systems: dl.num_rep
-  codes: dl.num_rep
+  01-digital-logic/boolean-algebra: dl.boolean_kmap
+  01-digital-logic/minimization: dl.boolean_kmap
+  01-digital-logic/combinational: dl.combinational
+  01-digital-logic/sequential: dl.sequential
+  01-digital-logic/counters: dl.sequential
+  01-digital-logic/state-machines: dl.sequential
+  01-digital-logic/number-systems: dl.num_rep
+  01-digital-logic/codes: dl.num_rep
   # COA
-  cache-memory: coa.cache_mem
-  pipelining: coa.pipelining
+  02-computer-organization-architecture/arithmetic: dl.num_rep
+  02-computer-organization-architecture/cache: coa.cache_mem
+  02-computer-organization-architecture/pipeline: coa.pipelining
+  02-computer-organization-architecture/storage: coa.mag_disk
   # Programming / DS
-  programming-in-c: pds.c_pointers
-  recursion: pds.recursion
-  binary-heap: pds.heaps_graphs
-  linked-list: pds.linear_ds
+  03-programming-in-c/recursion: pds.recursion
+  03-programming-in-c/pointers: pds.c_pointers
+  04-data-structures/hashing: alg.sort_hash
+  04-data-structures/heaps: pds.heaps_graphs
+  04-data-structures/arrays-lists: pds.linear_ds
+  04-data-structures/binary-trees: pds.trees_bst
+  04-data-structures/search-trees: pds.trees_bst
+  04-data-structures/stacks-queues: pds.linear_ds
   # Algorithms
-  hashing: alg.sort_hash
-  asymptotic-notations: alg.asymptotics
-  dynamic-programming: alg.dp
-  sorting: alg.sort_hash
+  05-algorithms/hashing: alg.sort_hash
+  05-algorithms/analysis: alg.asymptotics
+  05-algorithms/dynamic-programming: alg.dp
+  05-algorithms/search-sort: alg.sort_hash
+  05-algorithms/graph-algorithms: alg.graph_algs
+  05-algorithms/greedy: alg.greedy_dc
+  05-algorithms/divide-conquer: alg.greedy_dc
   # TOC
-  regular-expression: toc.reg_fa
-  finite-automata: toc.reg_fa
-  context-free-grammar: toc.cfg_pda
-  pumping-lemma: toc.pumping_clos
-  turing-machine: toc.tm_undecid
+  06-theory-of-computation/regular-languages: toc.reg_fa
+  06-theory-of-computation/finite-automata: toc.reg_fa
+  06-theory-of-computation/context-free: toc.cfg_pda
+  06-theory-of-computation/pushdown: toc.cfg_pda
+  06-theory-of-computation/closure: toc.pumping_clos
+  06-theory-of-computation/turing: toc.tm_undecid
+  06-theory-of-computation/decidability: toc.tm_undecid
+  # Compiler Design
+  07-compiler-design/lexical: cd.lex_parse
+  07-compiler-design/parsing: cd.lex_parse
+  07-compiler-design/semantics: cd.sdt_runtime
+  07-compiler-design/runtime: cd.sdt_runtime
+  07-compiler-design/intermediate: cd.icg_opt_dfa
+  07-compiler-design/optimization: cd.icg_opt_dfa
   # OS
-  process-scheduling: os.scheduling
-  virtual-memory: os.virt_mem
-  page-replacement: os.virt_mem
-  deadlock: os.deadlock
+  08-operating-systems/processes: os.proc_threads
+  08-operating-systems/synchronization: os.sync_ipc
+  08-operating-systems/scheduling: os.scheduling
+  08-operating-systems/virtual-memory: os.virt_mem
+  08-operating-systems/deadlock: os.deadlock
+  08-operating-systems/file-systems: os.file_sys
   # DBMS
-  database-normalization: db.norm_fd
-  relational-model: db.er_rel_alg
-  sql: db.sql
-  indexing: db.indexing
+  09-database-management-systems/normalization: db.norm_fd
+  09-database-management-systems/dependencies: db.norm_fd
+  09-database-management-systems/model-er: db.er_rel_alg
+  09-database-management-systems/algebra-calculus: db.er_rel_alg
+  09-database-management-systems/sql: db.sql
+  09-database-management-systems/index-storage: db.indexing
+  09-database-management-systems/transactions: db.txn_conc
   # Networks
-  routing: cn.routing
-  tcp: cn.tcp_sockets
-  subnetting: cn.ipv4_cidr_nat
+  10-computer-networks/link-error: cn.dll_mac
+  10-computer-networks/mac: cn.dll_mac
+  10-computer-networks/routing: cn.routing
+  10-computer-networks/network-ip: cn.ipv4_cidr_nat
+  10-computer-networks/transport: cn.tcp_sockets
+  10-computer-networks/application: cn.dns_http
   # General Aptitude
-  quantitative-aptitude: ga.quant
-  logical-reasoning: ga.analytical
-  verbal-aptitude: ga.verbal
-  spatial-visualization: ga.spatial
-  # Math
-  linear-algebra: em.lin_alg
-  probability: em.prob_stats
-  calculus: em.calculus
-  graph-theory: em.graphs
-  group-theory: em.groups
-  combinatorics: em.combinatorics
-  mathematical-logic: em.logic
+  11-general-aptitude/arithmetic: ga.quant
+  11-general-aptitude/algebra: ga.quant
+  11-general-aptitude/time-work: ga.quant
+  11-general-aptitude/counting-probability: ga.quant
+  11-general-aptitude/data-logic: ga.analytical
+  11-general-aptitude/grammar: ga.verbal
+  11-general-aptitude/reading: ga.verbal
+  11-general-aptitude/vocabulary: ga.verbal
+  11-general-aptitude/geometry: ga.spatial
+  # Discrete Math & Engineering Math (13-other-topics)
+  12-discrete-mathematics/logic: em.logic
+  12-discrete-mathematics/sets-relations: em.sets_rel_lat
+  12-discrete-mathematics/orders-lattices: em.sets_rel_lat
+  12-discrete-mathematics/algebraic: em.groups
+  12-discrete-mathematics/graph-theory: em.graphs
+  12-discrete-mathematics/trees: em.graphs
+  12-discrete-mathematics/counting: em.combinatorics
+  12-discrete-mathematics/recurrence: em.combinatorics
+  12-discrete-mathematics/probability: em.prob_stats
+  13-other-topics/linear-algebra: em.lin_alg
+  13-other-topics/calculus: em.calculus
+  13-other-topics/probability-statistics: em.prob_stats

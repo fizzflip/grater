@@ -15,6 +15,17 @@ version = "0.1.0"
 license = "MIT"
 description = "grater - offline-first GATE 2027 CS revision engine"
 
+[workspace.lints.clippy]
+dbg_macro = "deny"
+if_same_then_else = "deny"
+print_stderr = "allow"
+print_stdout = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [workspace.dependencies]
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = [

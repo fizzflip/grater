@@ -61,7 +61,6 @@ REQUIRED = (
         "scripts/fmt.sh",
         "tools/with-toolchain.sh",
         "tools/with-flutter.sh",
-        "gate-pyq/data/questions.json",
     ]
     + [f"docs/{d}" for d in DOCS]
     + [
@@ -70,16 +69,28 @@ REQUIRED = (
         for path in (
             [f"crates/{c}/Cargo.toml", f"crates/{c}/src/lib.rs"]
             if c != "gate_pack"
-            else [f"crates/{c}/Cargo.toml", f"crates/{c}/src/main.rs"]
+            else [
+                f"crates/{c}/Cargo.toml",
+                f"crates/{c}/src/lib.rs",
+                f"crates/{c}/src/main.rs",
+            ]
         )
     ]
 )
+LOCAL_CORPUS_REQUIRED = ["gate-pyq/data/questions.json"]
 
 
-def check() -> int:
+def check(*, allow_missing_corpus: bool = False) -> int:
     missing = [p for p in REQUIRED if not (ROOT / p).is_file()]
+    corpus_missing = [p for p in LOCAL_CORPUS_REQUIRED if not (ROOT / p).is_file()]
     for p in missing:
         print(f"MISSING  {p}")
+    if not allow_missing_corpus:
+        for p in corpus_missing:
+            print(f"MISSING  {p}")
+        missing.extend(corpus_missing)
+    elif corpus_missing:
+        print(f"WARN: local corpus absent (allowed in CI): {', '.join(corpus_missing)}")
     if missing:
         print(f"FAIL: {len(missing)} required files missing")
         return 1
@@ -89,7 +100,9 @@ def check() -> int:
     active = [ln for ln in topic_lines if "deprecated_2027: true" not in ln]
     weights = [float(w) for w in re.findall(r"weight:\s*([0-9.]+)", text)]
     total = sum(w for w in weights if w > 0)
-    print(f"OK: {len(REQUIRED)} required files present")
+    print(
+        f"OK: {len(REQUIRED) + len(LOCAL_CORPUS_REQUIRED) - len(corpus_missing)} required files present"
+    )
     print(
         f"OK: syllabus.yaml declares {len(active)} active + {len(topic_lines) - len(active)} deprecated topics, active weight sum = {total:.1f}"
     )
@@ -100,19 +113,26 @@ def check() -> int:
     # Validate syllabus DAG (duplicate IDs, missing prereqs, cycles) using stdlib Kahn's algorithm.
     nodes: dict[str, list[str]] = {}
     dups: list[str] = []
+    missing_titles: list[str] = []
     for ln in topic_lines:
         id_m = re.search(r"id:\s*([a-z0-9_.]+)", ln)
+        title_m = re.search(r'title:\s*"([^"]+)"', ln)
         pre_m = re.search(r"prereqs:\s*\[([^\]]*)\]", ln)
         if not id_m:
             print(f"FAIL: could not parse topic id from: {ln.strip()}")
             return 1
         tid = id_m.group(1)
+        if not title_m:
+            missing_titles.append(tid)
         if tid in nodes:
             dups.append(tid)
         prereqs = (
             [p.strip() for p in pre_m.group(1).split(",") if p.strip()] if pre_m else []
         )
         nodes[tid] = prereqs
+    if missing_titles:
+        print(f"FAIL: syllabus topics missing title: {missing_titles}")
+        return 1
     if dups:
         print(f"FAIL: duplicate syllabus topic IDs: {sorted(set(dups))}")
         return 1
@@ -140,7 +160,9 @@ def check() -> int:
         cyclic = sorted(tid for tid, deg in indeg.items() if deg > 0)
         print(f"FAIL: syllabus DAG contains cycle involving: {cyclic}")
         return 1
-    print(f"OK: syllabus DAG is cycle-free ({visited}/{len(nodes)} nodes verified)")
+    print(
+        f"OK: syllabus DAG is cycle-free ({visited}/{len(nodes)} nodes verified, all titled)"
+    )
 
     # Validate topic_aliases.yaml targets against syllabus node IDs (stdlib only).
     node_ids = set(re.findall(r"^\s*-\s*\{\s*id:\s*([a-z0-9_.]+)", text, re.MULTILINE))
@@ -163,17 +185,24 @@ def docs_check() -> int:
         p = ROOT / "docs" / d
         if not p.is_file() or p.stat().st_size < 100:
             errors.append(f"missing or empty docs/{d}")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for link in re.findall(r"\]\(([^)]+)\)", readme):
-        if link.startswith(("http://", "https://")):
-            continue
-        if not (ROOT / link).exists():
-            errors.append(f"broken README link: {link}")
+    md_files = [ROOT / "README.md", ROOT / "ATTRIBUTION.md"] + [
+        ROOT / "docs" / d for d in DOCS
+    ]
+    for md in md_files:
+        text = md.read_text(encoding="utf-8")
+        for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
+            if link.startswith(("http://", "https://", "mailto:")):
+                continue
+            target = (md.parent / link).resolve()
+            if not target.exists():
+                errors.append(f"broken link in {md.relative_to(ROOT)}: {link}")
     if errors:
         for e in errors:
             print(f"FAIL: {e}")
         return 1
-    print(f"OK: all {len(DOCS)} docs present, README links resolve")
+    print(
+        f"OK: all {len(DOCS)} docs present, links resolve across {len(md_files)} markdown files"
+    )
     return 0
 
 
@@ -204,6 +233,16 @@ def main() -> int:
             "verify",
         ],
     )
+    ap.add_argument(
+        "--allow-missing-corpus",
+        action="store_true",
+        help="allow gitignored gate-pyq/ corpus to be absent (for CI)",
+    )
+    ap.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="skip flutter test when running the `test` command",
+    )
     args = ap.parse_args()
 
     if args.command == "help":
@@ -231,7 +270,7 @@ def main() -> int:
         return 0
 
     if args.command == "check":
-        return check()
+        return check(allow_missing_corpus=args.allow_missing_corpus)
     if args.command == "docs-check":
         return docs_check()
     if args.command == "content":
@@ -263,7 +302,12 @@ def main() -> int:
         )
     if args.command == "test":
         rc = run(["cargo", "test", "--workspace"])
-        return rc if rc != 0 else run(["flutter", "test"], cwd=ROOT / "app")
+        if rc != 0 or args.rust_only:
+            return rc
+        if shutil.which("flutter") is None:
+            print("flutter: skipped (use tools/with-flutter.sh for Dart/Flutter tests)")
+            return 0
+        return run(["flutter", "test"], cwd=ROOT / "app")
     if args.command == "fmt":
         return run(["bash", "scripts/fmt.sh"])
     if args.command == "lint":
@@ -275,16 +319,21 @@ def main() -> int:
     if args.command == "apk":
         return run(["flutter", "build", "apk", "--release"], cwd=ROOT / "app")
     if args.command == "verify":
-        rc = check() or docs_check()
+        rc = check(allow_missing_corpus=args.allow_missing_corpus) or docs_check()
         if rc:
             return rc
-        return main_content_and_test()
+        return main_content_and_test(rust_only=args.rust_only)
     return 0
 
 
-def main_content_and_test() -> int:
+def main_content_and_test(*, rust_only: bool = False) -> int:
     rc = run([sys.executable, "tools/grater.py", "content"])
-    return rc if rc != 0 else run([sys.executable, "tools/grater.py", "test"])
+    if rc != 0:
+        return rc
+    cmd = [sys.executable, "tools/grater.py", "test"]
+    if rust_only:
+        cmd.append("--rust-only")
+    return run(cmd)
 
 
 if __name__ == "__main__":

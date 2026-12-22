@@ -3,6 +3,9 @@ name = "gate_storage"
 edition.workspace = true
 version.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = { workspace = true }
 gate_domain = { path = "../gate_domain" }

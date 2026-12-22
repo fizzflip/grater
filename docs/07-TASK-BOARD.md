@@ -6,8 +6,8 @@ Execution order is fixed. Marks: `[ ]` not started, `[x]` done, `[!]` blocked (l
 |---|---|---|---|---|
 | [x] | **T0** Initialize repo, docs, tooling, goals | — | `cargo metadata --no-deps`, `make help`, `python3 tools/grater.py check`, `docs-check`, `import_nlplug.py --help` all pass | 0.5d |
 | [x] | **T1** `gate_domain` + `gate_storage` migrations | T0 | Review fixes F1–F5, F7 in `02-ARCHITECTURE.md`; migrations apply; 8 unit tests + lint green | 1d |
-| [ ] | **T2** `tools/import_nlplug.py` full implementation | T0 | `content_repo/questions/` generated for all 3,406; tiers assigned; `deprecated_2027` from syllabus; alias coverage ≥95% (rest in `BLOCKERS.md`) | 1d |
-| [ ] | **T3** `gate_pack` compiler | T1, T2 | `out/content.db` built; FTS5, AST, zstd assets verified by `check_content.py`; manifest emitted | 1d |
+| [ ] | **T2** `tools/import_nlplug.py` full implementation | T0 | `content_repo/questions/` generated for all 3,406; tiers assigned (`is_mta` excluded from `OFFICIAL`, `syllabus.json` sets `deprecated_2027` = 165 Qs rescuing 176 EM Qs); subject-qualified `subject/slug` alias coverage ≥95%; `manifest.json` multi-crop refs + `question_title` fallback; `repeats.json` pairs flagged | 1d |
+| [ ] | **T3** `gate_pack` compiler | T1, T2 | `out/content.db` built atomically via `gate_pack::lib`; FTS5, AST, raw WebP deduped assets (`encoding='raw'`), `pack_meta.schema_ver` verified by `check_content.py`; manifest emitted | 1d |
 | [ ] | **T4** `gate_scheduler` | T1 | FSRS-7 auto-rating, retention ratchet, exam clamping, deterministic 3-bucket planner; unit tests green | 1d |
 | [ ] | **T5** `gate_analytics` | T1 | Bleed, calibration, ROI SQL tested on fixture DB; no randomized plan | 0.5d |
 | [ ] | **T6** `gate_ffi` + FRB codegen | T4, T5 | Coarse async API; `flutter_rust_bridge_codegen generate` produces Dart bindings | 0.5d |

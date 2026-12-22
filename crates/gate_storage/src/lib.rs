@@ -1,21 +1,27 @@
 //! SQLite storage engine: read-only content.db + read-write user_state.db.
 //! Every mutation appends to `sync_events` and projects deterministically.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use gate_domain::{ConfidenceLevel, SyncEventPayload};
-use rusqlite::{Connection, OpenFlags, Transaction, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use rusqlite_migration::{M, Migrations};
 use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 pub const CONTENT_INIT_SQL: &str = include_str!("../migrations/content/001_init.sql");
+pub const CONTENT_SCHEMA_VERSION: i64 = 1;
 
 static USER_MIGRATIONS: LazyLock<Migrations<'static>> =
     LazyLock::new(|| Migrations::new(vec![M::up(include_str!("../migrations/user/001_init.sql"))]));
 
 pub struct StorageEngine {
+    /// Direct connection handle used by sibling crates (`gate_scheduler`,
+    /// `gate_analytics`, `gate_ffi`). Always route state mutations through
+    /// `record_event` so `sync_events` stays the single source of truth.
     pub conn: Connection,
     pub device_id: String,
+    ulid_gen: ulid::Generator,
 }
 
 impl StorageEngine {
@@ -24,6 +30,7 @@ impl StorageEngine {
         let mut conn = Connection::open(user_db_path)
             .with_context(|| format!("opening user db at {}", user_db_path.display()))?;
 
+        conn.busy_timeout(Duration::from_millis(5_000))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -32,8 +39,9 @@ impl StorageEngine {
         let content_str = content_db_path
             .to_str()
             .context("non-UTF8 content_db_path")?;
-        // Escape URI-significant characters before appending ?mode=ro.
+        // Normalize Windows separators and escape URI-significant chars before ?mode=ro.
         let escaped = content_str
+            .replace('\\', "/")
             .replace('%', "%25")
             .replace('?', "%3F")
             .replace('#', "%23");
@@ -41,7 +49,34 @@ impl StorageEngine {
         conn.execute("ATTACH DATABASE ?1 AS content", params![content_uri])
             .context("attaching read-only content.db (rusqlite requires SQLITE_OPEN_URI)")?;
 
-        Ok(Self { conn, device_id })
+        let engine = Self {
+            conn,
+            device_id,
+            ulid_gen: ulid::Generator::new(),
+        };
+        engine.verify_content_schema_version(CONTENT_SCHEMA_VERSION)?;
+        Ok(engine)
+    }
+
+    /// Rejects attached `content.db` packs whose `pack_meta.schema_ver` differs from `expected`.
+    /// Empty test databases without a `pack_meta` row pass unchecked.
+    pub fn verify_content_schema_version(&self, expected: i64) -> Result<()> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT schema_ver FROM content.pack_meta LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(ver) = found
+            && ver != expected
+        {
+            bail!(
+                "content.db schema_ver mismatch: found {ver}, expected {expected}; rebuild content pack"
+            );
+        }
+        Ok(())
     }
 
     /// Creates a brand-new content.db with schema initialized (used by gate_pack and tests).
@@ -62,13 +97,33 @@ impl StorageEngine {
         Ok(conn)
     }
 
+    /// Atomically replaces `final_path` with a fully written `tmp_path` (after closing its connection).
+    pub fn finalize_content_db_atomic(tmp_path: &Path, final_path: &Path) -> Result<()> {
+        if let Some(parent) = final_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(tmp_path, final_path).with_context(|| {
+            format!(
+                "renaming {} -> {}",
+                tmp_path.display(),
+                final_path.display()
+            )
+        })
+    }
+
     /// Appends a local event and immediately projects it into materialized tables atomically.
     pub fn record_event(
         &mut self,
         created_at_ms: i64,
         payload: &SyncEventPayload,
     ) -> Result<String> {
-        let event_id = ulid::Ulid::new().to_string();
+        let event_id = self
+            .ulid_gen
+            .generate()
+            .unwrap_or_else(|_| ulid::Ulid::new())
+            .to_string();
         let event_type = match payload {
             SyncEventPayload::Attempt { .. } => "ATTEMPT",
             SyncEventPayload::ErrorTag { .. } => "ERROR_TAG",
@@ -950,6 +1005,85 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM content.topics", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn schema_version_check_atomic_finalize_and_asset_encoding() {
+        let dir = TempDirGuard::new("schema_atomic");
+        let tmp = dir.path().join("content.db.tmp");
+        let final_db = dir.path().join("out/content.db");
+        let user = dir.path().join("user.db");
+
+        {
+            let conn = StorageEngine::create_content_db(&tmp).unwrap();
+            conn.execute(
+                "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
+                 VALUES ('p1', 999, '2027.1', 1766000000000)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO assets (asset_id, mime_type, encoding, data)
+                 VALUES ('sha_raw', 'image/webp', 'raw', X'52494646')",
+                [],
+            )
+            .unwrap();
+            assert!(
+                conn.execute(
+                    "INSERT INTO assets (asset_id, mime_type, encoding, data)
+                     VALUES ('sha_bad', 'image/webp', 'gzip', X'00')",
+                    [],
+                )
+                .is_err()
+            );
+        }
+        StorageEngine::finalize_content_db_atomic(&tmp, &final_db).unwrap();
+        assert!(!tmp.exists());
+        assert!(final_db.exists());
+        assert!(StorageEngine::open(&user, &final_db, "dev".into()).is_err());
+
+        let conn = rusqlite::Connection::open(&final_db).unwrap();
+        conn.execute(
+            "UPDATE pack_meta SET schema_ver = ?1",
+            params![CONTENT_SCHEMA_VERSION],
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut eng = StorageEngine::open(&user, &final_db, "dev".into()).unwrap();
+        let timeout: i64 = eng
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert!(timeout >= 5_000);
+        assert!(
+            eng.conn
+                .execute(
+                    "INSERT INTO mock_sessions (session_id, mode, started_at_ms, finished_at_ms)
+                     VALUES ('s_bad', 'DAILY_SPRINT', 2000, 1000)",
+                    [],
+                )
+                .is_err()
+        );
+        let id1 = eng
+            .record_event(
+                1_766_000_000_000,
+                &SyncEventPayload::PrefUpdated {
+                    key: "k".into(),
+                    val_json: "1".into(),
+                },
+            )
+            .unwrap();
+        let id2 = eng
+            .record_event(
+                1_766_000_000_000,
+                &SyncEventPayload::PrefUpdated {
+                    key: "k".into(),
+                    val_json: "2".into(),
+                },
+            )
+            .unwrap();
+        assert!(id1 < id2, "expected monotonic ULID ordering: {id1} < {id2}");
     }
 
     #[test]

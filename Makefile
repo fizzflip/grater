@@ -2,7 +2,7 @@
 # Delegates to tools/grater.py so commands also work without GNU make.
 .DEFAULT_GOAL := help
 
-.PHONY: help check content test lint fmt clippy run-desktop apk verify docs-check
+.PHONY: help check content test nextest sim lint fmt clippy audit deny check-content run-desktop apk verify docs-check
 
 help:
 	@python3 tools/grater.py help
@@ -15,6 +15,21 @@ content:
 
 test:
 	@python3 tools/grater.py test
+
+nextest:
+	@cargo nextest run --workspace
+
+sim:
+	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_storage --test t1_simulations -- --nocapture
+
+audit:
+	@cargo audit
+
+deny:
+	@cargo deny check
+
+check-content:
+	@python3 tools/check_content.py --db out/content.db
 
 lint:
 	@python3 tools/grater.py lint

@@ -1,5 +1,3 @@
 # Build-time only (desktop). Never shipped with the app.
 # No LLM SDK, no PDF scraping, no network calls required.
 pyyaml>=6.0.2
-pydantic>=2.9.0
-pillow>=11.0.0

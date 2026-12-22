@@ -8,13 +8,13 @@ Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changi
 |---|---|---|
 | D1 | Project name `grater`; repo root is `/home/mrbot/.temp/grater` itself. Nothing leaves this folder. | User instruction. |
 | D2 | `gate-pyq/` is a **read-only upstream fixture** — never modify, never commit to it. | Its `AGENTS.md` rules govern that repo only; we only read `data/` and `site-assets/q/`. |
-| D3 | Rust crates retain `gate_*` names from `Gemini - GATE 2027 App Design.md` for continuity with the blueprint; the overall project/app is `grater`. | Avoids divergence from the design doc. |
+| D3 | Rust crates retain `gate_*` names from `docs/reference/design-blueprint.md` for continuity with the blueprint; the overall project/app is `grater`. | Avoids divergence from the design doc. |
 | D4 | CS-only; Linux/Windows + Android; Flutter (Dart) + Rust FFI. | Locked in the design chat. |
 | D5 | MVRL = Today + Sprint + bleed/calibration/ROI diagnostics. Nothing else ships before Feb 2027. | Exam crunch. |
 | D6 | Content source = local `gate-pyq` (nlplug). No LLM, no API keys, no PDF parsing, no gater JSON. | nlplug already has official keys, solutions, 2027 syllabus flags, and question crops. |
 | D7 | Answer tiers: `OFFICIAL` / `DERIVED` / `DISCREPANCY` / `EXCLUDED`. Default grading = `OFFICIAL`. | 1,580 `official_key_matched`; key provenance stays explicit. |
-| D8 | MVRL graded pool = `official_answer != null` AND `verification_status == official_key_matched`, default years 2020–2026 (~680 questions). | Current exam pattern + verified keys. |
-| D9 | Cropped question image is the **primary prompt**; paraphrased `question_text` is searchable FTS text only. | Sidesteps `\[...\]` / `\begin{array}` math-rendering gaps. |
+| D8 | MVRL graded pool = `official_answer != null` AND `verification_status == official_key_matched` AND not `MTA` AND not `DISCREPANCY` AND not `syllabus.json`-excluded, default years 2020–2026 (`664` clean questions out of `680` `official_key_matched`; `1,505` clean out of `1,580` overall). | Current exam pattern + verified, in-syllabus, non-disputed keys. |
+| D9 | Cropped WebP question image is the **primary prompt**; paraphrased `question_text` is searchable FTS text only. | Upstream `gate-pyq` has zero LaTeX, but `question_text` is often paraphrased (only 279 source-transcription verified) and many prompts depend on diagrams/options embedded in the crop. |
 | D10 | Keep all 3,406 questions in `content.db`; lazy-load AST + images per question; no size limit. | User decision. |
 | D11 | R2 sync deferred, but `sync_events` + `applied_batches` stay in `user_state.db` schema. | Avoids a migration later. |
 | D12 | Exam date pref-configurable; default `2027-02-07`. | **Assumption** — change one line if your slot differs. |
