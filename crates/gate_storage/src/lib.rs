@@ -547,28 +547,28 @@ mod tests {
             )
             .is_err()
         );
+        // Legacy upstream types with NULL marks are retained for full-corpus D10,
+        // but `gradeable` must be 0/1 and difficulty/source constraints are strict.
         assert!(
             conn.execute(
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
-                    source_label, year, deprecated_2027, answer_source, prompt_ast,
+                    gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast,
                     answer_json, solution_ast, search_text
-                 ) VALUES ('bad1', 'os.scheduling', 'ESSAY', 1, 0.0, 60, 2, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
+                 ) VALUES ('bad1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 2, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]', '')",
                 [],
             )
             .is_err()
         );
-        assert!(
-            conn.execute(
-                "INSERT INTO questions (
-                    id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
-                    source_label, year, deprecated_2027, answer_source, prompt_ast,
-                    answer_json, solution_ast, search_text
-                 ) VALUES ('bad2', 'os.scheduling', 'MCQ', 3, -1.0, 60, 2, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
-                [],
-            )
-            .is_err()
-        );
+        conn.execute(
+            "INSERT INTO questions (
+                id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
+                gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast,
+                answer_json, solution_ast, search_text
+             ) VALUES ('legacy1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 0, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]', '')",
+            [],
+        )
+        .unwrap();
         assert!(
             conn.execute(
                 "INSERT INTO questions (
@@ -1091,12 +1091,10 @@ mod tests {
         let content_sql = include_str!("../migrations/content/001_init.sql");
         let user_sql = include_str!("../migrations/user/001_init.sql");
 
+        // content.questions retains all upstream types (D10), so only user_state.attempts
+        // constrains q_type to the three gradeable types.
         for qt in [QuestionType::Mcq, QuestionType::Msq, QuestionType::Nat] {
             let needle = format!("'{}'", qt.as_str());
-            assert!(
-                content_sql.contains(&needle),
-                "content sql missing {needle}"
-            );
             assert!(user_sql.contains(&needle), "user sql missing {needle}");
         }
         for c in [

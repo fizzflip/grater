@@ -26,8 +26,8 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 | `questions.prompt_ast` | All `AssetImage{crop_id}` entries in `site-assets/q/manifest.json` order, then `Paragraph{question_text}` — images primary |
 | `questions.solution_ast` | `solution` compiled to AST blocks (upstream has zero LaTeX; only 12 code blocks and 2 tables) |
 | `questions.deprecated_2027` | `(qid in questions.not_listed OR (subject, slug) in syllabus.json.not_listed) AND qid not in questions.listed` (`165` Qs). **Do NOT use `subject == "excluded"`** (that equals all 238 `13-other-topics` Qs, trapping 176 in-syllabus Engineering Math Qs!). |
-| `questions.answer_source` | Tier (see below) |
-| `assets` | `site-assets/q/` WebP crops referenced by `manifest.json`, SHA-256 addressed; store `.webp` as `encoding = 'raw'` (`gzip-6` only achieves ~99.1% on sample WebPs) and reserve `zstd` for compressible future assets. |
+| `questions.answer_source` | Tier (see below); `questions.gradeable` is 1 only for `OFFICIAL` MCQ/MSQ/NAT with marks 1/2, 0 otherwise. Legacy upstream types (descriptive, fill-in, matching, etc.) and NULL marks are retained per D10 via relaxed `content.questions` CHECKs. |
+| `assets` | `site-assets/q/` WebP crops referenced by `manifest.json`, SHA-256 addressed; store `.webp` as `encoding = 'raw'` (`gzip-6` only achieves ~99.1% on sample WebPs) and reserve `zstd` for compressible future assets. **Compute SHA-256 from WebP file bytes** — upstream `crop_sha256` is not the byte hash (3,917 distinct vs 3,871 real duplicates). |
 | `search_fts` | `question_text`, `solution`, `question_title` (fallback: `source_label` / `question_id` when empty), source label |
 
 ## Answer tiers
@@ -46,6 +46,11 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 - **NAT**: `13.3 to 13.3 OR 13.5 to 13.5`, `11.0 : 11.0`, `26 to26`, `-11.0 : -11.0` → `{"mode":"nat","ranges":[[lo,hi],...]}`.
 
 `gate_domain::parse_official_answer` is regression-tested against all 1,690 upstream official answers (1,680 gradeable + 10 MTA).
+
+## T2 output contract
+
+- `content_repo/questions/<question_id>.md` (3,406 files): YAML frontmatter with all fields above + `### Prompt` and `### Solution` sections. Human-readable mirror; generated files are excluded from markdownlint.
+- `content_repo/manifest.json` (2.4 MB): machine-readable index consumed by `gate_pack` (T3) with `schema_ver`, `source` SHA-256 fingerprints, `counts`, `assets` (`sha256 -> {file, mime_type, encoding, bytes}`), and `questions` array (including `crops` SHA-256 list in manifest order, `answer`, `derived_answer`, `repeat_of`, `search_title`, `md_path`).
 
 ## Compilation
 

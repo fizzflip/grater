@@ -35,11 +35,12 @@ CREATE TABLE concept_cards (
 CREATE TABLE questions (
   id              TEXT PRIMARY KEY,
   topic_id        TEXT NOT NULL REFERENCES topics(id),
-  q_type          TEXT NOT NULL CHECK (q_type IN ('MCQ','MSQ','NAT')),
-  marks           INTEGER NOT NULL CHECK (marks IN (1, 2)),
-  neg_marks       REAL NOT NULL,
+  q_type          TEXT NOT NULL, -- MCQ/MSQ/NAT (gradeable) plus legacy upstream types
+  marks           INTEGER,       -- NULL on legacy questions without marks
+  neg_marks       REAL NOT NULL DEFAULT 0.0,
   expected_secs   INTEGER NOT NULL,
   difficulty      INTEGER NOT NULL CHECK (difficulty BETWEEN 1 AND 5),
+  gradeable       INTEGER NOT NULL DEFAULT 0 CHECK (gradeable IN (0, 1)),
   source_label    TEXT NOT NULL,
   year            INTEGER,
   deprecated_2027 INTEGER NOT NULL DEFAULT 0,
@@ -47,7 +48,7 @@ CREATE TABLE questions (
   discrepancy_ids TEXT,
   prompt_ast      TEXT NOT NULL,
   options_json    TEXT,
-  answer_json     TEXT NOT NULL,
+  answer_json     TEXT,
   hints_ast       TEXT,
   solution_ast    TEXT NOT NULL,
   search_text     TEXT NOT NULL

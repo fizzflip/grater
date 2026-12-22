@@ -116,3 +116,56 @@ topic_overrides:
   13-other-topics/linear-algebra: em.lin_alg
   13-other-topics/calculus: em.calculus
   13-other-topics/probability-statistics: em.prob_stats
+
+  # Remaining subject-qualified slugs (T2: 100% coverage of 3,406 upstream questions)
+  # Digital Logic
+  01-digital-logic/other: dl.boolean_kmap
+  # COA
+  02-computer-organization-architecture/instructions: coa.isa_addr
+  02-computer-organization-architecture/io: coa.io_dma
+  02-computer-organization-architecture/memory: coa.cache_mem
+  02-computer-organization-architecture/datapath-control: coa.alu_ctrl
+  02-computer-organization-architecture/performance: coa.pipelining
+  02-computer-organization-architecture/other: coa.isa_addr
+  # Programming in C
+  03-programming-in-c/control-flow: pds.c_pointers
+  03-programming-in-c/scope-storage: pds.c_pointers
+  03-programming-in-c/functions: pds.c_pointers
+  03-programming-in-c/arrays-strings: pds.linear_ds
+  03-programming-in-c/operators: pds.c_pointers
+  03-programming-in-c/structures: pds.c_pointers
+  03-programming-in-c/other: pds.c_pointers
+  # Data Structures
+  04-data-structures/multiway-trees: pds.trees_bst
+  04-data-structures/other: pds.linear_ds
+  # Algorithms
+  05-algorithms/correctness: alg.asymptotics
+  05-algorithms/complexity: alg.asymptotics
+  05-algorithms/other: alg.asymptotics
+  # Theory of Computation
+  06-theory-of-computation/complexity: toc.tm_undecid
+  06-theory-of-computation/other: toc.reg_fa
+  # Compiler Design
+  07-compiler-design/tools-phases: cd.lex_parse
+  07-compiler-design/code-generation: cd.icg_opt_dfa
+  07-compiler-design/other: cd.lex_parse
+  # Operating Systems
+  08-operating-systems/io-storage: os.file_sys
+  08-operating-systems/memory-allocation: os.virt_mem
+  08-operating-systems/other: os.proc_threads
+  # DBMS
+  09-database-management-systems/recovery: db.txn_conc
+  # Computer Networks
+  10-computer-networks/physical: cn.dll_mac
+  10-computer-networks/layers: cn.dll_mac
+  10-computer-networks/security: cn.dll_mac
+  10-computer-networks/other: cn.dll_mac
+  # Discrete Math
+  12-discrete-mathematics/proofs: em.logic
+  12-discrete-mathematics/other: em.sets_rel_lat
+  # Other topics (deprecated via syllabus.json; mapped to nearest EM node)
+  13-other-topics/numerical: em.lin_alg
+  13-other-topics/software-engineering: em.lin_alg
+  13-other-topics/other-computing: em.lin_alg
+  13-other-topics/other: em.lin_alg
+  13-other-topics/web-technologies: em.lin_alg

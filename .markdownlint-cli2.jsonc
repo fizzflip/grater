@@ -9,6 +9,7 @@
   "globs": ["**/*.md"],
   "ignores": [
     "gate-pyq/**",
+    "content_repo/questions/**",
     "docs/reference/design-blueprint.md",
     "target/**",
     ".devenv/**",
