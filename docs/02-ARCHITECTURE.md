@@ -16,7 +16,8 @@ Single rule: **Flutter renders and captures input; Rust owns all state, math, SQ
 ## Databases
 
 - **`content.db`** (read-only, attached as `content`): `pack_meta`, `topics`, `topic_prereqs`, `concept_cards`, `questions`, `assets`, `search_fts`.
-- **`user_state.db`** (read-write, WAL): `sync_events`, `applied_batches`, `fsrs_states`, `attempts`, `mock_sessions`, `user_prefs`. Added `answer_source` to `questions` (content DB) and `answer_tier` to attempts where needed.
+- **`user_state.db`** (read-write, WAL): `sync_events`, `applied_batches`, `fsrs_states`, `attempts`, `mock_sessions`, `user_prefs`. **All UTC timestamps are milliseconds** to avoid unit bugs. `questions` (content DB) carries `answer_source` and `discrepancy_ids`.
+- **Causal replay order:** `sync_events` are replayed by `(created_at_ms ASC, event_id ASC)`, not raw ULID — a later-generated ULID on another device can carry an earlier creation time, which would apply `ErrorTag` before its `Attempt`.
 
 ## Review fixes baked into T1 (from the design review)
 
