@@ -14,6 +14,7 @@
     # wrapper fetches Android SDK artifacts during shell evaluation, which is slow
     # and not reliably cached. Use `nix-shell -p flutter` or `comma flutter` on demand.
     pkgs.sccache
+    pkgs.mold
     pkgs.cargo-nextest
     pkgs.cargo-deny
     pkgs.cargo-audit
@@ -29,6 +30,8 @@
   enterShell = ''
     export CARGO_TARGET_DIR="$PWD/target"
     export SCCACHE_DIR="$PWD/.sccache"
+    export SCCACHE_CACHE_SIZE="10G"
+    export SCCACHE_BASEDIRS="$PWD"
     export RUSTC_WRAPPER="sccache"
     mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR"
     echo "grater devshell ready — target: $CARGO_TARGET_DIR | cache: $SCCACHE_DIR"

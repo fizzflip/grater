@@ -8,6 +8,7 @@ all targets here; heavier commands shell out to cargo/flutter when available.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -211,8 +212,15 @@ def run(cmd: list[str], *, cwd: Path | None = None) -> int:
     if exe is None:
         print(f"PREREQ MISSING: {cmd[0]} (see docs/05-DEVELOPMENT.md)")
         return 2
+    env = os.environ.copy()
+    env.setdefault("CARGO_TARGET_DIR", str(ROOT / "target"))
+    env.setdefault("SCCACHE_DIR", str(ROOT / ".sccache"))
+    env.setdefault("SCCACHE_CACHE_SIZE", "10G")
+    env.setdefault("SCCACHE_BASEDIRS", str(ROOT))
+    if shutil.which("sccache") is not None:
+        env.setdefault("RUSTC_WRAPPER", "sccache")
     print("$", " ".join(cmd))
-    return subprocess.call(cmd, cwd=cwd or ROOT)
+    return subprocess.call(cmd, cwd=cwd or ROOT, env=env)
 
 
 def main() -> int:

@@ -2,7 +2,7 @@
 # Delegates to tools/grater.py so commands also work without GNU make.
 .DEFAULT_GOAL := help
 
-.PHONY: help check content test nextest sim lint fmt clippy audit deny check-content run-desktop apk verify docs-check
+.PHONY: help check content test nextest sim lint fmt clippy audit deny check-content cache-stats run-desktop apk verify docs-check
 
 help:
 	@python3 tools/grater.py help
@@ -30,6 +30,10 @@ deny:
 
 check-content:
 	@python3 tools/check_content.py --db out/content.db
+
+cache-stats:
+	@du -sh target .sccache 2>/dev/null || true
+	@SCCACHE_DIR="$$PWD/.sccache" sccache --show-stats
 
 lint:
 	@python3 tools/grater.py lint

@@ -29,9 +29,13 @@ Or in an interactive terminal with comma: `, devenv`, `, cargo`, `, flutter`.
 |---|---|---|
 | Dependency resolution | `Cargo.lock` committed | repo root |
 | Incremental Rust build | `CARGO_TARGET_DIR` | `./target/` (gitignored) |
-| Cross-branch compile cache | `sccache` via `RUSTC_WRAPPER` | `./.sccache/` (gitignored) |
+| Cross-branch compile cache | `sccache` via `RUSTC_WRAPPER` (`10G` cap, `SCCACHE_BASEDIRS=$PWD`) | `./.sccache/` (gitignored) |
 | Nix toolchain | prebuilt nixpkgs + devenv eval cache | nix-store / `.devenv/` |
-| CI | `Swatinem/rust-cache` + `sccache-action` + Flutter action cache | GitHub Actions |
+| CI | `Swatinem/rust-cache` + `sccache-action` (`CARGO_INCREMENTAL=0`) + Flutter action cache | GitHub Actions |
+
+- **`CARGO_INCREMENTAL` policy:** CI forces `CARGO_INCREMENTAL=0` so `sccache` caches workspace `rlib`s across PRs/branches on cold runners. Local shells keep Cargo's default `CARGO_INCREMENTAL=1` for ~1s single-branch edits while `sccache` still caches non-incremental registry dependencies; export `CARGO_INCREMENTAL=0` when switching branches or rebuilding after `cargo clean`.
+- **`tools/grater.py` defaults:** `run()` auto-sets `CARGO_TARGET_DIR`, `SCCACHE_DIR`, `SCCACHE_CACHE_SIZE=10G`, `SCCACHE_BASEDIRS`, and `RUSTC_WRAPPER=sccache` (when present) even outside `devenv shell`. Run `make cache-stats` to inspect sizes and hit rates.
+- **No global `.cargo/config.toml`:** `rustc-wrapper` and linker flags (`pkgs.mold` is included in `devenv.nix` for future refresh) are intentionally not hardcoded globally so cross-platform builds (Windows/Android/plain Cargo per D4) stay portable.
 
 Optional remote sccache backend (S3 / GCS / Cachix) can be added later by setting `SCCACHE_BUCKET` — no code change needed. `cachix.enable = false` in `devenv.nix` so no account is required.
 
