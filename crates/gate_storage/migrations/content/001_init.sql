@@ -37,7 +37,7 @@ CREATE TABLE questions (
   topic_id        TEXT NOT NULL REFERENCES topics(id),
   q_type          TEXT NOT NULL, -- MCQ/MSQ/NAT (gradeable) plus legacy upstream types
   marks           INTEGER,       -- NULL on legacy questions without marks
-  neg_marks       REAL NOT NULL DEFAULT 0.0,
+  neg_marks       REAL NOT NULL DEFAULT 0.0 CHECK (neg_marks <= 0.0),
   expected_secs   INTEGER NOT NULL,
   difficulty      INTEGER NOT NULL CHECK (difficulty BETWEEN 1 AND 5),
   gradeable       INTEGER NOT NULL DEFAULT 0 CHECK (gradeable IN (0, 1)),
@@ -51,7 +51,16 @@ CREATE TABLE questions (
   answer_json     TEXT,
   hints_ast       TEXT,
   solution_ast    TEXT NOT NULL,
-  search_text     TEXT NOT NULL
+  search_text     TEXT NOT NULL,
+  CHECK (
+    gradeable = 0 OR (
+      q_type IN ('MCQ','MSQ','NAT')
+      AND marks IN (1, 2)
+      AND answer_json IS NOT NULL
+      AND answer_source = 'OFFICIAL'
+      AND deprecated_2027 = 0
+    )
+  )
 );
 
 CREATE TABLE assets (

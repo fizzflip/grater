@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build-time importer: gate-pyq/ -> content_repo/questions/*.md + manifest.json.
 
-T2 implementation. No network calls, no LLM, no PDF parsing. Stdlib-only.
+T2 implementation. No network calls, no LLM, no PDF parsing. Requires PyYAML.
 The read-only upstream fixture in gate-pyq/ is never modified.
 """
 
@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,22 +108,24 @@ def parse_official_answer(q_type: str, raw: str | None) -> dict | None:
         alts = set()
         for part in s.split(" OR "):
             mask = 0
-            for tok in re.split(r"[^A-D]+", part):
-                if tok:
-                    mask |= 1 << ("ABCD".index(tok[0]))
+            for tok in re.split(r"[,;\s]+", part):
+                if not tok:
+                    continue
+                if tok not in {"A", "B", "C", "D"}:
+                    return None
+                mask |= 1 << ("ABCD".index(tok))
             if mask == 0:
                 return None
             alts.add(mask)
-        return {"mode": "msq", "alternatives": sorted(alts)}
+        return {"mode": "msq", "alternatives": sorted(alts)} if alts else None
     # NAT
+    num = r"-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
     ranges = []
     for part in s.split(" OR "):
         part = part.strip()
-        m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*:\s*(-?\d+(?:\.\d+)?)", part)
+        m = re.fullmatch(rf"({num})\s*:\s*({num})", part)
         if not m:
-            m = re.fullmatch(
-                r"(-?\d+(?:\.\d+)?)\s*to\s*(-?\d+(?:\.\d+)?)", part, re.IGNORECASE
-            )
+            m = re.fullmatch(rf"({num})\s*to\s*({num})", part, re.IGNORECASE)
         if m:
             lo, hi = float(m.group(1)), float(m.group(2))
         else:
@@ -129,7 +133,7 @@ def parse_official_answer(q_type: str, raw: str | None) -> dict | None:
                 lo = hi = float(part)
             except ValueError:
                 return None
-        if lo > hi:
+        if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
             return None
         ranges.append([lo, hi])
     return {"mode": "nat", "ranges": ranges} if ranges else None
@@ -163,6 +167,13 @@ def classify_tier(q: UpstreamQuestion, *, deprecated: bool, answer: dict | None)
     return AnswerTier.DERIVED
 
 
+def _question_sort_key(qid: str) -> tuple[int, int, int, str]:
+    m = re.match(r"^CS-(\d{4})(?:-S(\d+))?-Q(\d+)$", qid)
+    if not m:
+        return (0, 0, 0, qid)
+    return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3)), qid)
+
+
 def load_repeat_map(path: Path) -> dict[str, str]:
     """Map the later question of each source-reviewed repeat pair to the earlier one."""
     data = load_json(path)
@@ -173,8 +184,11 @@ def load_repeat_map(path: Path) -> dict[str, str]:
         a, b = pair.get("a"), pair.get("b")
         if not a or not b:
             continue
-        # Lexicographic ID with year prefix approximates chronological order.
-        earlier, later = sorted((a, b))
+        earlier, later = sorted((a, b), key=_question_sort_key)
+        if later in out and out[later] != earlier:
+            raise ValueError(
+                f"duplicate repeat_of target {later}: {out[later]} vs {earlier}"
+            )
         out[later] = earlier
     return out
 
@@ -196,6 +210,11 @@ def main() -> int:
     )
     ap.add_argument("--year-min", type=int, default=1991)
     ap.add_argument("--official-only", action="store_true")
+    ap.add_argument(
+        "--skip-corpus-assertions",
+        action="store_true",
+        help="skip hard-coded 3406/165/1505 full-corpus count checks (for synthetic fixtures)",
+    )
     args = ap.parse_args()
 
     data_dir = args.gate_pyq / "data"
@@ -233,16 +252,15 @@ def main() -> int:
             assign[qid] = f"{subject}/{slug}"
 
     out_questions = args.out / "questions"
-    out_questions.mkdir(parents=True, exist_ok=True)
-    # Remove previously generated question files so filtered runs (--year-min,
-    # --official-only) do not leave stale artifacts behind.
-    for stale in out_questions.glob("CS-*.md"):
-        stale.unlink()
-
-    full_corpus = not args.official_only and args.year_min == 1991
+    full_corpus = (
+        not args.official_only
+        and args.year_min == 1991
+        and not args.skip_corpus_assertions
+    )
 
     assets: dict[str, dict] = {}
     manifest_questions: list[dict] = []
+    rendered_md: list[tuple[str, str]] = []
     tier_counts: dict[str, int] = {t: 0 for t in TIERS}
     unresolved_aliases: set[str] = set()
     deprecated_count = 0
@@ -291,11 +309,11 @@ def main() -> int:
             and answer is not None
         )
         neg_marks = (
-            (1.0 / 3.0 if q.marks == 1 else 2.0 / 3.0)
+            (-1.0 / 3.0 if q.marks == 1 else -2.0 / 3.0)
             if (gradeable and q.question_type == "MCQ")
             else 0.0
         )
-        expected_secs = 165 if q.marks == 2 else 90
+        expected_secs = 165 if (q.marks is not None and q.marks >= 2) else 90
 
         # Crop assets in deterministic manifest order, deduped by SHA-256 of file bytes.
         # Upstream `crop_sha256` is NOT the WebP byte hash, so compute it ourselves.
@@ -372,10 +390,10 @@ def main() -> int:
             f"### Prompt\n\n{q.question_text.strip()}\n\n"
             f"### Solution\n\n{q.solution.strip()}\n"
         )
-        (out_questions / f"{q.question_id}.md").write_text(md, encoding="utf-8")
+        rendered_md.append((q.question_id, md))
         written += 1
 
-    # Deterministic checks before writing the manifest.
+    # Deterministic checks BEFORE mutating output directory or writing manifest.
     if unresolved_aliases:
         raise RuntimeError(
             f"Unmapped subject/slug aliases ({len(unresolved_aliases)}): {sorted(unresolved_aliases)[:20]}"
@@ -401,6 +419,11 @@ def main() -> int:
             "syllabus_sha256": sha256_file(syllabus_path),
             "topics_sha256": sha256_file(topics_path),
             "crop_manifest_sha256": sha256_file(crop_manifest_path),
+            "repeats_sha256": sha256_file(repeats_path)
+            if repeats_path.is_file()
+            else None,
+            "syllabus_yaml_sha256": sha256_file(args.repo / "syllabus.yaml"),
+            "topic_aliases_sha256": sha256_file(args.repo / "topic_aliases.yaml"),
         },
         "counts": {
             "questions": written,
@@ -417,10 +440,20 @@ def main() -> int:
         "assets": assets,
         "questions": manifest_questions,
     }
-    (args.out / "manifest.json").write_text(
+
+    # Commit validated output non-destructively (stale cleanup happens only after checks pass).
+    out_questions.mkdir(parents=True, exist_ok=True)
+    for stale in out_questions.glob("CS-*.md"):
+        stale.unlink()
+    for qid, md in rendered_md:
+        (out_questions / f"{qid}.md").write_text(md, encoding="utf-8")
+
+    manifest_tmp = args.out / "manifest.json.tmp"
+    manifest_tmp.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=None, separators=(",", ":")),
         encoding="utf-8",
     )
+    os.replace(manifest_tmp, args.out / "manifest.json")
 
     print(f"Wrote {written} question Markdown files to {out_questions}")
     print(

@@ -50,9 +50,9 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 ## T2 output contract
 
 - `content_repo/questions/<question_id>.md` (3,406 files): YAML frontmatter with all fields above + `### Prompt` and `### Solution` sections. Human-readable mirror; generated files are excluded from markdownlint.
-- `content_repo/manifest.json` (2.4 MB): machine-readable index consumed by `gate_pack` (T3) with `schema_ver`, `source` SHA-256 fingerprints, `counts`, `assets` (`sha256 -> {file, mime_type, encoding, bytes}`), and `questions` array (including `crops` SHA-256 list in manifest order, `answer`, `derived_answer`, `repeat_of`, `search_title`, `md_path`).
+- `content_repo/manifest.json` (2.4 MB): machine-readable index consumed by `gate_pack` (T3) with `schema_ver`, `source` SHA-256 fingerprints (`questions`, `syllabus`, `topics`, `crop_manifest`, `repeats`, `syllabus.yaml`, `topic_aliases.yaml`), `counts`, `assets` (`sha256 -> {file, mime_type, encoding, bytes}`), and `questions` array (including `crops` SHA-256 list in manifest order, `answer`, `derived_answer`, `repeat_of`, `search_title`, `md_path`).
 
-Run `python3 tools/import_nlplug.py` (full corpus, deterministic/idempotent). `--repo` sets the schema YAML input directory (default `content_repo`), `--out` sets generated output directory; `--year-min` and `--official-only` filter the corpus and skip full-corpus count assertions. Generated `CS-*.md` files in `--out/questions` are replaced on each run; `content_repo/questions/**` is excluded from markdownlint so generated output stays canonical.
+Run `python3 tools/import_nlplug.py` (requires PyYAML; full corpus, deterministic/idempotent, validates before replacing output). `--repo` sets the schema YAML input directory (default `content_repo`), `--out` sets generated output directory; `--year-min`, `--official-only`, and `--skip-corpus-assertions` filter or test the importer safely. Generated `CS-*.md` files in `--out/questions` are replaced only after checks pass; `manifest.json` is written atomically via temp file + `os.replace`. `content_repo/questions/**` is excluded from markdownlint so generated output stays canonical.
 
 ## Compilation
 

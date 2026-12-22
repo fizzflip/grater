@@ -5,12 +5,13 @@ All logic lives in Rust; every core invariant is testable with `cargo test --wor
 ## Required test suites (implemented in T1–T6)
 
 1. **`gate_domain`** — strict answer-spec parsing for MCQ, MSQ alternatives (`A, C, D or C, D` + malformed rejection like `AB`, `A; E`), multi-range/negative/scientific NAT (`13.3 to 13.3 OR 13.5 to 13.5`), MTA skip, serde round-trips for all AST/event/syllabus types, full 1,690-row upstream regression check.
-2. **`gate_storage`** — migrations apply from empty DB (`main` + `content.sqlite_master`, WAL, `busy_timeout`, `foreign_keys`, `CHECK`s, `assets` `raw`/`zstd` encoding, `schema_ver` check, atomic rename); atomic rollback on constraint violations; duplicate `attempt_id` idempotency; monotonic ULIDs; deterministic replay across out-of-order same-item attempts, `ErrorTag` before `Attempt`, `PrefUpdated` LWW, sticky `false_mastery`; plus `tests/t1_simulations.rs` (3 deterministic simulations: 3-device sync convergence, 5,000-event/10-restart scale on 3,406 Qs, and read-only `gate-pyq` corpus dry-run).
-3. **`gate_pack`** — compiles a fixture `content_repo` with one MCQ, MSQ, NAT, one image, one card; asserts AST JSON, FTS5 hit, zstd asset round-trip; rejects cyclic DAG and malformed answers.
-4. **`gate_scheduler`** — auto-rating matrix (lucky guess → Again; Sure+Wrong → Again+false_mastery; Sure+Fast → Easy), retention ratchet (0.88/0.90/0.94/0.96), exam clamping, fractional elapsed days so same-day reviews are not skipped.
-5. **`gate_analytics`** — fixture DB with known bleed, calibration, and ROI values; assert SQL outputs; daily plan is deterministic across rebuilds.
-6. **`gate_ffi`** — FRB codegen succeeds; Dart bindings present.
-7. **Flutter** — `flutter test` renders AST blocks (paragraph, inline/display math, code, callout, asset image) without exceptions.
+2. **`gate_storage`** — migrations apply from empty DB (`main` + `content.sqlite_master`, WAL, `busy_timeout`, `foreign_keys`, `CHECK`s including `neg_marks <= 0.0` and `gradeable = 1` invariants, `assets` `raw`/`zstd` encoding, `schema_ver` check, atomic rename); atomic rollback on constraint violations; duplicate `attempt_id` idempotency; monotonic ULIDs; deterministic replay across out-of-order same-item attempts, `ErrorTag` before `Attempt`, `PrefUpdated` LWW, sticky `false_mastery`; `tests/t1_simulations.rs` (3 deterministic simulations); and `tests/t2_quality_gate.rs` (Rust↔Python parity on all 1,680 answers + full 3,406-Q / 3,871-WebP `content.db` & 200-attempt sprint simulation).
+3. **`tools/test_import_nlplug.py`** — unit tests (`is_mta`, strict MSQ/NAT parser, `compute_deprecated`, `classify_tier`, numeric repeat sort + duplicate guard), committed `content_repo/` contract & frontmatter parity checks, plus corpus-coupled determinism, filtered stale-cleanup, non-destructive fault-injection, synthetic collision fixture, WebP magic/hash, and body parity tests.
+4. **`gate_pack`** — compiles a fixture `content_repo` with one MCQ, MSQ, NAT, one image, one card; asserts AST JSON, FTS5 hit, raw WebP / optional zstd asset round-trip; rejects cyclic DAG and malformed answers.
+5. **`gate_scheduler`** — auto-rating matrix (lucky guess → Again; Sure+Wrong → Again+false_mastery; Sure+Fast → Easy), retention ratchet (0.88/0.90/0.94/0.96), exam clamping, fractional elapsed days so same-day reviews are not skipped.
+6. **`gate_analytics`** — fixture DB with known bleed, calibration, and ROI values; assert SQL outputs; daily plan is deterministic across rebuilds.
+7. **`gate_ffi`** — FRB codegen succeeds; Dart bindings present.
+8. **Flutter** — `flutter test` renders AST blocks (paragraph, inline/display math, code, callout, asset image) without exceptions.
 
 ## Content invariants (`tools/check_content.py`)
 

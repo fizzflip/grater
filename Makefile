@@ -2,7 +2,7 @@
 # Delegates to tools/grater.py so commands also work without GNU make.
 .DEFAULT_GOAL := help
 
-.PHONY: help check content test nextest sim lint fmt clippy audit deny check-content cache-stats run-desktop apk verify docs-check
+.PHONY: help check content test test-py nextest sim lint fmt clippy audit deny check-content cache-stats run-desktop apk verify docs-check
 
 help:
 	@python3 tools/grater.py help
@@ -15,6 +15,9 @@ content:
 
 test:
 	@python3 tools/grater.py test
+
+test-py:
+	@python3 -m unittest discover -s tools -p 'test_*.py' -v
 
 nextest:
 	@cargo nextest run --workspace

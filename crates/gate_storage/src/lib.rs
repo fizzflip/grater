@@ -569,6 +569,20 @@ mod tests {
             [],
         )
         .unwrap();
+        // Reject positive neg_marks and invalid gradeable=1 rows.
+        for bad_sql in [
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('neg_pos', 'os.scheduling', 'MCQ', 1, 0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_der', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'DERIVED', '[]', '{}', '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_dep', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 1, 'OFFICIAL', '[]', '{}', '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_m3', 'os.scheduling', 'MCQ', 3, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_desc', 'os.scheduling', 'DESCRIPTIVE', 1, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_null', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', NULL, '[]', '')",
+        ] {
+            assert!(
+                conn.execute(bad_sql, []).is_err(),
+                "expected CHECK rejection for: {bad_sql}"
+            );
+        }
         assert!(
             conn.execute(
                 "INSERT INTO questions (
