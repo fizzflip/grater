@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import sqlite3
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,7 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def check(db_path: Path) -> int:
     if not db_path.is_file():
-        print(f"content.db not found: {db_path} (run `python3 tools/grater.py content` first)")
+        print(
+            f"content.db not found: {db_path} (run `python3 tools/grater.py content` first)"
+        )
         return 2
 
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)

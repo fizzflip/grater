@@ -20,7 +20,7 @@ echo "== yamllint (YAML) =="
 yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml
 
 echo "== markdownlint (Markdown) =="
-markdownlint-cli2 "**/*.md" "#gate-pyq/**" "#target/**" "#.devenv/**"
+markdownlint-cli2
 
 echo "== dart format + analyze =="
 (cd app && dart format --output=none --set-exit-if-changed lib && flutter analyze)

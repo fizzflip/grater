@@ -2,8 +2,8 @@
 
 ## Primary corpus: `gate-pyq/` (nlplug / GATE CS Archive)
 
-- Site: https://gate.nlplug.com/
-- Repository: https://github.com/SathiyarajS/gate-pyq (copied locally as `gate-pyq/`, **read-only**)
+- Site: <https://gate.nlplug.com/>
+- Repository: <https://github.com/SathiyarajS/gate-pyq> (copied locally as `gate-pyq/`, **read-only**)
 - Coverage: 3,406 GATE CS questions, 1991–2026, 46 papers, 13 subjects.
 - Official keys: 1,690 records with `official_answer` (all 2011–2026); 1,580 `official_key_matched`.
 - Solutions: all 3,406 records; independently derived, not yet formally `reviewed` (upstream README: all papers remain pending).

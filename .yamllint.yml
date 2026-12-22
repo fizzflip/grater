@@ -4,6 +4,9 @@ rules:
   truthy: disable
   document-start: disable
   comments-indentation: disable
+  # Aligned flow mappings in syllabus.yaml are intentional
+  braces: disable
+  commas: disable
 ignore: |
   gate-pyq/
   target/

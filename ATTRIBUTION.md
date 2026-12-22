@@ -4,8 +4,8 @@
 
 The question bank in `gate-pyq/` comes from the **GATE CS Archive** by NL Plug Solutions / `SathiyarajS`:
 
-- Site: https://gate.nlplug.com/
-- Repository: https://github.com/SathiyarajS/gate-pyq
+- Site: <https://gate.nlplug.com/>
+- Repository: <https://github.com/SathiyarajS/gate-pyq>
 - Content licence: **CC BY-NC-SA 4.0** (non-commercial, attribution, share-alike)
 - Code licence: MIT
 

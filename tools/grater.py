@@ -34,32 +34,36 @@ CRATES = [
     "gate_analytics",
     "gate_ffi",
 ]
-REQUIRED = [
-    "Cargo.toml",
-    "Makefile",
-    "README.md",
-    "ATTRIBUTION.md",
-    ".gitignore",
-    ".editorconfig",
-    "tools/grater.py",
-    "tools/import_nlplug.py",
-    "tools/check_content.py",
-    "tools/requirements.txt",
-    "content_repo/syllabus.yaml",
-    "content_repo/topic_aliases.yaml",
-    "app/pubspec.yaml",
-    "app/lib/main.dart",
-    "app/lib/render/ast_renderer.dart",
-    "gate-pyq/data/questions.json",
-] + [f"docs/{d}" for d in DOCS] + [
-    path
-    for c in CRATES
-    for path in (
-        [f"crates/{c}/Cargo.toml", f"crates/{c}/src/lib.rs"]
-        if c != "gate_pack"
-        else [f"crates/{c}/Cargo.toml", f"crates/{c}/src/main.rs"]
-    )
-]
+REQUIRED = (
+    [
+        "Cargo.toml",
+        "Makefile",
+        "README.md",
+        "ATTRIBUTION.md",
+        ".gitignore",
+        ".editorconfig",
+        "tools/grater.py",
+        "tools/import_nlplug.py",
+        "tools/check_content.py",
+        "tools/requirements.txt",
+        "content_repo/syllabus.yaml",
+        "content_repo/topic_aliases.yaml",
+        "app/pubspec.yaml",
+        "app/lib/main.dart",
+        "app/lib/render/ast_renderer.dart",
+        "gate-pyq/data/questions.json",
+    ]
+    + [f"docs/{d}" for d in DOCS]
+    + [
+        path
+        for c in CRATES
+        for path in (
+            [f"crates/{c}/Cargo.toml", f"crates/{c}/src/lib.rs"]
+            if c != "gate_pack"
+            else [f"crates/{c}/Cargo.toml", f"crates/{c}/src/main.rs"]
+        )
+    ]
+)
 
 
 def check() -> int:
@@ -71,12 +75,14 @@ def check() -> int:
         return 1
 
     text = (ROOT / "content_repo/syllabus.yaml").read_text(encoding="utf-8")
-    topic_lines = re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.M)
+    topic_lines = re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.MULTILINE)
     active = [ln for ln in topic_lines if "deprecated_2027: true" not in ln]
     weights = [float(w) for w in re.findall(r"weight:\s*([0-9.]+)", text)]
     total = sum(w for w in weights if w > 0)
     print(f"OK: {len(REQUIRED)} required files present")
-    print(f"OK: syllabus.yaml declares {len(active)} active + {len(topic_lines) - len(active)} deprecated topics, active weight sum = {total:.1f}")
+    print(
+        f"OK: syllabus.yaml declares {len(active)} active + {len(topic_lines) - len(active)} deprecated topics, active weight sum = {total:.1f}"
+    )
     if len(active) != 54 or abs(total - 100.0) > 1.0:
         print("FAIL: expected 54 active topics and weight sum 100.0")
         return 1
@@ -117,8 +123,17 @@ def main() -> int:
     ap.add_argument(
         "command",
         choices=[
-            "help", "check", "docs-check", "content", "test", "fmt",
-            "lint", "clippy", "run-desktop", "apk", "verify",
+            "help",
+            "check",
+            "docs-check",
+            "content",
+            "test",
+            "fmt",
+            "lint",
+            "clippy",
+            "run-desktop",
+            "apk",
+            "verify",
         ],
     )
     args = ap.parse_args()
@@ -139,8 +154,12 @@ def main() -> int:
             ("verify", "run check, docs-check, content and test"),
         ]:
             print(f"  {name:<12} {desc}")
-        print("\nToolchain: `devenv shell` (prebuilt nixpkgs binaries), or `comma <command>` interactively")
-        print("CARGO_TARGET_DIR=./target and sccache keep Rust builds out of nix-store.")
+        print(
+            "\nToolchain: `devenv shell` (prebuilt nixpkgs binaries), or `comma <command>` interactively"
+        )
+        print(
+            "CARGO_TARGET_DIR=./target and sccache keep Rust builds out of nix-store."
+        )
         return 0
 
     if args.command == "check":
@@ -148,10 +167,32 @@ def main() -> int:
     if args.command == "docs-check":
         return docs_check()
     if args.command == "content":
-        rc = run([sys.executable, "tools/import_nlplug.py", "--gate-pyq", "gate-pyq", "--out", "content_repo"])
+        rc = run(
+            [
+                sys.executable,
+                "tools/import_nlplug.py",
+                "--gate-pyq",
+                "gate-pyq",
+                "--out",
+                "content_repo",
+            ]
+        )
         if rc != 0:
             return rc
-        return run(["cargo", "run", "-p", "gate_pack", "--", "build", "--repo", "content_repo", "--out", "out/content.db"])
+        return run(
+            [
+                "cargo",
+                "run",
+                "-p",
+                "gate_pack",
+                "--",
+                "build",
+                "--repo",
+                "content_repo",
+                "--out",
+                "out/content.db",
+            ]
+        )
     if args.command == "test":
         rc = run(["cargo", "test", "--workspace"])
         return rc if rc != 0 else run(["flutter", "test"], cwd=ROOT / "app")

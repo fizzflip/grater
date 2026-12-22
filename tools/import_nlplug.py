@@ -39,18 +39,27 @@ class UpstreamQuestion:
 class AnswerTier:
     """Grading provenance tier recorded on each compiled question."""
 
-    OFFICIAL = "OFFICIAL"        # official_answer + official_key_matched
-    DERIVED = "DERIVED"          # 1991-2010 derived answers only
+    OFFICIAL = "OFFICIAL"  # official_answer + official_key_matched
+    DERIVED = "DERIVED"  # 1991-2010 derived answers only
     DISCREPANCY = "DISCREPANCY"  # catalogued key/solution conflict; never graded
-    EXCLUDED = "EXCLUDED"        # out of GATE 2027 syllabus
+    EXCLUDED = "EXCLUDED"  # out of GATE 2027 syllabus
 
 
 def load_upstream(path: Path) -> list[UpstreamQuestion]:
     """Load and minimally validate the upstream corpus."""
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
-        raise ValueError(f"expected a JSON list in {path}")
-    return [UpstreamQuestion(**{k: v for k, v in row.items() if k in UpstreamQuestion.__dataclass_fields__}) for row in raw]
+        raise TypeError(f"expected a JSON list in {path}")
+    return [
+        UpstreamQuestion(
+            **{
+                k: v
+                for k, v in row.items()
+                if k in UpstreamQuestion.__dataclass_fields__
+            }
+        )
+        for row in raw
+    ]
 
 
 def classify_tier(q: UpstreamQuestion) -> str:
@@ -59,7 +68,10 @@ def classify_tier(q: UpstreamQuestion) -> str:
         return AnswerTier.EXCLUDED
     if q.discrepancy_ids or q.verification_status == "discrepancy_open":
         return AnswerTier.DISCREPANCY
-    if q.official_answer is not None and q.verification_status == "official_key_matched":
+    if (
+        q.official_answer is not None
+        and q.verification_status == "official_key_matched"
+    ):
         return AnswerTier.OFFICIAL
     return AnswerTier.DERIVED
 
@@ -78,7 +90,9 @@ def main() -> int:
 
     rows = load_upstream(questions_path)
     print(f"Loaded {len(rows)} upstream questions from {questions_path}")
-    print("TODO(T2): map topics, tier answers, emit Markdown into", args.out / "questions")
+    print(
+        "TODO(T2): map topics, tier answers, emit Markdown into", args.out / "questions"
+    )
     return 0
 
 

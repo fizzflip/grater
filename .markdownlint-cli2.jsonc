@@ -3,8 +3,15 @@
   "config": {
     "MD013": false,
     "MD033": false,
-    "MD041": false
+    "MD041": false,
+    "MD060": false
   },
   "globs": ["**/*.md"],
-  "ignores": ["gate-pyq/**", "target/**", ".devenv/**", ".direnv/**"]
+  "ignores": [
+    "gate-pyq/**",
+    "Gemini - GATE 2027 App Design.md",
+    "target/**",
+    ".devenv/**",
+    ".direnv/**"
+  ]
 }

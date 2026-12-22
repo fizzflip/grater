@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/gate_domain",
-    "crates/gate_storage",
-    "crates/gate_pack",
-    "crates/gate_scheduler",
-    "crates/gate_analytics",
-    "crates/gate_ffi",
+  "crates/gate_domain",
+  "crates/gate_storage",
+  "crates/gate_pack",
+  "crates/gate_scheduler",
+  "crates/gate_analytics",
+  "crates/gate_ffi",
 ]
 
 [workspace.package]
@@ -17,7 +17,11 @@ description = "grater - offline-first GATE 2027 CS revision engine"
 
 [workspace.dependencies]
 anyhow = "1.0"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+chrono = { version = "0.4", default-features = false, features = [
+  "std",
+  "clock",
+  "serde",
+] }
 clap = { version = "4.5", features = ["derive"] }
 flutter_rust_bridge = "=2.13.0"
 fsrs = "7.0.0"

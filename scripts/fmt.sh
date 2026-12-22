@@ -7,7 +7,7 @@ cargo fmt --all
 taplo fmt Cargo.toml crates/*/Cargo.toml
 ruff check --fix tools
 ruff format tools
-markdownlint-cli2 --fix "**/*.md" "#gate-pyq/**" "#target/**" "#.devenv/**"
+markdownlint-cli2 --fix
 (cd app && dart format lib)
 
 echo "fmt OK"
