@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Post-compile verification for out/content.db (T3).
 
-Checks schema version, manifest parity, SQL constraints, AST/answer JSON,
-WebP asset SHA-256 integrity, FTS5 index and pack_manifest.json checksum.
-Uses stdlib sqlite3 only.
+Checks schema version, SQLite integrity/foreign keys/vacuum state, stray temp
+files, pack_manifest.json parity + checksum, per-row parity against
+content_repo/manifest.json, AST quality (no empty lists/ASTs), WebP/zstd asset
+integrity, and FTS5 coverage across active domains. Uses stdlib sqlite3 only.
 """
 
 from __future__ import annotations
@@ -16,13 +17,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_SCHEMA_VER = 1
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+FTS_DOMAIN_PROBES = (
+    "probability",
+    "eigenvalue",
+    "boolean",
+    "cache",
+    "pointer",
+    "sorting",
+    "automata",
+    "parser",
+    "deadlock",
+    "normalization",
+    "tcp",
+)
 
 
 def fail(msg: str) -> None:
     print(f"FAIL: {msg}")
 
 
-def check(db_path: Path, repo: Path) -> int:
+def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     if not db_path.is_file():
         fail(
             f"content.db not found: {db_path} (run `python3 tools/grater.py content` first)"
@@ -31,11 +46,28 @@ def check(db_path: Path, repo: Path) -> int:
 
     manifest = json.loads((repo / "manifest.json").read_text(encoding="utf-8"))
     counts = manifest["counts"]
+    manifest_by_id = {q["id"]: q for q in manifest["questions"]}
     pack_manifest_path = db_path.parent / "pack_manifest.json"
     errors: list[str] = []
 
+    stray_tmps = sorted(p.name for p in db_path.parent.glob("*.tmp"))
+    if stray_tmps:
+        errors.append(f"stray temp files beside content.db: {stray_tmps}")
+
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            errors.append(f"PRAGMA integrity_check={integrity}")
+        fk_errs = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_errs:
+            errors.append(
+                f"PRAGMA foreign_key_check returned {len(fk_errs)} violations"
+            )
+        freelist = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        if freelist != 0:
+            errors.append(f"PRAGMA freelist_count={freelist} (expected 0 after VACUUM)")
+
         row = conn.execute(
             "SELECT pack_id, schema_ver, content_ver, built_at_ms FROM pack_meta"
         ).fetchone()
@@ -62,8 +94,9 @@ def check(db_path: Path, repo: Path) -> int:
         }
         got = {k: conn.execute(sql).fetchone()[0] for k, sql in queries.items()}
 
+        expected_topics = counts.get("topics", 56)
         want = {
-            "topics": 56,
+            "topics": expected_topics,
             "questions": counts["questions"],
             "gradeable": counts["gradeable"],
             "deprecated_2027": counts["deprecated_2027"],
@@ -75,10 +108,9 @@ def check(db_path: Path, repo: Path) -> int:
         for k, expected in want.items():
             if got[k] != expected:
                 errors.append(f"{k}: got {got[k]}, expected {expected}")
-        if got["topic_prereqs"] < 50:
+        if min_fts_domains >= 11 and got["topic_prereqs"] < 50:
             errors.append(f"topic_prereqs={got['topic_prereqs']} too few")
 
-        # Tier parity
         tiers_db = dict(
             conn.execute(
                 "SELECT answer_source, COUNT(*) FROM questions GROUP BY answer_source"
@@ -87,45 +119,99 @@ def check(db_path: Path, repo: Path) -> int:
         if tiers_db != counts["tiers"]:
             errors.append(f"tiers mismatch: db={tiers_db} manifest={counts['tiers']}")
 
-        # Asset SHA-256 + WebP integrity
+        # Asset SHA-256 + WebP / zstd header integrity
         asset_ids: set[str] = set()
         for asset_id, mime, encoding, data in conn.execute(
             "SELECT asset_id, mime_type, encoding, data FROM assets"
         ):
             asset_ids.add(asset_id)
-            if mime != "image/webp" or encoding != "raw":
-                errors.append(f"asset {asset_id}: unexpected {mime}/{encoding}")
-            if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-                errors.append(f"asset {asset_id}: invalid WebP header")
-            elif hashlib.sha256(data).hexdigest() != asset_id:
-                errors.append(f"asset {asset_id}: SHA-256 mismatch")
+            if encoding == "raw":
+                if mime == "image/webp" and (
+                    len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP"
+                ):
+                    errors.append(f"asset {asset_id}: invalid WebP header")
+                if hashlib.sha256(data).hexdigest() != asset_id:
+                    errors.append(f"asset {asset_id}: SHA-256 mismatch")
+            elif encoding == "zstd":
+                if len(data) < 4 or data[:4] != ZSTD_MAGIC:
+                    errors.append(f"asset {asset_id}: invalid zstd magic header")
+            else:
+                errors.append(f"asset {asset_id}: unexpected encoding {encoding}")
 
-        # AST, answer JSON, and crop references across all questions
+        # AST, answer JSON, crop order, and per-row manifest parity across all questions
         crop_refs = 0
+        empty_list_items = 0
         expected_modes = {"MCQ": "mcq", "MSQ": "msq", "NAT": "nat"}
         for (
             qid,
+            topic_id,
             q_type,
+            marks,
+            neg_marks,
             gradeable,
+            source_label,
+            year,
+            deprecated_2027,
+            answer_source,
             prompt_ast,
             answer_json,
             solution_ast,
         ) in conn.execute(
-            "SELECT id, q_type, gradeable, prompt_ast, answer_json, solution_ast FROM questions"
+            """SELECT id, topic_id, q_type, marks, neg_marks, gradeable, source_label,
+                      year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast
+               FROM questions"""
         ):
+            mq = manifest_by_id.get(qid)
+            if mq is None:
+                errors.append(f"{qid}: missing from content_repo/manifest.json")
+            else:
+                if (
+                    topic_id != mq["topic_id"]
+                    or q_type != mq["q_type"]
+                    or marks != mq["marks"]
+                    or abs(neg_marks - mq["neg_marks"]) > 1e-9
+                    or bool(gradeable) != mq["gradeable"]
+                    or source_label != mq["source_label"]
+                    or year != mq["year"]
+                    or bool(deprecated_2027) != mq["deprecated_2027"]
+                    or answer_source != mq["answer_source"]
+                ):
+                    errors.append(f"{qid}: row fields diverge from manifest.json")
+
             try:
                 p_blocks = json.loads(prompt_ast)
                 s_blocks = json.loads(solution_ast)
             except json.JSONDecodeError:
                 errors.append(f"{qid}: invalid AST JSON")
                 continue
-            if not isinstance(p_blocks, list) or not isinstance(s_blocks, list):
-                errors.append(f"{qid}: AST is not a list")
+            if (
+                not isinstance(p_blocks, list)
+                or not isinstance(s_blocks, list)
+                or not p_blocks
+                or not s_blocks
+            ):
+                errors.append(f"{qid}: prompt_ast or solution_ast is empty/non-list")
+                continue
+
+            row_crops: list[str] = []
             for block in p_blocks:
                 if block.get("t") == "asset_image":
+                    aid = block.get("asset_id")
+                    row_crops.append(aid)
                     crop_refs += 1
-                    if block.get("asset_id") not in asset_ids:
-                        errors.append(f"{qid}: unresolved crop {block.get('asset_id')}")
+                    if aid not in asset_ids:
+                        errors.append(f"{qid}: unresolved crop {aid}")
+            if mq is not None and row_crops != mq["crops"]:
+                errors.append(f"{qid}: crop order mismatch vs manifest.json")
+
+            for block in s_blocks:
+                if block.get("t") == "bullet_list" and any(
+                    len(item) == 0 for item in block.get("items", [])
+                ):
+                    empty_list_items += sum(
+                        1 for item in block.get("items", []) if len(item) == 0
+                    )
+
             if gradeable:
                 if not answer_json:
                     errors.append(f"{qid}: gradeable with NULL answer_json")
@@ -139,39 +225,71 @@ def check(db_path: Path, repo: Path) -> int:
                             errors.append(
                                 f"{qid}: answer mode {spec.get('mode')} != {q_type}"
                             )
+        if empty_list_items:
+            errors.append(
+                f"solution_ast contains {empty_list_items} empty bullet_list items"
+            )
         if crop_refs != counts["assets_total"]:
             errors.append(
                 f"crop refs: got {crop_refs}, expected {counts['assets_total']}"
             )
 
-        # FTS5 smoke test
-        hits = conn.execute(
-            "SELECT COUNT(*) FROM search_fts WHERE search_fts MATCH 'scheduling'"
-        ).fetchone()[0]
-        if hits == 0:
-            errors.append("FTS5 smoke query returned no hits for 'scheduling'")
+        # FTS5 domain coverage smoke test
+        topic_domain = dict(conn.execute("SELECT id, domain FROM topics"))
+        domains_hit: set[str] = set()
+        for probe in FTS_DOMAIN_PROBES:
+            for (tid,) in conn.execute(
+                "SELECT DISTINCT topic_id FROM search_fts WHERE search_fts MATCH ?",
+                (probe,),
+            ):
+                if tid in topic_domain:
+                    domains_hit.add(topic_domain[tid])
+        if len(domains_hit) < min_fts_domains:
+            errors.append(
+                f"FTS5 domain coverage too low: {len(domains_hit)} < {min_fts_domains} ({sorted(domains_hit)})"
+            )
     finally:
         conn.close()
 
     if pack_manifest_path.is_file():
         pm = json.loads(pack_manifest_path.read_text(encoding="utf-8"))
+        db_bytes = db_path.stat().st_size
         db_sha = hashlib.sha256(db_path.read_bytes()).hexdigest()
         if pm.get("db_sha256") != db_sha:
             errors.append("pack_manifest.json db_sha256 mismatch")
+        if pm.get("db_bytes") != db_bytes:
+            errors.append(
+                f"pack_manifest.json db_bytes={pm.get('db_bytes')} != {db_bytes}"
+            )
         if pm.get("schema_ver") != EXPECTED_SCHEMA_VER:
             errors.append("pack_manifest.json schema_ver mismatch")
+        for pm_key, db_key in (
+            ("topics", "topics"),
+            ("topic_prereqs", "topic_prereqs"),
+            ("questions", "questions"),
+            ("gradeable", "gradeable"),
+            ("deprecated_2027", "deprecated_2027"),
+            ("assets", "assets"),
+            ("fts_rows", "fts"),
+        ):
+            if pm.get(pm_key) != got[db_key]:
+                errors.append(
+                    f"pack_manifest.json {pm_key}={pm.get(pm_key)} != db {got[db_key]}"
+                )
     else:
         errors.append("pack_manifest.json missing")
 
     for k, v in got.items():
         print(f"{k}: {v}")
     print(f"crop_refs: {crop_refs}")
+    print(f"fts_domains_hit: {len(domains_hit)}")
+    print(f"empty_list_items: {empty_list_items}")
     if errors:
         for e in errors[:30]:
             fail(e)
         return 1
     print(
-        "OK: content.db schema, counts, AST, answers, WebP assets, FTS5 and checksum verified"
+        "OK: content.db integrity, schema, parity, AST, answers, assets, FTS5 and checksum verified"
     )
     return 0
 
@@ -180,8 +298,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", type=Path, default=ROOT / "out" / "content.db")
     ap.add_argument("--repo", type=Path, default=ROOT / "content_repo")
+    ap.add_argument("--min-fts-domains", type=int, default=11)
     args = ap.parse_args()
-    return check(args.db, args.repo)
+    return check(args.db, args.repo, min_fts_domains=args.min_fts_domains)
 
 
 if __name__ == "__main__":

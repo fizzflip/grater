@@ -294,7 +294,7 @@ def main() -> int:
         )
         if rc != 0:
             return rc
-        return run(
+        rc = run(
             [
                 "cargo",
                 "run",
@@ -306,6 +306,18 @@ def main() -> int:
                 "content_repo",
                 "--out",
                 "out/content.db",
+            ]
+        )
+        if rc != 0:
+            return rc
+        return run(
+            [
+                sys.executable,
+                "tools/check_content.py",
+                "--db",
+                "out/content.db",
+                "--repo",
+                "content_repo",
             ]
         )
     if args.command == "test":

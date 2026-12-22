@@ -39,10 +39,33 @@ pub struct PackReport {
 #[derive(Debug, Deserialize)]
 struct PackManifest {
     schema_ver: i64,
-    source: BTreeMap<String, String>,
+    source: BTreeMap<String, Option<String>>,
     counts: ManifestCounts,
     assets: BTreeMap<String, AssetMeta>,
     questions: Vec<ManifestQuestion>,
+}
+
+struct RemoveOnDrop {
+    path: std::path::PathBuf,
+    armed: bool,
+}
+
+impl RemoveOnDrop {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if self.armed && self.path.exists() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +132,16 @@ fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f64)> {
         }
         let node = graph.add_node(t.id.clone());
         idx.insert(t.id.clone(), node);
+        if t.weight < 0.0 {
+            bail!("topic {} has negative weight {}", t.id, t.weight);
+        }
+        if t.deprecated_2027 && t.weight != 0.0 {
+            bail!(
+                "deprecated topic {} must have weight 0.0, got {}",
+                t.id,
+                t.weight
+            );
+        }
         if !t.deprecated_2027 {
             active_weight += t.weight;
         }
@@ -131,21 +164,18 @@ fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f64)> {
     Ok((syllabus.topics.len(), active_weight))
 }
 
-/// Splits a generated question Markdown file into frontmatter, `### Prompt`, and `### Solution`.
+/// Splits a generated question Markdown file into `### Prompt` and `### Solution`.
 fn split_question_md(raw: &str) -> Result<(&str, &str)> {
     let body = raw
         .strip_prefix("---\n")
         .and_then(|s| s.find("\n---\n").map(|i| &s[i + 5..]))
         .context("question Markdown missing YAML frontmatter")?;
     let p_start = body.find("### Prompt\n").context("missing ### Prompt")? + "### Prompt\n".len();
-    let s_start = body
+    let rel = body[p_start..]
         .find("### Solution\n")
-        .context("missing ### Solution")?
-        + "### Solution\n".len();
-    let p_end = body[p_start..]
-        .find("### Solution\n")
-        .context("missing ### Solution")?
-        + p_start;
+        .context("missing ### Solution")?;
+    let p_end = p_start + rel;
+    let s_start = p_end + "### Solution\n".len();
     Ok((body[p_start..p_end].trim(), body[s_start..].trim()))
 }
 
@@ -156,8 +186,20 @@ struct TableState {
     current_row: Vec<Vec<InlineNode>>,
 }
 
-/// Minimal pulldown-cmark -> gate_domain AST compiler for upstream text
-/// (zero LaTeX, 12 fenced code blocks, 2 tables across the whole corpus).
+fn push_inline(target: &mut Vec<InlineNode>, node: InlineNode) {
+    if let InlineNode::Text { v } = node {
+        if let Some(InlineNode::Text { v: prev }) = target.last_mut() {
+            prev.push_str(&v);
+        } else {
+            target.push(InlineNode::Text { v });
+        }
+    } else {
+        target.push(node);
+    }
+}
+
+/// pulldown-cmark -> gate_domain AST compiler for upstream text
+/// (zero LaTeX, 12 fenced code blocks; handles nested/loose lists without empty items).
 fn compile_blocks(md: &str) -> Vec<AstBlock> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
@@ -165,8 +207,7 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
 
     let mut blocks = Vec::new();
     let mut inlines: Vec<Vec<InlineNode>> = Vec::new();
-    let mut list_items: Vec<Vec<InlineNode>> = Vec::new();
-    let mut in_list = false;
+    let mut list_stack: Vec<Vec<Vec<InlineNode>>> = Vec::new();
     let mut code: Option<(String, String)> = None;
     let mut heading: Option<u8> = None;
     let mut table: Option<TableState> = None;
@@ -182,8 +223,8 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
                 if let Some(nodes) = inlines.pop()
                     && !nodes.is_empty()
                 {
-                    if in_list {
-                        list_items.push(nodes);
+                    if let Some(list) = list_stack.last_mut() {
+                        list.push(nodes);
                     } else {
                         blocks.push(AstBlock::Paragraph { inlines: nodes });
                     }
@@ -195,27 +236,39 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
                 }
             }
             Event::End(TagEnd::Item) => {
-                if let Some(nodes) = inlines.pop() {
-                    if in_list {
-                        list_items.push(nodes);
+                if let Some(nodes) = inlines.pop()
+                    && !nodes.is_empty()
+                {
+                    if let Some(list) = list_stack.last_mut() {
+                        list.push(nodes);
                     } else {
                         blocks.push(AstBlock::Paragraph { inlines: nodes });
                     }
                 }
             }
             Event::Start(Tag::List(_)) => {
-                in_list = true;
-                list_items.clear();
+                list_stack.push(Vec::new());
             }
             Event::End(TagEnd::List(_)) => {
-                in_list = false;
-                if !list_items.is_empty() {
-                    blocks.push(AstBlock::BulletList {
-                        items: std::mem::take(&mut list_items),
-                    });
+                if let Some(items) = list_stack.pop()
+                    && !items.is_empty()
+                {
+                    if let Some(outer) = list_stack.last_mut() {
+                        outer.extend(items);
+                    } else {
+                        blocks.push(AstBlock::BulletList { items });
+                    }
                 }
             }
             Event::Start(Tag::CodeBlock(kind)) => {
+                if list_stack.len() == 1
+                    && let Some(list) = list_stack.last_mut()
+                    && !list.is_empty()
+                {
+                    blocks.push(AstBlock::BulletList {
+                        items: std::mem::take(list),
+                    });
+                }
                 let lang = match kind {
                     CodeBlockKind::Fenced(l) => l.to_string(),
                     CodeBlockKind::Indented => String::new(),
@@ -281,33 +334,36 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
                 if let Some(children) = inlines.pop()
                     && let Some(top) = inlines.last_mut()
                 {
-                    top.push(InlineNode::Strong { children });
+                    push_inline(top, InlineNode::Strong { children });
                 }
             }
             Event::End(TagEnd::Emphasis) => {
                 if let Some(children) = inlines.pop()
                     && let Some(top) = inlines.last_mut()
                 {
-                    top.push(InlineNode::Emphasis { children });
+                    push_inline(top, InlineNode::Emphasis { children });
                 }
             }
             Event::Text(t) => {
                 if let Some((_, ref mut buf)) = code {
                     buf.push_str(&t);
                 } else if let Some(top) = inlines.last_mut() {
-                    top.push(InlineNode::Text { v: t.to_string() });
+                    push_inline(top, InlineNode::Text { v: t.to_string() });
                 }
             }
             Event::Code(c) => {
                 if let Some(top) = inlines.last_mut() {
-                    top.push(InlineNode::InlineCode { v: c.to_string() });
+                    push_inline(top, InlineNode::InlineCode { v: c.to_string() });
                 }
             }
             Event::InlineMath(tex) => {
                 if let Some(top) = inlines.last_mut() {
-                    top.push(InlineNode::InlineMath {
-                        tex: tex.to_string(),
-                    });
+                    push_inline(
+                        top,
+                        InlineNode::InlineMath {
+                            tex: tex.to_string(),
+                        },
+                    );
                 }
             }
             Event::DisplayMath(tex) => {
@@ -318,12 +374,12 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
             }
             Event::SoftBreak => {
                 if let Some(top) = inlines.last_mut() {
-                    top.push(InlineNode::Text { v: " ".into() });
+                    push_inline(top, InlineNode::Text { v: " ".into() });
                 }
             }
             Event::HardBreak => {
                 if let Some(top) = inlines.last_mut() {
-                    top.push(InlineNode::LineBreak);
+                    push_inline(top, InlineNode::LineBreak);
                 }
             }
             _ => {}
@@ -335,9 +391,9 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
 fn verify_source_hashes(
     repo: &Path,
     gate_pyq: &Path,
-    source: &BTreeMap<String, String>,
+    source: &BTreeMap<String, Option<String>>,
 ) -> Result<()> {
-    let expected_files = [
+    let required_files = [
         ("questions_sha256", gate_pyq.join("data/questions.json")),
         ("syllabus_sha256", gate_pyq.join("data/syllabus.json")),
         ("topics_sha256", gate_pyq.join("data/topics.json")),
@@ -345,19 +401,31 @@ fn verify_source_hashes(
             "crop_manifest_sha256",
             gate_pyq.join("site-assets/q/manifest.json"),
         ),
-        ("repeats_sha256", gate_pyq.join("data/repeats.json")),
         ("syllabus_yaml_sha256", repo.join("syllabus.yaml")),
         ("topic_aliases_sha256", repo.join("topic_aliases.yaml")),
     ];
-    for (key, path) in expected_files {
+    for (key, path) in required_files {
         let want = source
             .get(key)
+            .and_then(|v| v.as_deref())
             .with_context(|| format!("manifest.json missing source.{key}"))?;
         let got = sha256_file(&path)
             .with_context(|| format!("reading source file for {key}: {}", path.display()))?;
-        if &got != want {
+        if got != want {
             bail!("manifest.json source.{key} stale: {got} != {want}");
         }
+    }
+
+    let repeats_path = gate_pyq.join("data/repeats.json");
+    let repeats_want = source.get("repeats_sha256").and_then(|v| v.as_deref());
+    if repeats_path.is_file() {
+        let want = repeats_want.context("manifest.json missing source.repeats_sha256")?;
+        let got = sha256_file(&repeats_path)?;
+        if got != want {
+            bail!("manifest.json source.repeats_sha256 stale: {got} != {want}");
+        }
+    } else if repeats_want.is_some() {
+        bail!("manifest.json specifies source.repeats_sha256 but repeats.json is absent");
     }
     Ok(())
 }
@@ -402,11 +470,13 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
     if tmp_db.exists() {
         std::fs::remove_file(&tmp_db)?;
     }
+    let mut tmp_db_guard = RemoveOnDrop::new(tmp_db.clone());
     let conn = StorageEngine::create_content_db(&tmp_db)?;
     let built_at_ms = now_ms();
     let content_ver = manifest
         .source
         .get("questions_sha256")
+        .and_then(|s| s.as_deref())
         .map(|s| s[..12].to_string())
         .unwrap_or_else(|| "unknown".into());
 
@@ -459,9 +529,15 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
             if bytes.len() as u64 != meta.bytes {
                 bail!("asset {} byte length mismatch", meta.file);
             }
+            let stored = match meta.encoding.as_str() {
+                "raw" => bytes,
+                "zstd" => zstd::encode_all(bytes.as_slice(), 3)
+                    .with_context(|| format!("zstd compressing asset {}", meta.file))?,
+                other => bail!("unsupported asset encoding for {}: {other}", meta.file),
+            };
             tx.execute(
                 "INSERT INTO assets (asset_id, mime_type, encoding, data) VALUES (?1, ?2, ?3, ?4)",
-                params![sha, meta.mime_type, meta.encoding, bytes],
+                params![sha, meta.mime_type, meta.encoding, stored],
             )?;
             asset_inserts += 1;
         }
@@ -482,21 +558,21 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
             let answer_json = if let Some(val) = &q.answer {
                 let parsed: AnswerSpec = serde_json::from_value(val.clone())
                     .with_context(|| format!("{}: invalid answer spec", q.id))?;
-                if q.gradeable {
+                if let Some(raw) = q.answer_raw.as_deref()
+                    && !gate_domain::is_mta(raw)
+                {
                     let q_type = match q.q_type.as_str() {
                         "MCQ" => gate_domain::QuestionType::Mcq,
                         "MSQ" => gate_domain::QuestionType::Msq,
                         "NAT" => gate_domain::QuestionType::Nat,
-                        other => bail!("{}: gradeable q_type {other}", q.id),
+                        other => bail!("{}: official answer on q_type {other}", q.id),
                     };
-                    let raw = q
-                        .answer_raw
-                        .as_deref()
-                        .context("gradeable lacks answer_raw")?;
                     let from_rust = parse_official_answer(q_type, raw)?;
                     if from_rust != parsed {
                         bail!("{}: AnswerSpec parity mismatch", q.id);
                     }
+                } else if q.gradeable {
+                    bail!("{}: gradeable lacks non-MTA answer_raw", q.id);
                 }
                 Some(serde_json::to_string(&parsed)?)
             } else {
@@ -591,6 +667,7 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
     drop(conn);
 
     StorageEngine::finalize_content_db_atomic(&tmp_db, out_db)?;
+    tmp_db_guard.disarm();
     let db_bytes = std::fs::metadata(out_db)?.len();
     let report = PackReport {
         pack_id: "gate_cs_2027".into(),
@@ -609,8 +686,10 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
     };
     let manifest_out = out_db.with_file_name("pack_manifest.json");
     let tmp_manifest = manifest_out.with_extension("json.tmp");
+    let mut tmp_manifest_guard = RemoveOnDrop::new(tmp_manifest.clone());
     std::fs::write(&tmp_manifest, serde_json::to_string_pretty(&report)?)?;
     std::fs::rename(&tmp_manifest, &manifest_out)?;
+    tmp_manifest_guard.disarm();
 
     println!(
         "Built {} ({} bytes, sha256 {}) | {} topics, {} questions ({} gradeable, {} deprecated), {} raw assets, {} FTS rows",
@@ -650,6 +729,37 @@ mod tests {
     }
 
     #[test]
+    fn compile_blocks_loose_nested_lists_and_coalesces_text() {
+        let md = "1. First item k<n.\n\n2. Second item.\n   - Nested child.\n\n3. Third item.\n";
+        let blocks = compile_blocks(md);
+        assert_eq!(blocks.len(), 1);
+        match &blocks[0] {
+            AstBlock::BulletList { items } => {
+                assert!(
+                    items.iter().all(|it| !it.is_empty()),
+                    "unexpected empty bullet_list item: {items:?}"
+                );
+                assert_eq!(items.len(), 4);
+                assert!(matches!(
+                    &items[0][..],
+                    [InlineNode::Text { v }] if v == "First item k<n."
+                ));
+                assert!(matches!(
+                    &items[2][..],
+                    [InlineNode::Text { v }] if v == "Nested child."
+                ));
+            }
+            other => panic!("expected BulletList, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn split_question_md_handles_solution_token_order() {
+        let bad = "---\nid: x\n---\n\n### Solution\n\nS\n\n### Prompt\n\nP\n";
+        assert!(split_question_md(bad).is_err());
+    }
+
+    #[test]
     fn build_pack_compiles_full_corpus() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -660,8 +770,23 @@ mod tests {
         if !repo.join("manifest.json").is_file() || !root.join("gate-pyq").is_dir() {
             return;
         }
-        let out = root.join("target/test-tmp/content.db");
-        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "grater_pack_unit_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        struct CleanDir(std::path::PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = CleanDir(dir.clone());
+
+        let out = dir.join("content.db");
         let report = build_pack(&repo, &out).unwrap();
         assert_eq!(report.schema_ver, CONTENT_SCHEMA_VERSION);
         assert_eq!(report.topics, 56);
