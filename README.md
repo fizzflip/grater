@@ -6,7 +6,7 @@ An offline-first, native **GATE 2027 CS** daily revision app. Personal project, 
 
 ## Status
 
-**T0 — repository initialized.** See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order. Current milestone: MVRL, ~9 working days at ~2h/day.
+**T1 — domain & storage verified.** See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order. Current milestone: MVRL, ~9 working days at ~2h/day.
 
 ## Layout
 

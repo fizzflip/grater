@@ -97,6 +97,51 @@ def check() -> int:
         print("FAIL: expected 54 active topics and weight sum 100.0")
         return 1
 
+    # Validate syllabus DAG (duplicate IDs, missing prereqs, cycles) using stdlib Kahn's algorithm.
+    nodes: dict[str, list[str]] = {}
+    dups: list[str] = []
+    for ln in topic_lines:
+        id_m = re.search(r"id:\s*([a-z0-9_.]+)", ln)
+        pre_m = re.search(r"prereqs:\s*\[([^\]]*)\]", ln)
+        if not id_m:
+            print(f"FAIL: could not parse topic id from: {ln.strip()}")
+            return 1
+        tid = id_m.group(1)
+        if tid in nodes:
+            dups.append(tid)
+        prereqs = (
+            [p.strip() for p in pre_m.group(1).split(",") if p.strip()] if pre_m else []
+        )
+        nodes[tid] = prereqs
+    if dups:
+        print(f"FAIL: duplicate syllabus topic IDs: {sorted(set(dups))}")
+        return 1
+    missing_prereqs = [
+        (tid, pre) for tid, pres in nodes.items() for pre in pres if pre not in nodes
+    ]
+    if missing_prereqs:
+        print(f"FAIL: syllabus missing prerequisites: {missing_prereqs}")
+        return 1
+    indeg = {tid: len(pres) for tid, pres in nodes.items()}
+    children: dict[str, list[str]] = {tid: [] for tid in nodes}
+    for tid, pres in nodes.items():
+        for pre in pres:
+            children[pre].append(tid)
+    queue = [tid for tid, deg in indeg.items() if deg == 0]
+    visited = 0
+    while queue:
+        u = queue.pop()
+        visited += 1
+        for v in children[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                queue.append(v)
+    if visited != len(nodes):
+        cyclic = sorted(tid for tid, deg in indeg.items() if deg > 0)
+        print(f"FAIL: syllabus DAG contains cycle involving: {cyclic}")
+        return 1
+    print(f"OK: syllabus DAG is cycle-free ({visited}/{len(nodes)} nodes verified)")
+
     # Validate topic_aliases.yaml targets against syllabus node IDs (stdlib only).
     node_ids = set(re.findall(r"^\s*-\s*\{\s*id:\s*([a-z0-9_.]+)", text, re.MULTILINE))
     aliases = (ROOT / "content_repo/topic_aliases.yaml").read_text(encoding="utf-8")

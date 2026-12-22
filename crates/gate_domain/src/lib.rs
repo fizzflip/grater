@@ -167,11 +167,17 @@ pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSp
             for part in s.split(" OR ") {
                 let mut mask = 0u8;
                 for tok in part
-                    .split(|c: char| !matches!(c, 'A'..='D'))
+                    .split(|c: char| matches!(c, ',' | ';') || c.is_whitespace())
                     .filter(|t| !t.is_empty())
                 {
-                    let letter = tok.chars().next().unwrap();
-                    mask |= 1 << (letter as u8 - b'A');
+                    let bit = match tok {
+                        "A" => 1 << 0,
+                        "B" => 1 << 1,
+                        "C" => 1 << 2,
+                        "D" => 1 << 3,
+                        _ => bail!("invalid MSQ option '{tok}' in: {raw}"),
+                    };
+                    mask |= bit;
                 }
                 if mask == 0 {
                     bail!("invalid MSQ alternative in: {raw}");
@@ -332,9 +338,18 @@ mod tests {
                 alternatives: vec![2, 3]
             }
         );
+        assert_eq!(
+            parse_official_answer(QuestionType::Mcq, "c or d").unwrap(),
+            AnswerSpec::Mcq {
+                alternatives: vec![2, 3]
+            }
+        );
         assert!(parse_official_answer(QuestionType::Mcq, "MTA").is_err());
         assert!(parse_official_answer(QuestionType::Mcq, "Marks to All").is_err());
+        assert!(parse_official_answer(QuestionType::Mcq, "").is_err());
         assert!(parse_official_answer(QuestionType::Mcq, "E").is_err());
+        assert!(parse_official_answer(QuestionType::Mcq, "A, B").is_err());
+        assert!(parse_official_answer(QuestionType::Mcq, "A/B").is_err());
     }
 
     #[test]
@@ -345,6 +360,12 @@ mod tests {
                 alternatives: vec![5]
             }
         );
+        assert_eq!(
+            parse_official_answer(QuestionType::Msq, "A; A").unwrap(),
+            AnswerSpec::Msq {
+                alternatives: vec![1]
+            }
+        );
         // "A, C, D or C, D" -> masks A|C|D = 13 and C|D = 12
         assert_eq!(
             parse_official_answer(QuestionType::Msq, "A, C, D or C, D").unwrap(),
@@ -352,6 +373,20 @@ mod tests {
                 alternatives: vec![12, 13]
             }
         );
+        assert_eq!(
+            parse_official_answer(QuestionType::Msq, "B,C,D").unwrap(),
+            AnswerSpec::Msq {
+                alternatives: vec![14]
+            }
+        );
+        for bad in [
+            "AB", "A; E", "A; BOGUS", "APPLE", "", "MTA", "A, C OR ", "OR A", "A/B",
+        ] {
+            assert!(
+                parse_official_answer(QuestionType::Msq, bad).is_err(),
+                "expected MSQ error for {bad:?}"
+            );
+        }
     }
 
     #[test]
@@ -366,6 +401,18 @@ mod tests {
             parse_official_answer(QuestionType::Nat, "7").unwrap(),
             AnswerSpec::Nat {
                 ranges: vec![(7.0, 7.0)]
+            }
+        );
+        assert_eq!(
+            parse_official_answer(QuestionType::Nat, "-5 to -2").unwrap(),
+            AnswerSpec::Nat {
+                ranges: vec![(-5.0, -2.0)]
+            }
+        );
+        assert_eq!(
+            parse_official_answer(QuestionType::Nat, "1e-3 to 2e-3").unwrap(),
+            AnswerSpec::Nat {
+                ranges: vec![(1e-3, 2e-3)]
             }
         );
         // Upstream 2016 keys use colon ranges; CS-2019-Q28 prints "26 to26".
@@ -387,7 +434,23 @@ mod tests {
                 ranges: vec![(26.0, 26.0)]
             }
         );
-        assert!(parse_official_answer(QuestionType::Nat, "9 to 2").is_err());
+        for bad in [
+            "9 to 2",
+            "-2 to -5",
+            "10 to 5 OR 1 to 2",
+            "1 to 2 to 3",
+            "NaN",
+            "inf",
+            "-inf to 0",
+            "abc",
+            "",
+            "MTA",
+        ] {
+            assert!(
+                parse_official_answer(QuestionType::Nat, bad).is_err(),
+                "expected NAT error for {bad:?}"
+            );
+        }
     }
 
     #[test]
@@ -435,6 +498,108 @@ mod tests {
             }
             _ => panic!("wrong event variant"),
         }
+
+        let err_tag = SyncEventPayload::ErrorTag {
+            attempt_id: "a1".into(),
+            tag: ErrorCategory::MsqPartial,
+        };
+        let err_json = serde_json::to_string(&err_tag).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<SyncEventPayload>(&err_json).unwrap(),
+            SyncEventPayload::ErrorTag {
+                tag: ErrorCategory::MsqPartial,
+                ..
+            }
+        ));
+
+        let pref = SyncEventPayload::PrefUpdated {
+            key: "exam_date".into(),
+            val_json: "\"2027-02-07\"".into(),
+        };
+        let pref_json = serde_json::to_string(&pref).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<SyncEventPayload>(&pref_json).unwrap(),
+            SyncEventPayload::PrefUpdated { key, .. } if key == "exam_date"
+        ));
+
+        let inlines = vec![
+            InlineNode::Text { v: "hello".into() },
+            InlineNode::Strong {
+                children: vec![InlineNode::InlineMath { tex: "x^2".into() }],
+            },
+            InlineNode::Emphasis {
+                children: vec![InlineNode::InlineCode { v: "int*".into() }],
+            },
+            InlineNode::LineBreak,
+        ];
+        let blocks = vec![
+            AstBlock::Heading {
+                level: 2,
+                inlines: inlines.clone(),
+            },
+            AstBlock::Paragraph {
+                inlines: inlines.clone(),
+            },
+            AstBlock::DisplayMath {
+                tex: "\\sum_{i=1}^n i".into(),
+                fallback_asset_id: Some("deadbeef".into()),
+            },
+            AstBlock::CodeBlock {
+                lang: "c".into(),
+                code: "return 0;".into(),
+            },
+            AstBlock::BulletList {
+                items: vec![inlines.clone()],
+            },
+            AstBlock::Callout {
+                style: "trap".into(),
+                blocks: vec![AstBlock::Paragraph {
+                    inlines: inlines.clone(),
+                }],
+            },
+            AstBlock::Table {
+                headers: vec![inlines.clone()],
+                rows: vec![vec![inlines]],
+            },
+            AstBlock::AssetImage {
+                asset_id: "abc123".into(),
+                alt: "crop".into(),
+            },
+        ];
+        let blocks_json = serde_json::to_string(&blocks).unwrap();
+        let blocks_back: Vec<AstBlock> = serde_json::from_str(&blocks_json).unwrap();
+        assert_eq!(blocks_back.len(), 8);
+
+        let opt = CompiledOption {
+            key: "A".into(),
+            ast: blocks_back,
+        };
+        let opt_json = serde_json::to_string(&opt).unwrap();
+        let opt_back: CompiledOption = serde_json::from_str(&opt_json).unwrap();
+        assert_eq!(opt_back.key, "A");
+        assert_eq!(opt_back.ast.len(), 8);
+
+        let syl_json = r#"{
+            "version": "2027.1",
+            "paper": "CS",
+            "topics": [
+                {"id": "ga.quant", "domain": "ga", "weight": 5.5, "mins": 45},
+                {"id": "coa.mag_disk", "domain": "coa", "title": "Disk", "weight": 0.0, "mins": 15, "prereqs": ["ga.quant"], "deprecated_2027": true}
+            ]
+        }"#;
+        let syl: SyllabusFile = serde_json::from_str(syl_json).unwrap();
+        assert_eq!(syl.topics.len(), 2);
+        assert!(syl.topics[1].deprecated_2027);
+        assert!(syl.topics[0].prereqs.is_empty());
+        assert_eq!(syl.topics[1].title.as_deref(), Some("Disk"));
+        let syl_round = serde_json::to_string(&syl).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SyllabusFile>(&syl_round)
+                .unwrap()
+                .topics
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -447,12 +612,13 @@ mod tests {
         }
         let raw = std::fs::read_to_string(&path).unwrap();
         let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
-        let mut total = 0usize;
+        let (mut mcq, mut msq, mut nat, mut mta) = (0usize, 0usize, 0usize, 0usize);
         for row in rows {
             let Some(ans) = row.get("official_answer").and_then(|v| v.as_str()) else {
                 continue;
             };
             if is_mta(ans) {
+                mta += 1;
                 continue;
             }
             let qt = match row.get("question_type").and_then(|v| v.as_str()) {
@@ -461,21 +627,93 @@ mod tests {
                 Some("NAT") => QuestionType::Nat,
                 _ => continue, // legacy descriptive/fill-in types are outside MVRL
             };
-            parse_official_answer(qt, ans)
+            let spec = parse_official_answer(qt, ans)
                 .unwrap_or_else(|e| panic!("{}: {:?} {:?}: {e}", row["question_id"], qt, ans));
-            total += 1;
+            let json = serde_json::to_string(&spec).unwrap();
+            assert_eq!(serde_json::from_str::<AnswerSpec>(&json).unwrap(), spec);
+            match (&qt, &spec) {
+                (QuestionType::Mcq, AnswerSpec::Mcq { alternatives }) => {
+                    assert!(!alternatives.is_empty());
+                    assert!(alternatives.iter().all(|&i| i <= 3));
+                    mcq += 1;
+                }
+                (QuestionType::Msq, AnswerSpec::Msq { alternatives }) => {
+                    assert!(!alternatives.is_empty());
+                    assert!(alternatives.iter().all(|&m| (1..=15).contains(&m)));
+                    msq += 1;
+                }
+                (QuestionType::Nat, AnswerSpec::Nat { ranges }) => {
+                    assert!(!ranges.is_empty());
+                    assert!(
+                        ranges
+                            .iter()
+                            .all(|&(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi)
+                    );
+                    nat += 1;
+                }
+                _ => panic!("mismatched AnswerSpec variant for {qt:?}"),
+            }
         }
+        assert_eq!(mta, 10, "expected 10 MTA official answers");
+        assert_eq!(mcq, 1058, "expected 1058 gradeable MCQ official answers");
+        assert_eq!(msq, 160, "expected 160 gradeable MSQ official answers");
+        assert_eq!(nat, 462, "expected 462 gradeable NAT official answers");
         assert_eq!(
-            total, 1680,
+            mcq + msq + nat,
+            1680,
             "expected all 1690 official answers minus 10 MTA"
         );
     }
 
     #[test]
-    fn enum_strings_match_sql_check_constraints() {
-        assert_eq!(AnswerTier::Official.as_str(), "OFFICIAL");
-        assert_eq!(ConfidenceLevel::Fifty.as_str(), "FIFTY");
-        assert_eq!(ErrorCategory::ConceptGap.as_str(), "CONCEPT_GAP");
-        assert_eq!(QuestionType::Nat.as_str(), "NAT");
+    fn enum_strings_match_serde_wire_format() {
+        for (v, expected) in [
+            (QuestionType::Mcq, "MCQ"),
+            (QuestionType::Msq, "MSQ"),
+            (QuestionType::Nat, "NAT"),
+        ] {
+            assert_eq!(v.as_str(), expected);
+            assert_eq!(
+                serde_json::to_string(&v).unwrap(),
+                format!("\"{expected}\"")
+            );
+        }
+        for (v, expected) in [
+            (ConfidenceLevel::Sure, "SURE"),
+            (ConfidenceLevel::Fifty, "FIFTY"),
+            (ConfidenceLevel::Guess, "GUESS"),
+        ] {
+            assert_eq!(v.as_str(), expected);
+            assert_eq!(
+                serde_json::to_string(&v).unwrap(),
+                format!("\"{expected}\"")
+            );
+        }
+        for (v, expected) in [
+            (ErrorCategory::ConceptGap, "CONCEPT_GAP"),
+            (ErrorCategory::ForgotFormula, "FORGOT_FORMULA"),
+            (ErrorCategory::SillyCalc, "SILLY_CALC"),
+            (ErrorCategory::Misread, "MISREAD"),
+            (ErrorCategory::MsqPartial, "MSQ_PARTIAL"),
+            (ErrorCategory::TimePressure, "TIME_PRESSURE"),
+        ] {
+            assert_eq!(v.as_str(), expected);
+            assert_eq!(
+                serde_json::to_string(&v).unwrap(),
+                format!("\"{expected}\"")
+            );
+        }
+        for (v, expected) in [
+            (AnswerTier::Official, "OFFICIAL"),
+            (AnswerTier::Derived, "DERIVED"),
+            (AnswerTier::Discrepancy, "DISCREPANCY"),
+            (AnswerTier::Excluded, "EXCLUDED"),
+        ] {
+            assert_eq!(v.as_str(), expected);
+            assert_eq!(
+                serde_json::to_string(&v).unwrap(),
+                format!("\"{expected}\"")
+            );
+        }
     }
 }

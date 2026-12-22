@@ -3,7 +3,7 @@
 CREATE TABLE sync_events (
   event_id        TEXT PRIMARY KEY, -- ULID
   device_id       TEXT NOT NULL,
-  event_type      TEXT NOT NULL,
+  event_type      TEXT NOT NULL CHECK (event_type IN ('ATTEMPT','ERROR_TAG','PREF')),
   payload_json    TEXT NOT NULL,
   created_at_ms   INTEGER NOT NULL,
   pushed_batch    TEXT
@@ -24,7 +24,7 @@ CREATE TABLE fsrs_states (
   last_review_ms     INTEGER NOT NULL,
   reps               INTEGER NOT NULL DEFAULT 0,
   lapses             INTEGER NOT NULL DEFAULT 0,
-  false_mastery_flag INTEGER NOT NULL DEFAULT 0
+  false_mastery_flag INTEGER NOT NULL DEFAULT 0 CHECK (false_mastery_flag IN (0, 1))
 );
 
 CREATE TABLE attempts (
@@ -32,17 +32,17 @@ CREATE TABLE attempts (
   session_id      TEXT,
   item_id         TEXT NOT NULL,
   topic_id        TEXT NOT NULL,
-  q_type          TEXT NOT NULL,
-  marks           INTEGER NOT NULL,
+  q_type          TEXT NOT NULL CHECK (q_type IN ('MCQ','MSQ','NAT')),
+  marks           INTEGER NOT NULL CHECK (marks IN (1, 2)),
   score_delta     REAL NOT NULL,
-  is_correct      INTEGER NOT NULL,
-  is_skipped      INTEGER NOT NULL DEFAULT 0,
+  is_correct      INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+  is_skipped      INTEGER NOT NULL DEFAULT 0 CHECK (is_skipped IN (0, 1)),
   elapsed_ms      INTEGER NOT NULL,
   expected_ms     INTEGER NOT NULL,
   confidence      TEXT NOT NULL CHECK (confidence IN ('SURE','FIFTY','GUESS')),
-  error_tag       TEXT CHECK (error_tag IN (
+  error_tag       TEXT CHECK (error_tag IS NULL OR error_tag IN (
                     'CONCEPT_GAP','FORGOT_FORMULA','SILLY_CALC',
-                    'MISREAD','MSQ_PARTIAL','TIME_PRESSURE', NULL)),
+                    'MISREAD','MSQ_PARTIAL','TIME_PRESSURE')),
   fsrs_rating     INTEGER NOT NULL CHECK (fsrs_rating BETWEEN 1 AND 4),
   attempted_at_ms INTEGER NOT NULL
 );
