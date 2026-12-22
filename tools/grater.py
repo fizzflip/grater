@@ -49,8 +49,18 @@ REQUIRED = (
         "content_repo/syllabus.yaml",
         "content_repo/topic_aliases.yaml",
         "app/pubspec.yaml",
+        "app/analysis_options.yaml",
         "app/lib/main.dart",
         "app/lib/render/ast_renderer.dart",
+        "devenv.nix",
+        "devenv.yaml",
+        "devenv.lock",
+        "lefthook.yml",
+        ".github/workflows/ci.yml",
+        "scripts/lint.sh",
+        "scripts/fmt.sh",
+        "tools/with-toolchain.sh",
+        "tools/with-flutter.sh",
         "gate-pyq/data/questions.json",
     ]
     + [f"docs/{d}" for d in DOCS]
@@ -86,6 +96,19 @@ def check() -> int:
     if len(active) != 54 or abs(total - 100.0) > 1.0:
         print("FAIL: expected 54 active topics and weight sum 100.0")
         return 1
+
+    # Validate topic_aliases.yaml targets against syllabus node IDs (stdlib only).
+    node_ids = set(re.findall(r"^\s*-\s*\{\s*id:\s*([a-z0-9_.]+)", text, re.MULTILINE))
+    aliases = (ROOT / "content_repo/topic_aliases.yaml").read_text(encoding="utf-8")
+    targets = re.findall(r"^\s{2}\S+:\s*([a-z0-9_.]+)\s*$", aliases, re.MULTILINE)
+    bad = sorted(set(targets) - node_ids)
+    if bad:
+        print(f"FAIL: topic_aliases.yaml has unknown DAG targets: {bad}")
+        return 1
+    print(f"OK: {len(targets)} topic aliases all resolve to syllabus nodes")
+
+    if not (ROOT / "tools/with-flutter.sh").stat().st_mode & 0o111:
+        print("WARN: tools/with-flutter.sh is not executable (chmod +x)")
     return 0
 
 

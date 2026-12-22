@@ -15,6 +15,16 @@ Execution order is fixed. Marks: `[ ]` not started, `[x]` done, `[!]` blocked (l
 | [ ] | **T8** Android build + daily-use handoff | T7 | APK builds; offline launch on Android; start using app daily | 1d |
 | [ ] | **T9** Real-use bugfix buffer | T8 | No new features; fix content/scheduler/UI bugs | 1d |
 
+## T0 exit status
+
+Completed and committed. Exit checks (inside `devenv shell`):
+
+- `cargo metadata --no-deps`, `cargo check --workspace`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+- `python3 tools/grater.py check` (37+ required files, 54 active syllabus nodes, weight sum 100.0, 59 valid aliases)
+- `python3 tools/grater.py docs-check`, `python3 tools/grater.py help`, `python3 tools/import_nlplug.py --help` (loads 3,406 upstream questions)
+- `make lint` (rustfmt, clippy, taplo, ruff, yamllint, markdownlint; Dart on demand)
+- `lefthook validate`, `bash -n` on all shell scripts
+
 ## Rules
 
 - Do not start a task before its dependencies pass acceptance.

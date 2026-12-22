@@ -11,12 +11,15 @@
 ## Bootstrap
 
 ```sh
-devenv shell            # enters the full devshell
-devenv test             # runs test task if defined
-lefthook install        # optional: enable pre-commit hooks
+devenv shell                       # enters the full devshell
+devenv tasks list                  # inspect available tasks
+devenv tasks run grater:lint       # run a named task
+lefthook install                   # optional: enable pre-commit hooks
 ```
 
 Or in an interactive terminal with comma: `, devenv`, `, cargo`, `, flutter`.
+
+`.envrc` calls `eval "$(devenv direnvrc)"`, so `devenv` must be on `PATH` for direnv auto-activation (e.g. `comma -i devenv` or `nix profile install nixpkgs#devenv`).
 
 ## Build caching (designed from T0)
 
@@ -68,6 +71,10 @@ cargo nextest run --workspace
 cargo run -p gate_pack -- build --repo content_repo --out out/content.db
 python3 tools/check_content.py --db out/content.db
 ```
+
+## Fixture caution
+
+`gate-pyq/` is gitignored and **not recoverable from this repo**. Never run `git clean -fdx` in this directory — it deletes ignored files including the entire upstream corpus (122 MB of crops + 14.7 MB JSON). Use `git clean -fd` (without `-x`) instead.
 
 ## Daily loop (T8 onward)
 

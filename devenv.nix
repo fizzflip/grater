@@ -44,5 +44,14 @@
     grater.exec = "python3 tools/grater.py \"$@\"";
   };
 
+  tasks = {
+    "grater:check".exec = "python3 tools/grater.py check";
+    "grater:lint".exec = "python3 tools/grater.py lint";
+    "grater:format".exec = "python3 tools/grater.py fmt";
+    "grater:content".exec = "python3 tools/grater.py content";
+    "grater:test".exec = "python3 tools/grater.py test";
+    "grater:verify".exec = "python3 tools/grater.py verify";
+  };
+
   cachix.enable = false;
 }
