@@ -32,7 +32,12 @@ impl StorageEngine {
         let content_str = content_db_path
             .to_str()
             .context("non-UTF8 content_db_path")?;
-        let content_uri = format!("file:{content_str}?mode=ro");
+        // Escape URI-significant characters before appending ?mode=ro.
+        let escaped = content_str
+            .replace('%', "%25")
+            .replace('?', "%3F")
+            .replace('#', "%23");
+        let content_uri = format!("file:{escaped}?mode=ro");
         conn.execute("ATTACH DATABASE ?1 AS content", params![content_uri])
             .context("attaching read-only content.db (rusqlite requires SQLITE_OPEN_URI)")?;
 
@@ -89,6 +94,8 @@ impl StorageEngine {
     }
 
     /// Deterministic event projection (used on live writes and during replay).
+    /// `prev_state` and `elapsed_days_f32` are retained in the event for future
+    /// FSRS parameter re-simulation; live projection uses the recorded resulting state.
     pub fn project_event(
         tx: &Transaction<'_>,
         created_at_ms: i64,

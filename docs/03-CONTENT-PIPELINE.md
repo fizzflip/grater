@@ -39,9 +39,11 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 
 ## Answer parsing
 
-- **MCQ**: single letter `A`–`D` → `{"mode":"mcq","idx":0..3}`; `MTA` → skip from graded pool.
+- **MCQ**: `A`–`D` or dual key `C OR D` → `{"mode":"mcq","alternatives":[idx,...]}`; `MTA` / `Marks to All` → skip from graded pool (`gate_domain::is_mta`).
 - **MSQ**: `A;C` or `A, C, D or C, D` → `{"mode":"msq","alternatives":[mask,...]}`.
-- **NAT**: `13.3 to 13.3 OR 13.5 to 13.5` → `{"mode":"nat","ranges":[[13.3,13.3],[13.5,13.5]]}`.
+- **NAT**: `13.3 to 13.3 OR 13.5 to 13.5`, `11.0 : 11.0`, `26 to26`, `-11.0 : -11.0` → `{"mode":"nat","ranges":[[lo,hi],...]}`.
+
+`gate_domain::parse_official_answer` is regression-tested against all 1,690 upstream official answers (1,680 gradeable + 10 MTA).
 
 ## Compilation
 

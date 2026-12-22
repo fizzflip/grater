@@ -120,8 +120,9 @@ impl AnswerTier {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum AnswerSpec {
-    /// 0-based index into options array (A=0, B=1, C=2, D=3)
-    Mcq { idx: u8 },
+    /// Accepted 0-based option indices (A=0, B=1, C=2, D=3).
+    /// Official keys occasionally list dual accepted answers such as "C OR D".
+    Mcq { alternatives: Vec<u8> },
     /// Each u8 is an accepted option bitmask (A=1, B=2, C=4, D=8).
     /// Official MSQ keys occasionally list "A, C, D or C, D".
     Msq { alternatives: Vec<u8> },
@@ -130,24 +131,36 @@ pub enum AnswerSpec {
     Nat { ranges: Vec<(f64, f64)> },
 }
 
-/// Parse an official IIT answer key string into an AnswerSpec.
-/// Returns an error for MTA (marks-to-all), which must be dropped from the graded bank.
-pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSpec> {
+/// Returns true for marks-to-all keys, which must be dropped from the graded bank.
+pub fn is_mta(raw: &str) -> bool {
     let s = raw.trim().to_uppercase();
-    if s == "MTA" || s.is_empty() {
+    s.is_empty() || s == "MTA" || s == "MARKS TO ALL"
+}
+
+/// Parse an official IIT answer key string into an AnswerSpec.
+/// Returns an error for MTA, which must be dropped from the graded bank.
+pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSpec> {
+    if is_mta(raw) {
         bail!("MTA / empty answer is not gradeable: {raw}");
     }
+    let s = raw.trim().to_uppercase();
 
     match q_type {
         QuestionType::Mcq => {
-            let idx = match s.as_str() {
-                "A" => 0,
-                "B" => 1,
-                "C" => 2,
-                "D" => 3,
-                _ => bail!("invalid MCQ answer: {raw}"),
-            };
-            Ok(AnswerSpec::Mcq { idx })
+            let mut alts = Vec::new();
+            for part in s.split(" OR ") {
+                let idx = match part.trim() {
+                    "A" => 0,
+                    "B" => 1,
+                    "C" => 2,
+                    "D" => 3,
+                    _ => bail!("invalid MCQ answer: {raw}"),
+                };
+                alts.push(idx);
+            }
+            alts.sort_unstable();
+            alts.dedup();
+            Ok(AnswerSpec::Mcq { alternatives: alts })
         }
         QuestionType::Msq => {
             let mut alts = Vec::new();
@@ -176,10 +189,15 @@ pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSp
             let mut ranges = Vec::new();
             for part in s.split(" OR ") {
                 let part = part.trim();
-                let range = if let Some((lo, hi)) = part.split_once(" TO ") {
-                    let lo: f64 = lo.trim().parse()?;
-                    let hi: f64 = hi.trim().parse()?;
-                    (lo, hi)
+                let range = if let Some((lo, hi)) = part.split_once(':') {
+                    // 2016 keys use "11.0 : 11.0"
+                    (lo.trim().parse::<f64>()?, hi.trim().parse::<f64>()?)
+                } else if let Some(pos) = part.to_ascii_lowercase().find("to") {
+                    // Tolerates "13.3 to 13.3" and "26 to26"
+                    (
+                        part[..pos].trim().parse::<f64>()?,
+                        part[pos + 2..].trim().parse::<f64>()?,
+                    )
                 } else {
                     let v: f64 = part.parse()?;
                     (v, v)
@@ -304,9 +322,18 @@ mod tests {
     fn parse_mcq_and_reject_mta() {
         assert_eq!(
             parse_official_answer(QuestionType::Mcq, "B").unwrap(),
-            AnswerSpec::Mcq { idx: 1 }
+            AnswerSpec::Mcq {
+                alternatives: vec![1]
+            }
+        );
+        assert_eq!(
+            parse_official_answer(QuestionType::Mcq, "C OR D").unwrap(),
+            AnswerSpec::Mcq {
+                alternatives: vec![2, 3]
+            }
         );
         assert!(parse_official_answer(QuestionType::Mcq, "MTA").is_err());
+        assert!(parse_official_answer(QuestionType::Mcq, "Marks to All").is_err());
         assert!(parse_official_answer(QuestionType::Mcq, "E").is_err());
     }
 
@@ -341,7 +368,107 @@ mod tests {
                 ranges: vec![(7.0, 7.0)]
             }
         );
+        // Upstream 2016 keys use colon ranges; CS-2019-Q28 prints "26 to26".
+        assert_eq!(
+            parse_official_answer(QuestionType::Nat, "11.0 : 11.0").unwrap(),
+            AnswerSpec::Nat {
+                ranges: vec![(11.0, 11.0)]
+            }
+        );
+        assert_eq!(
+            parse_official_answer(QuestionType::Nat, "-11.0 : -11.0").unwrap(),
+            AnswerSpec::Nat {
+                ranges: vec![(-11.0, -11.0)]
+            }
+        );
+        assert_eq!(
+            parse_official_answer(QuestionType::Nat, "26 to26").unwrap(),
+            AnswerSpec::Nat {
+                ranges: vec![(26.0, 26.0)]
+            }
+        );
         assert!(parse_official_answer(QuestionType::Nat, "9 to 2").is_err());
+    }
+
+    #[test]
+    fn serde_roundtrip_for_persisted_json() {
+        let spec =
+            parse_official_answer(QuestionType::Nat, "13.3 to 13.3 OR 13.5 to 13.5").unwrap();
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(serde_json::from_str::<AnswerSpec>(&json).unwrap(), spec);
+
+        let event = SyncEventPayload::Attempt {
+            attempt_id: "a1".into(),
+            session_id: None,
+            item_id: "q1".into(),
+            topic_id: "coa.cache_mem".into(),
+            q_type: QuestionType::Mcq,
+            marks: 2,
+            score_delta: 2.0,
+            is_correct: true,
+            is_skipped: false,
+            elapsed_ms: 85_000,
+            expected_ms: 165_000,
+            confidence: ConfidenceLevel::Sure,
+            fsrs_rating: 3,
+            prev_state: Some(MemoryStateSnapshot {
+                stability: 3.0,
+                stability_fast: 2.4,
+                difficulty: 5.0,
+            }),
+            elapsed_days_f32: 0.5,
+            new_stability: 4.0,
+            new_stability_fast: 3.2,
+            new_difficulty: 5.0,
+            next_due_ms: 1_766_100_000_000,
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        let back: SyncEventPayload = serde_json::from_str(&json).unwrap();
+        match back {
+            SyncEventPayload::Attempt {
+                elapsed_days_f32,
+                prev_state,
+                ..
+            } => {
+                assert_eq!(elapsed_days_f32, 0.5);
+                assert_eq!(prev_state.unwrap().stability_fast, 2.4);
+            }
+            _ => panic!("wrong event variant"),
+        }
+    }
+
+    #[test]
+    fn all_upstream_official_answers_parse() {
+        // Runs when the read-only gate-pyq fixture is present locally; skipped in CI.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../gate-pyq/data/questions.json");
+        if !path.exists() {
+            return;
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        let mut total = 0usize;
+        for row in rows {
+            let Some(ans) = row.get("official_answer").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if is_mta(ans) {
+                continue;
+            }
+            let qt = match row.get("question_type").and_then(|v| v.as_str()) {
+                Some("MCQ") => QuestionType::Mcq,
+                Some("MSQ") => QuestionType::Msq,
+                Some("NAT") => QuestionType::Nat,
+                _ => continue, // legacy descriptive/fill-in types are outside MVRL
+            };
+            parse_official_answer(qt, ans)
+                .unwrap_or_else(|e| panic!("{}: {:?} {:?}: {e}", row["question_id"], qt, ans));
+            total += 1;
+        }
+        assert_eq!(
+            total, 1680,
+            "expected all 1690 official answers minus 10 MTA"
+        );
     }
 
     #[test]
