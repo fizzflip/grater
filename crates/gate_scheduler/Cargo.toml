@@ -11,6 +11,7 @@ anyhow = { workspace = true }
 fsrs = { workspace = true }
 gate_analytics = { path = "../gate_analytics" }
 gate_domain = { path = "../gate_domain" }
+gate_storage = { path = "../gate_storage" }
 petgraph = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

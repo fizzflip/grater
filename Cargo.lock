@@ -653,6 +653,7 @@ dependencies = [
  "fsrs",
  "gate_analytics",
  "gate_domain",
+ "gate_storage",
  "petgraph",
  "rusqlite",
  "serde",

@@ -1,4 +1,825 @@
-//! FSRS-7 auto-rating, exam-countdown scheduling, and time-boxed daily planner.
+//! FSRS-7 auto-rating, exam-countdown scheduling, and deterministic daily planner.
 //!
-//! TODO(T4): auto_fsrs_rating, target_retention, evaluate_and_schedule (f32 elapsed
-//! days + exam clamping), build_daily_plan (3 deterministic buckets).
+//! All grading and planning is pure Rust against local SQLite; no network or LLM.
+
+use anyhow::{Context, Result, bail};
+use fsrs::{FSRS, MemoryState};
+use gate_domain::{AnswerSpec, ConfidenceLevel, QuestionType, SyncEventPayload};
+use petgraph::Direction;
+use petgraph::graph::DiGraph;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+const MS_PER_DAY: f64 = 86_400_000.0;
+
+// ---------- Public API types ----------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum UserResponse {
+    Skipped,
+    Mcq { idx: u8 },
+    Msq { mask: u8 },
+    Nat { value: f64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttemptVerdict {
+    pub attempt_id: String,
+    pub is_correct: bool,
+    pub is_skipped: bool,
+    pub score_delta: f64,
+    pub fsrs_rating: u8,
+    pub false_mastery: bool,
+    pub next_interval_days: f32,
+    pub next_due_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PlanBucket {
+    DecayRescue,
+    PrereqRemediation,
+    RoiFrontier,
+    Detox,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlannedItem {
+    pub item_id: String,
+    pub item_scope: String,
+    pub topic_id: String,
+    pub bucket: PlanBucket,
+    pub est_secs: u32,
+    pub rationale: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailyPlan {
+    pub days_to_exam: i64,
+    pub target_retention: f32,
+    pub budget_mins: u32,
+    pub total_est_mins: u32,
+    pub items: Vec<PlannedItem>,
+}
+
+// ---------- Grading ----------
+
+/// Grade a response against an AnswerSpec. `neg_marks` is stored negative (e.g. -1/3).
+pub fn grade_response(
+    answer: &AnswerSpec,
+    response: &UserResponse,
+    marks: u8,
+    neg_marks: f64,
+) -> (bool, bool, f64) {
+    if matches!(response, UserResponse::Skipped) || neg_marks.is_nan() {
+        return (false, true, 0.0);
+    }
+    let correct = match (answer, response) {
+        (AnswerSpec::Mcq { alternatives }, UserResponse::Mcq { idx }) => alternatives.contains(idx),
+        (AnswerSpec::Msq { alternatives }, UserResponse::Msq { mask }) => {
+            alternatives.contains(mask)
+        }
+        (AnswerSpec::Nat { ranges }, UserResponse::Nat { value }) => {
+            value.is_finite() && ranges.iter().any(|(lo, hi)| value >= lo && value <= hi)
+        }
+        _ => false,
+    };
+    let delta = if correct {
+        f64::from(marks)
+    } else {
+        neg_marks.min(0.0)
+    };
+    (correct, false, delta)
+}
+
+/// Objective FSRS rating derived from correctness, confidence and time ratio.
+/// Returns `(rating 1..=4, false_mastery)`.
+#[must_use]
+pub fn auto_fsrs_rating(
+    is_correct: bool,
+    confidence: ConfidenceLevel,
+    elapsed_ms: u64,
+    expected_ms: u64,
+) -> (u8, bool) {
+    let ratio = elapsed_ms as f64 / expected_ms.max(1) as f64;
+    match (is_correct, confidence) {
+        (false, ConfidenceLevel::Sure) => (1, true), // high-risk false mastery
+        (false, _) => (1, false),
+        (true, ConfidenceLevel::Guess) => (1, false), // never reward lucky guesses
+        (true, ConfidenceLevel::Fifty) => (2, false),
+        (true, ConfidenceLevel::Sure) if ratio > 1.4 => (2, false),
+        (true, ConfidenceLevel::Sure) if ratio < 0.7 => (4, false),
+        (true, ConfidenceLevel::Sure) => (3, false),
+    }
+}
+
+/// Exam-countdown retention ratchet.
+#[must_use]
+pub fn target_retention(days_to_exam: i64) -> f32 {
+    match days_to_exam {
+        d if d > 60 => 0.88,
+        22..=60 => 0.90,
+        7..=21 => 0.94,
+        _ => 0.96,
+    }
+}
+
+// ---------- Scheduling ----------
+
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_and_schedule(
+    conn: &Connection,
+    fsrs: &FSRS,
+    session_id: Option<String>,
+    item_id: &str,
+    response: &UserResponse,
+    confidence: ConfidenceLevel,
+    elapsed_ms: u64,
+    now_ms: i64,
+    exam_ms: i64,
+) -> Result<(AttemptVerdict, SyncEventPayload)> {
+    let (topic_id, q_type_str, marks, neg_marks, expected_secs, answer_json): (
+        String,
+        String,
+        u8,
+        f64,
+        u64,
+        String,
+    ) = conn.query_row(
+        "SELECT topic_id, q_type, marks, neg_marks, expected_secs, answer_json
+         FROM content.questions WHERE id = ?1",
+        params![item_id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get::<_, i64>(2)? as u8,
+                r.get(3)?,
+                r.get::<_, i64>(4)? as u64,
+                r.get(5)?,
+            ))
+        },
+    )?;
+    let q_type = match q_type_str.as_str() {
+        "MCQ" => QuestionType::Mcq,
+        "MSQ" => QuestionType::Msq,
+        "NAT" => QuestionType::Nat,
+        other => bail!("unexpected gradable q_type {other} for {item_id}"),
+    };
+    let answer: AnswerSpec = serde_json::from_str(&answer_json)
+        .with_context(|| format!("parsing answer_json for {item_id}"))?;
+    let expected_ms = expected_secs.saturating_mul(1000);
+    let (is_correct, is_skipped, score_delta) = grade_response(&answer, response, marks, neg_marks);
+    let (fsrs_rating, false_mastery) = if is_skipped {
+        (1, false)
+    } else {
+        auto_fsrs_rating(is_correct, confidence, elapsed_ms, expected_ms)
+    };
+
+    let prev: Option<(f64, f64, f64, i64)> = conn
+        .query_row(
+            "SELECT stability, stability_fast, difficulty, last_review_ms
+             FROM fsrs_states WHERE item_id = ?1",
+            params![item_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let (prev_state, elapsed_days_f32) = match prev {
+        Some((s, sf, d, last_ms)) => (
+            Some(MemoryState {
+                stability: s as f32,
+                stability_fast: sf as f32,
+                difficulty: d as f32,
+            }),
+            ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY as f32),
+        ),
+        None => (None, 0.0),
+    };
+
+    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY).floor() as i64;
+    let desired_r = target_retention(days_to_exam);
+    let next = fsrs.next_states_with_elapsed_days(prev_state, desired_r, elapsed_days_f32)?;
+    let chosen = match fsrs_rating {
+        1 => next.again,
+        2 => next.hard,
+        3 => next.good,
+        _ => next.easy,
+    };
+
+    // Exam-day clamping: inside 30 days, force Again/Hard to resurface before exam morning.
+    let mut interval_days = chosen.interval.max(0.5);
+    if days_to_exam <= 30 && fsrs_rating <= 2 {
+        let cap = ((days_to_exam as f32) * 0.4).floor().max(1.0);
+        interval_days = interval_days.min(cap);
+    }
+    let next_due_ms = now_ms + (f64::from(interval_days) * MS_PER_DAY).round() as i64;
+    let attempt_id = ulid::Ulid::new().to_string();
+
+    let payload = SyncEventPayload::Attempt {
+        attempt_id: attempt_id.clone(),
+        session_id,
+        item_id: item_id.to_string(),
+        topic_id,
+        q_type,
+        marks,
+        score_delta,
+        is_correct,
+        is_skipped,
+        elapsed_ms,
+        expected_ms,
+        confidence,
+        fsrs_rating,
+        prev_state: prev_state.map(|s| gate_domain::MemoryStateSnapshot {
+            stability: s.stability,
+            stability_fast: s.stability_fast,
+            difficulty: s.difficulty,
+        }),
+        elapsed_days_f32,
+        new_stability: chosen.memory.stability,
+        new_stability_fast: chosen.memory.stability_fast,
+        new_difficulty: chosen.memory.difficulty,
+        next_due_ms,
+    };
+    let verdict = AttemptVerdict {
+        attempt_id,
+        is_correct,
+        is_skipped,
+        score_delta,
+        fsrs_rating,
+        false_mastery,
+        next_interval_days: interval_days,
+        next_due_ms,
+    };
+    Ok((verdict, payload))
+}
+
+// ---------- Daily planner ----------
+
+struct PlanCounters {
+    b1: u32,
+    b2: u32,
+    b3: u32,
+    b4: u32,
+}
+
+/// Deterministic, time-boxed 3-bucket + detox daily queue. No `ORDER BY RANDOM()`.
+pub fn build_daily_plan(
+    conn: &Connection,
+    fsrs: &FSRS,
+    budget_mins: u32,
+    now_ms: i64,
+    exam_ms: i64,
+) -> Result<DailyPlan> {
+    let budget_secs = budget_mins.max(10) * 60;
+    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY).floor() as i64;
+    let desired_r = target_retention(days_to_exam);
+    let mut items: Vec<PlannedItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut used = PlanCounters {
+        b1: 0,
+        b2: 0,
+        b3: 0,
+        b4: 0,
+    };
+
+    // Bucket 1 (35%): Overdue decay rescue + sticky false-mastery.
+    let b1_cap = (f64::from(budget_secs) * 0.35) as u32;
+    {
+        let mut stmt = conn.prepare(
+            "SELECT f.item_id, q.topic_id, q.expected_secs,
+                    f.stability, f.stability_fast, f.difficulty, f.last_review_ms, f.false_mastery_flag
+             FROM fsrs_states f
+             JOIN content.questions q ON q.id = f.item_id
+             JOIN content.topics t ON t.id = q.topic_id
+             WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND f.due_at_ms <= ?1
+             ORDER BY f.item_id ASC",
+        )?;
+        let rows = stmt.query_map(params![now_ms + 43_200_000], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? as u32,
+                r.get::<_, f64>(3)? as f32,
+                r.get::<_, f64>(4)? as f32,
+                r.get::<_, f64>(5)? as f32,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)? != 0,
+            ))
+        })?;
+        let mut candidates: Vec<(f32, PlannedItem)> = Vec::new();
+        for row in rows {
+            let (id, topic_id, est, s, sf, d, last_ms, fm) = row?;
+            let elapsed = ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY as f32);
+            let retr = fsrs.current_retrievability(
+                MemoryState {
+                    stability: s,
+                    stability_fast: sf,
+                    difficulty: d,
+                },
+                elapsed,
+            );
+            if retr < desired_r || fm {
+                let weight: f64 = conn.query_row(
+                    "SELECT cs_weight FROM content.topics WHERE id = ?1",
+                    params![topic_id],
+                    |r| r.get(0),
+                )?;
+                let urgency =
+                    (desired_r - retr).max(0.05) * weight as f32 * if fm { 2.0 } else { 1.0 };
+                candidates.push((
+                    urgency,
+                    PlannedItem {
+                        item_id: id,
+                        item_scope: "QUESTION".into(),
+                        topic_id,
+                        bucket: PlanBucket::DecayRescue,
+                        est_secs: est,
+                        rationale: if fm {
+                            "False-mastery misconception rescue".into()
+                        } else {
+                            format!(
+                                "Predicted recall {:.0}% < target {:.0}%",
+                                retr * 100.0,
+                                desired_r * 100.0
+                            )
+                        },
+                    },
+                ));
+            }
+        }
+        candidates.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| a.1.item_id.cmp(&b.1.item_id))
+        });
+        for (_, item) in candidates {
+            if used.b1 + item.est_secs > b1_cap && used.b1 > 0 {
+                break;
+            }
+            if seen.insert(item.item_id.clone()) {
+                used.b1 += item.est_secs;
+                items.push(item);
+            }
+        }
+    }
+
+    // Build prerequisite DAG once (used by Bucket 2).
+    let mut graph = DiGraph::<String, ()>::new();
+    let mut node_map = HashMap::new();
+    {
+        let mut ts =
+            conn.prepare("SELECT id FROM content.topics WHERE deprecated_2027 = 0 ORDER BY id")?;
+        for id in ts.query_map([], |r| r.get::<_, String>(0))?.flatten() {
+            let n = graph.add_node(id.clone());
+            node_map.insert(id, n);
+        }
+        let mut es = conn.prepare("SELECT prereq_id, topic_id FROM content.topic_prereqs")?;
+        for pair in es
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .flatten()
+        {
+            if let (Some(&u), Some(&v)) = (node_map.get(&pair.0), node_map.get(&pair.1)) {
+                graph.add_edge(u, v, ());
+            }
+        }
+    }
+
+    // Bucket 2 (20%): 1-hop prerequisite remediation for recent CONCEPT_GAPs.
+    let b2_cap = (f64::from(budget_secs) * 0.20) as u32;
+    let since_7d = now_ms - 7 * 86_400_000;
+    {
+        let mut gap_stmt = conn.prepare(
+            "SELECT DISTINCT topic_id FROM attempts
+             WHERE error_tag = 'CONCEPT_GAP' AND attempted_at_ms >= ?1
+             ORDER BY topic_id ASC",
+        )?;
+        let gap_topics: Vec<String> = gap_stmt
+            .query_map(params![since_7d], |r| r.get(0))?
+            .flatten()
+            .collect();
+        for failed_topic in gap_topics {
+            if used.b2 >= b2_cap {
+                break;
+            }
+            let Some(&node) = node_map.get(&failed_topic) else {
+                continue;
+            };
+            let mut prereqs: Vec<String> = graph
+                .neighbors_directed(node, Direction::Incoming)
+                .map(|n| graph[n].clone())
+                .collect();
+            prereqs.sort();
+            for prereq_id in prereqs {
+                if used.b2 >= b2_cap {
+                    break;
+                }
+                let mastery: f64 = conn.query_row(
+                    "SELECT COALESCE(AVG(is_correct), 0.0) FROM attempts
+                     WHERE topic_id = ?1 AND is_skipped = 0",
+                    params![prereq_id],
+                    |r| r.get(0),
+                )?;
+                if mastery >= 0.75 {
+                    continue;
+                }
+                let mut q_stmt = conn.prepare(
+                    "SELECT q.id, q.expected_secs FROM content.questions q
+                     WHERE q.topic_id = ?1 AND q.gradeable = 1
+                     ORDER BY q.year DESC, q.id ASC LIMIT 2",
+                )?;
+                for row in q_stmt
+                    .query_map(params![prereq_id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32))
+                    })?
+                    .flatten()
+                {
+                    if used.b2 + row.1 > b2_cap && used.b2 > 0 {
+                        break;
+                    }
+                    if seen.insert(row.0.clone()) {
+                        used.b2 += row.1;
+                        items.push(PlannedItem {
+                            item_id: row.0,
+                            item_scope: "QUESTION".into(),
+                            topic_id: prereq_id.clone(),
+                            bucket: PlanBucket::PrereqRemediation,
+                            est_secs: row.1,
+                            rationale: format!("Foundation drill before retrying {failed_topic}"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Bucket 4 (15%): deterministic detox tail based on recent error mix (no RANDOM()).
+    let b4_cap = (f64::from(budget_secs) * 0.15) as u32;
+    let (wrong_n, calc_errs): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0)
+         FROM attempts WHERE is_correct = 0 AND is_skipped = 0 AND attempted_at_ms >= ?1",
+        params![since_7d],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let detox_qtype = if wrong_n >= 5 && calc_errs * 5 >= wrong_n * 2 {
+        "NAT"
+    } else {
+        "MCQ"
+    };
+    let detox_reason = if detox_qtype == "NAT" {
+        "NAT precision detox (recent calculation slips)".to_string()
+    } else {
+        "Skip-discipline / accuracy detox".to_string()
+    };
+    let mut b4_items = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT q.id, q.topic_id, q.expected_secs FROM content.questions q
+             WHERE q.gradeable = 1 AND q.q_type = ?1
+             ORDER BY q.year DESC, q.id ASC LIMIT 8",
+        )?;
+        for row in stmt
+            .query_map(params![detox_qtype], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)? as u32,
+                ))
+            })?
+            .flatten()
+        {
+            if used.b4 + row.2 > b4_cap && used.b4 > 0 {
+                break;
+            }
+            if seen.insert(row.0.clone()) {
+                used.b4 += row.2;
+                b4_items.push(PlannedItem {
+                    item_id: row.0,
+                    item_scope: "QUESTION".into(),
+                    topic_id: row.1,
+                    bucket: PlanBucket::Detox,
+                    est_secs: row.2,
+                    rationale: detox_reason.clone(),
+                });
+            }
+        }
+    }
+
+    // Bucket 3 (remainder): ROI frontier, deterministic ordering.
+    let since_30d = now_ms - 30 * 86_400_000;
+    let b3_cap = budget_secs.saturating_sub(used.b1 + used.b2 + used.b4);
+    {
+        let mut roi_stmt = conn.prepare(
+            "SELECT t.id, t.cs_weight, t.est_study_mins, COALESCE(AVG(a.is_correct), 0.0) AS mastery
+             FROM content.topics t
+             LEFT JOIN attempts a ON a.topic_id = t.id AND a.attempted_at_ms >= ?1 AND a.is_skipped = 0
+             WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
+             GROUP BY t.id
+             ORDER BY (t.cs_weight * (1.0 - COALESCE(AVG(a.is_correct), 0.0))) / (t.est_study_mins / 60.0) DESC, t.id ASC",
+        )?;
+        let roi_topics: Vec<(String, f64, f64, f64)> = roi_stmt
+            .query_map(params![since_30d], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, f64>(1)?,
+                    r.get::<_, f64>(2)?,
+                ))
+            })?
+            .flatten()
+            .collect();
+        for (topic_id, mastery, weight, est_mins) in roi_topics {
+            if used.b3 >= b3_cap {
+                break;
+            }
+            let mut q_stmt = conn.prepare(
+                "SELECT q.id, q.expected_secs FROM content.questions q
+                 LEFT JOIN fsrs_states f ON f.item_id = q.id
+                 WHERE q.topic_id = ?1 AND q.gradeable = 1
+                 ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 3",
+            )?;
+            let roi = (weight * (1.0 - mastery)) / (est_mins / 60.0);
+            for row in q_stmt
+                .query_map(params![topic_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32))
+                })?
+                .flatten()
+            {
+                if used.b3 + row.1 > b3_cap && used.b3 > 0 {
+                    break;
+                }
+                if seen.insert(row.0.clone()) {
+                    used.b3 += row.1;
+                    items.push(PlannedItem {
+                        item_id: row.0,
+                        item_scope: "QUESTION".into(),
+                        topic_id: topic_id.clone(),
+                        bucket: PlanBucket::RoiFrontier,
+                        est_secs: row.1,
+                        rationale: format!(
+                            "High ROI ({roi:.2} marks/hr, mastery {:.0}%)",
+                            mastery * 100.0
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    items.extend(b4_items);
+    let total_est_secs: u32 = items.iter().map(|i| i.est_secs).sum();
+    Ok(DailyPlan {
+        days_to_exam,
+        target_retention: desired_r,
+        budget_mins,
+        total_est_mins: total_est_secs.div_ceil(60),
+        items,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gate_domain::ErrorCategory;
+    use gate_storage::StorageEngine;
+    use std::path::{Path, PathBuf};
+
+    struct TempDirGuard(PathBuf);
+    impl TempDirGuard {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("grater_t4_{name}_{}", ulid::Ulid::new()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture_engine(name: &str, content_db: &Path) -> (StorageEngine, TempDirGuard) {
+        let dir = TempDirGuard::new(name);
+        let user = dir.path().join("user.db");
+        let engine = StorageEngine::open(&user, content_db, "dev_test".into()).unwrap();
+        (engine, dir)
+    }
+
+    #[test]
+    fn grade_response_handles_alternatives_ranges_and_penalties() {
+        let mcq = AnswerSpec::Mcq {
+            alternatives: vec![2, 3],
+        };
+        assert_eq!(
+            grade_response(&mcq, &UserResponse::Mcq { idx: 3 }, 2, -0.6667),
+            (true, false, 2.0)
+        );
+        assert_eq!(
+            grade_response(&mcq, &UserResponse::Mcq { idx: 1 }, 2, -0.6667),
+            (false, false, -0.6667)
+        );
+        assert_eq!(
+            grade_response(&mcq, &UserResponse::Skipped, 2, -0.6667),
+            (false, true, 0.0)
+        );
+
+        let msq = AnswerSpec::Msq {
+            alternatives: vec![12, 13],
+        };
+        assert_eq!(
+            grade_response(&msq, &UserResponse::Msq { mask: 12 }, 1, 0.0),
+            (true, false, 1.0)
+        );
+        assert_eq!(
+            grade_response(&msq, &UserResponse::Msq { mask: 4 }, 1, 0.0),
+            (false, false, 0.0)
+        );
+
+        let nat = AnswerSpec::Nat {
+            ranges: vec![(13.3, 13.3), (13.5, 13.5)],
+        };
+        assert_eq!(
+            grade_response(&nat, &UserResponse::Nat { value: 13.5 }, 2, 0.0),
+            (true, false, 2.0)
+        );
+        assert_eq!(
+            grade_response(&nat, &UserResponse::Nat { value: f64::NAN }, 2, 0.0),
+            (false, false, 0.0)
+        );
+    }
+
+    #[test]
+    fn auto_rating_matrix_and_retention_ratchet() {
+        let e = 100_000;
+        assert_eq!(
+            auto_fsrs_rating(false, ConfidenceLevel::Sure, 90_000, e),
+            (1, true)
+        );
+        assert_eq!(
+            auto_fsrs_rating(false, ConfidenceLevel::Guess, 90_000, e),
+            (1, false)
+        );
+        assert_eq!(
+            auto_fsrs_rating(true, ConfidenceLevel::Guess, 10_000, e),
+            (1, false)
+        );
+        assert_eq!(
+            auto_fsrs_rating(true, ConfidenceLevel::Fifty, 90_000, e),
+            (2, false)
+        );
+        assert_eq!(
+            auto_fsrs_rating(true, ConfidenceLevel::Sure, 180_000, e),
+            (2, false)
+        );
+        assert_eq!(
+            auto_fsrs_rating(true, ConfidenceLevel::Sure, 50_000, e),
+            (4, false)
+        );
+        assert_eq!(
+            auto_fsrs_rating(true, ConfidenceLevel::Sure, 100_000, e),
+            (3, false)
+        );
+        assert_eq!(target_retention(90), 0.88);
+        assert_eq!(target_retention(45), 0.90);
+        assert_eq!(target_retention(14), 0.94);
+        assert_eq!(target_retention(3), 0.96);
+    }
+
+    #[test]
+    fn evaluate_and_schedule_clamps_exam_and_uses_fractional_elapsed() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let content = root.join("out/content.db");
+        if !content.is_file() {
+            return;
+        }
+        let (mut engine, _dir) = fixture_engine("evaluate", &content);
+        let fsrs = FSRS::default();
+        let now = 1_766_000_000_000;
+        let exam = now + 10 * 86_400_000; // 10 days out -> ratchet 0.96, clamp cap 4d
+        let item = "CS-2026-S1-Q1";
+        let (v1, p1) = evaluate_and_schedule(
+            &engine.conn,
+            &fsrs,
+            None,
+            item,
+            &UserResponse::Skipped,
+            ConfidenceLevel::Sure,
+            0,
+            now,
+            exam,
+        )
+        .unwrap();
+        assert_eq!(v1.fsrs_rating, 1);
+        assert!(
+            v1.next_interval_days <= 4.0 + 1e-6,
+            "exam clamp violated: {}",
+            v1.next_interval_days
+        );
+        let SyncEventPayload::Attempt {
+            prev_state,
+            elapsed_days_f32,
+            ..
+        } = &p1
+        else {
+            panic!("expected Attempt payload");
+        };
+        assert!(prev_state.is_none());
+        assert_eq!(*elapsed_days_f32, 0.0);
+        engine.record_event(now, &p1).unwrap();
+
+        // Same-day second attempt: elapsed_days_f32 must be fractional, not 0.
+        let later = now + 43_200_000; // 12 hours
+        let (v2, p2) = evaluate_and_schedule(
+            &engine.conn,
+            &fsrs,
+            None,
+            item,
+            &UserResponse::Skipped,
+            ConfidenceLevel::Sure,
+            0,
+            later,
+            exam,
+        )
+        .unwrap();
+        assert_eq!(v2.fsrs_rating, 1);
+        let SyncEventPayload::Attempt {
+            prev_state,
+            elapsed_days_f32,
+            ..
+        } = &p2
+        else {
+            panic!("expected Attempt payload");
+        };
+        assert!((*elapsed_days_f32 - 0.5).abs() < 1e-6);
+        assert!(prev_state.is_some());
+        assert!(v2.next_due_ms > later);
+    }
+
+    #[test]
+    fn daily_plan_is_deterministic_and_respects_budget() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let content = root.join("out/content.db");
+        if !content.is_file() {
+            return;
+        }
+        let (mut engine, _dir) = fixture_engine("plan", &content);
+        let fsrs = FSRS::default();
+        let now = 1_766_000_000_000;
+        let exam = now + 47 * 86_400_000;
+        // Seed a few attempts so all buckets have signal.
+        for (i, item) in ["CS-2026-S1-Q1", "CS-2026-S1-Q2", "CS-2026-S1-Q3"]
+            .iter()
+            .enumerate()
+        {
+            let (_, payload) = evaluate_and_schedule(
+                &engine.conn,
+                &fsrs,
+                None,
+                item,
+                &UserResponse::Skipped,
+                ConfidenceLevel::Sure,
+                0,
+                now + i as i64 * 1000,
+                exam,
+            )
+            .unwrap();
+            engine
+                .record_event(now + i as i64 * 1000, &payload)
+                .unwrap();
+        }
+        engine
+            .record_event(
+                now + 10_000,
+                &SyncEventPayload::ErrorTag {
+                    attempt_id: "nonexistent".into(),
+                    tag: ErrorCategory::ConceptGap,
+                },
+            )
+            .unwrap();
+
+        let p1 = build_daily_plan(&engine.conn, &fsrs, 60, now, exam).unwrap();
+        let p2 = build_daily_plan(&engine.conn, &fsrs, 60, now, exam).unwrap();
+        assert_eq!(p1.items.len(), p2.items.len());
+        assert_eq!(p1.total_est_mins, p2.total_est_mins);
+        assert_eq!(p1.target_retention, 0.90);
+        assert!(
+            p1.total_est_mins <= 62,
+            "plan exceeded budget: {}",
+            p1.total_est_mins
+        );
+        let ids: HashSet<&str> = p1.items.iter().map(|i| i.item_id.as_str()).collect();
+        assert_eq!(ids.len(), p1.items.len(), "duplicate planned items");
+        assert!(p1.items.iter().any(|i| i.bucket == PlanBucket::DecayRescue));
+        assert!(p1.items.iter().any(|i| i.bucket == PlanBucket::RoiFrontier));
+    }
+}
