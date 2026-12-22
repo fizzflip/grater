@@ -1,0 +1,76 @@
+# 05 — Development setup, caching and tooling
+
+## Toolchain policy (D16)
+
+- **Primary: `devenv` 2.4** (`devenv.nix` + `devenv.yaml`) provides prebuilt nixpkgs binaries: Rust, Flutter, Python, sccache, nextest, taplo, ruff, yamllint, markdownlint, lefthook, sqlite.
+- **Never build grater's Rust crates in nix-store.** `CARGO_TARGET_DIR=$PWD/target` and `SCCACHE_DIR=$PWD/.sccache` are forced inside this project directory. Only prebuilt nixpkgs derivations enter nix-store.
+- Interactive alternative: `comma <command>` (opens an interactive picker; requires a TTY).
+- Lightweight fallback without devenv: `tools/with-toolchain.sh "<command>"` (prebuilt Rust + Python binaries only).
+
+## Bootstrap
+
+```sh
+devenv shell            # enters the full devshell
+devenv test             # runs test task if defined
+lefthook install        # optional: enable pre-commit hooks
+```
+
+Or in an interactive terminal with comma: `, devenv`, `, cargo`, `, flutter`.
+
+## Build caching (designed from T0)
+
+| Layer | Mechanism | Location |
+|---|---|---|
+| Dependency resolution | `Cargo.lock` committed | repo root |
+| Incremental Rust build | `CARGO_TARGET_DIR` | `./target/` (gitignored) |
+| Cross-branch compile cache | `sccache` via `RUSTC_WRAPPER` | `./.sccache/` (gitignored) |
+| Nix toolchain | prebuilt nixpkgs + devenv eval cache | nix-store / `.devenv/` |
+| CI | `Swatinem/rust-cache` + `sccache-action` + Flutter action cache | GitHub Actions |
+
+Optional remote sccache backend (S3 / GCS / Cachix) can be added later by setting `SCCACHE_BUCKET` — no code change needed. `cachix.enable = false` in `devenv.nix` so no account is required.
+
+## Linters and formatters (`scripts/lint.sh`, `scripts/fmt.sh`)
+
+| Language | Check | Auto-fix |
+|---|---|---|
+| Rust | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | `cargo fmt --all` |
+| Cargo TOML | `taplo fmt --check` | `taplo fmt` |
+| Python | `ruff check tools`, `ruff format --check tools` | `ruff check --fix`, `ruff format` |
+| YAML | `yamllint -c .yamllint.yml` | manual |
+| Markdown | `markdownlint-cli2` (MD013 off) | `markdownlint-cli2 --fix` |
+| Dart | `dart format --output=none --set-exit-if-changed lib`, `flutter analyze` | `dart format lib` |
+
+`.github/workflows/ci.yml` runs the same checks on push/PR. `lefthook.yml` wires local pre-commit hooks.
+
+## Commands
+
+`make <target>` delegates to `python3 tools/grater.py <target>` (works without GNU make):
+
+| Command | Purpose |
+|---|---|
+| `python3 tools/grater.py help` | list targets |
+| `python3 tools/grater.py check` | verify skeleton + 54-node DAG weights |
+| `python3 tools/grater.py docs-check` | verify docs and README links |
+| `python3 tools/grater.py lint` / `fmt` | all linters / auto-formatters |
+| `python3 tools/grater.py content` | import `gate-pyq` → `content_repo/questions/`, then compile `out/content.db` |
+| `python3 tools/grater.py test` | `cargo test --workspace` + `flutter test` |
+| `python3 tools/grater.py clippy` | Rust clippy |
+| `python3 tools/grater.py run-desktop` | `flutter run -d linux` |
+| `python3 tools/grater.py apk` | Android release build |
+| `python3 tools/grater.py verify` | full checklist |
+
+Direct equivalents inside devenv:
+
+```sh
+cargo check --workspace
+cargo nextest run --workspace
+cargo run -p gate_pack -- build --repo content_repo --out out/content.db
+python3 tools/check_content.py --db out/content.db
+```
+
+## Daily loop (T8 onward)
+
+1. `python3 tools/grater.py content` if `gate-pyq` or `content_repo` changed.
+2. `python3 tools/grater.py lint && python3 tools/grater.py test`.
+3. Launch app, complete a daily sprint, review diagnostics.
+4. Bug found → record in `docs/BLOCKERS.md`, fix in next timebox, no feature creep.

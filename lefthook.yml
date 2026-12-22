@@ -1,0 +1,21 @@
+pre-commit:
+  parallel: true
+  commands:
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+    clippy:
+      glob: "*.rs"
+      run: cargo clippy --workspace --all-targets -- -D warnings
+    ruff:
+      glob: "*.py"
+      run: ruff check {staged_files} && ruff format --check {staged_files}
+    yaml:
+      glob: "*.{yml,yaml}"
+      run: yamllint -c .yamllint.yml {staged_files}
+    markdown:
+      glob: "*.md"
+      run: markdownlint-cli2 {staged_files}
+    dart:
+      glob: "*.dart"
+      run: cd app && dart format --output=none --set-exit-if-changed lib

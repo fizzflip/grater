@@ -1,0 +1,45 @@
+# Rust (Cargo.lock is committed for reproducible builds)
+/target/
+**/*.rs.bk
+
+# Build cache
+.sccache/
+.cache/
+.devenv/
+.direnv/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Flutter / Dart
+app/.dart_tool/
+app/.packages
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/lib/bridge/frb_generated*.dart
+
+# Generated content pack (rebuilt via `make content`)
+/out/
+app/assets/content.db
+app/assets/pack_manifest.json
+
+# Read-only upstream fixture copied into this folder (not part of grater's git history)
+/gate-pyq/
+
+# Local data / credentials
+*.db
+*.db-shm
+*.db-wal
+.env
+user_state.db
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

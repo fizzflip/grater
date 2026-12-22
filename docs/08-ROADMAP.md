@@ -1,0 +1,13 @@
+# 08 — Post-MVRL roadmap (parked until after Feb 2027)
+
+Nothing here starts before T8 completes and the February exam is over. Each item is a separate task with its own spec.
+
+1. **Full 3-Hour CBT Mock Runner** — 65-question GA + Core CS paper, 5-state IITM palette, accumulated per-question time, resumable `state_json`. Reference: `gate-pyq` site's mock generator (`templates/site/page.html`) and the design doc §7 Part 2.
+2. **Parameterized Offline NAT Generators** — 5–15 seeded `ChaCha8Rng` templates (cache mapping, pipeline CPI, paging/SRTF, CIDR/window, eigenvalues); wire `gen:` items into grading + FSRS (design doc §7 Part 1).
+3. **Vector Scratchpad** — `perfect_freehand` + 0..4095 delta-varint + zstd in a dedicated `attempt_scratchpads` table, isolated from sync replay (design doc §8 Part 1).
+4. **Mistake Notebook UI + FTS5 Library Screen** — error-tag filters, saved rough-work replay, 1-tap redrill, instant offline search (design doc §8 Part 2/4).
+5. **Cloudflare R2 Chunk Sync** — SigV4 `ChunkStore`, `.jsonl.zst` batches, deterministic replay with `fsrs_states` convergence test (design doc §6 Part 2). Alternative: private GitHub repo behind the same `ChunkStore` trait.
+6. **Concept Cards + Prerequisite Backtracking** — atomic 3-minute cards, cloze formulas, 1-hop `petgraph` remediation for `CONCEPT_GAP`.
+7. **FSRS-7 Personal Parameter Optimization** — `CardPrefixes` optimizer after ~400 reviews, stored in `user_prefs`.
+8. **Second Paper (DA) / Multi-branch** — reintroduce `scope`, `da_weight`, `papers_mask`, `code_py`; shared-topic credit propagation.
+9. **Optional Online AI / Anki `.apkg` Export / Desktop polish (macOS, iOS, Windows)**.

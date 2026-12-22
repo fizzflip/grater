@@ -1,0 +1,37 @@
+# 02 — Architecture
+
+Single rule: **Flutter renders and captures input; Rust owns all state, math, SQLite, scheduling, and grading.** The entire brain is testable via `cargo test` without an emulator.
+
+## Crates
+
+| Crate | Owns |
+|---|---|
+| `gate_domain` | Pure types: syllabus DAG, AST blocks, `AnswerSpec`, `ConfidenceLevel`, `ErrorCategory`, `SyncEventPayload`, answer tiers. |
+| `gate_storage` | Both SQLite DBs, migrations, FTS5, event-log append + deterministic projection. |
+| `gate_pack` | Desktop CLI compiling `content_repo/` into read-only `out/content.db` + `pack_manifest.json`. |
+| `gate_scheduler` | `fsrs` v7.0.0 auto-rating, retention ratchet, exam clamping, time-boxed daily planner. |
+| `gate_analytics` | Indexed SQL for bleed, calibration, ROI, detox prescription. |
+| `gate_ffi` | Coarse async `flutter_rust_bridge` v2 API surface (`cdylib`/`staticlib`). |
+
+## Databases
+
+- **`content.db`** (read-only, attached as `content`): `pack_meta`, `topics`, `topic_prereqs`, `concept_cards`, `questions`, `assets`, `search_fts`.
+- **`user_state.db`** (read-write, WAL): `sync_events`, `applied_batches`, `fsrs_states`, `attempts`, `mock_sessions`, `user_prefs`. Added `answer_source` to `questions` (content DB) and `answer_tier` to attempts where needed.
+
+## Review fixes baked into T1 (from the design review)
+
+1. `AnswerSpec::Nat { ranges: Vec<(f64, f64)> }` — official keys have multiple accepted ranges.
+2. `AnswerSpec::Msq { alternatives: Vec<u8> }` — official keys list "A, C, D or C, D".
+3. `fsrs::current_retrievability` takes `f32` elapsed days; use `next_states_with_elapsed_days` / fractional days so same-day reviews are not treated as `elapsed = 0`.
+4. `false_mastery_flag` is sticky: `MAX(existing, excluded)` on replay.
+5. Drop unused `attempts.scratchpad_zst` column (scratchpad deferred).
+6. Deterministic daily plan (no `ORDER BY RANDOM()`), detox bucket appended in queue order.
+7. Sync replay tests assert `fsrs_states` convergence, not just `attempts`.
+
+## FFI surface (coarse commands)
+
+`init_engine`, `get_daily_plan`, `get_question_detail`, `get_asset_bytes`, `submit_attempt`, `tag_attempt_error`, `get_diagnostics`, `get_topic_question_ids`. Serialized AST JSON crosses the bridge; Flutter decodes typed blocks without fighting recursive FFI codegen.
+
+## Lazy loading
+
+`content.db` is a local SQLite file, not loaded into RAM. `get_question_detail(id)` fetches one question's AST; `get_asset_bytes(id)` fetches one zstd-compressed crop on demand. FTS5 queries hit the index.

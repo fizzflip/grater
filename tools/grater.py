@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""grater repo CLI.
+
+Stdlib-only so T0 works before any toolchain is installed. The Makefile delegates
+all targets here; heavier commands shell out to cargo/flutter when available.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCS = [
+    "00-DECISIONS.md",
+    "01-MVRL-SPEC.md",
+    "02-ARCHITECTURE.md",
+    "03-CONTENT-PIPELINE.md",
+    "04-DATA-SOURCES.md",
+    "05-DEVELOPMENT.md",
+    "06-TESTING.md",
+    "07-TASK-BOARD.md",
+    "08-ROADMAP.md",
+]
+CRATES = [
+    "gate_domain",
+    "gate_storage",
+    "gate_pack",
+    "gate_scheduler",
+    "gate_analytics",
+    "gate_ffi",
+]
+REQUIRED = [
+    "Cargo.toml",
+    "Makefile",
+    "README.md",
+    "ATTRIBUTION.md",
+    ".gitignore",
+    ".editorconfig",
+    "tools/grater.py",
+    "tools/import_nlplug.py",
+    "tools/check_content.py",
+    "tools/requirements.txt",
+    "content_repo/syllabus.yaml",
+    "content_repo/topic_aliases.yaml",
+    "app/pubspec.yaml",
+    "app/lib/main.dart",
+    "app/lib/render/ast_renderer.dart",
+    "gate-pyq/data/questions.json",
+] + [f"docs/{d}" for d in DOCS] + [
+    path
+    for c in CRATES
+    for path in (
+        [f"crates/{c}/Cargo.toml", f"crates/{c}/src/lib.rs"]
+        if c != "gate_pack"
+        else [f"crates/{c}/Cargo.toml", f"crates/{c}/src/main.rs"]
+    )
+]
+
+
+def check() -> int:
+    missing = [p for p in REQUIRED if not (ROOT / p).is_file()]
+    for p in missing:
+        print(f"MISSING  {p}")
+    if missing:
+        print(f"FAIL: {len(missing)} required files missing")
+        return 1
+
+    text = (ROOT / "content_repo/syllabus.yaml").read_text(encoding="utf-8")
+    topic_lines = re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.M)
+    active = [ln for ln in topic_lines if "deprecated_2027: true" not in ln]
+    weights = [float(w) for w in re.findall(r"weight:\s*([0-9.]+)", text)]
+    total = sum(w for w in weights if w > 0)
+    print(f"OK: {len(REQUIRED)} required files present")
+    print(f"OK: syllabus.yaml declares {len(active)} active + {len(topic_lines) - len(active)} deprecated topics, active weight sum = {total:.1f}")
+    if len(active) != 54 or abs(total - 100.0) > 1.0:
+        print("FAIL: expected 54 active topics and weight sum 100.0")
+        return 1
+    return 0
+
+
+def docs_check() -> int:
+    errors = []
+    for d in DOCS:
+        p = ROOT / "docs" / d
+        if not p.is_file() or p.stat().st_size < 100:
+            errors.append(f"missing or empty docs/{d}")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for link in re.findall(r"\]\(([^)]+)\)", readme):
+        if link.startswith(("http://", "https://")):
+            continue
+        if not (ROOT / link).exists():
+            errors.append(f"broken README link: {link}")
+    if errors:
+        for e in errors:
+            print(f"FAIL: {e}")
+        return 1
+    print(f"OK: all {len(DOCS)} docs present, README links resolve")
+    return 0
+
+
+def run(cmd: list[str], *, cwd: Path | None = None) -> int:
+    exe = shutil.which(cmd[0])
+    if exe is None:
+        print(f"PREREQ MISSING: {cmd[0]} (see docs/05-DEVELOPMENT.md)")
+        return 2
+    print("$", " ".join(cmd))
+    return subprocess.call(cmd, cwd=cwd or ROOT)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="grater", description="grater repo CLI")
+    ap.add_argument(
+        "command",
+        choices=[
+            "help", "check", "docs-check", "content", "test", "fmt",
+            "lint", "clippy", "run-desktop", "apk", "verify",
+        ],
+    )
+    args = ap.parse_args()
+
+    if args.command == "help":
+        print("grater — offline GATE 2027 CS revision app\n")
+        print("Commands:")
+        for name, desc in [
+            ("check", "verify repository skeleton and syllabus DAG"),
+            ("docs-check", "verify docs and README links"),
+            ("content", "import gate-pyq data and compile content.db (T2+T3)"),
+            ("test", "cargo test --workspace + flutter test"),
+            ("fmt", "format all sources (scripts/fmt.sh)"),
+            ("lint", "run all linters and format checks (scripts/lint.sh)"),
+            ("clippy", "cargo clippy --workspace --all-targets"),
+            ("run-desktop", "flutter run -d linux"),
+            ("apk", "flutter build apk --release"),
+            ("verify", "run check, docs-check, content and test"),
+        ]:
+            print(f"  {name:<12} {desc}")
+        print("\nToolchain: `devenv shell` (prebuilt nixpkgs binaries), or `comma <command>` interactively")
+        print("CARGO_TARGET_DIR=./target and sccache keep Rust builds out of nix-store.")
+        return 0
+
+    if args.command == "check":
+        return check()
+    if args.command == "docs-check":
+        return docs_check()
+    if args.command == "content":
+        rc = run([sys.executable, "tools/import_nlplug.py", "--gate-pyq", "gate-pyq", "--out", "content_repo"])
+        if rc != 0:
+            return rc
+        return run(["cargo", "run", "-p", "gate_pack", "--", "build", "--repo", "content_repo", "--out", "out/content.db"])
+    if args.command == "test":
+        rc = run(["cargo", "test", "--workspace"])
+        return rc if rc != 0 else run(["flutter", "test"], cwd=ROOT / "app")
+    if args.command == "fmt":
+        return run(["bash", "scripts/fmt.sh"])
+    if args.command == "lint":
+        return run(["bash", "scripts/lint.sh"])
+    if args.command == "clippy":
+        return run(["cargo", "clippy", "--workspace", "--all-targets"])
+    if args.command == "run-desktop":
+        return run(["flutter", "run", "-d", "linux"], cwd=ROOT / "app")
+    if args.command == "apk":
+        return run(["flutter", "build", "apk", "--release"], cwd=ROOT / "app")
+    if args.command == "verify":
+        rc = check() or docs_check()
+        if rc:
+            return rc
+        return main_content_and_test()
+    return 0
+
+
+def main_content_and_test() -> int:
+    rc = run([sys.executable, "tools/grater.py", "content"])
+    return rc if rc != 0 else run([sys.executable, "tools/grater.py", "test"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

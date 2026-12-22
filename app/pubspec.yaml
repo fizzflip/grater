@@ -1,0 +1,29 @@
+name: grater
+description: Offline-first GATE 2027 CS daily revision app (MVRL)
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_rust_bridge: ^2.13.0
+  flutter_riverpod: ^2.6.1
+  flutter_math_fork: ^0.7.2
+  flutter_svg: ^2.0.16
+  fl_chart: ^0.70.2
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.5
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/content.db

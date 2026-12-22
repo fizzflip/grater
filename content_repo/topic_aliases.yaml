@@ -1,0 +1,77 @@
+# content_repo/topic_aliases.yaml
+# Maps gate-pyq subjects and topic slugs onto the 54-node syllabus.yaml DAG.
+# T2 extends this with per-topic overrides from gate-pyq/data/topics.json.
+# Unmapped items are reported to docs/BLOCKERS.md, never silently dropped.
+
+subject_defaults:
+  01-digital-logic: dl.boolean_kmap
+  02-computer-organization-architecture: coa.isa_addr
+  03-programming-in-c: pds.c_pointers
+  04-data-structures: pds.linear_ds
+  05-algorithms: alg.asymptotics
+  06-theory-of-computation: toc.reg_fa
+  07-compiler-design: cd.lex_parse
+  08-operating-systems: os.proc_threads
+  09-database-management-systems: db.er_rel_alg
+  10-computer-networks: cn.dll_mac
+  11-general-aptitude: ga.quant
+  12-discrete-mathematics: em.sets_rel_lat
+  13-other-topics: em.lin_alg
+  excluded: cn.legacy_proto
+
+topic_overrides:
+  # Digital Logic
+  boolean-algebra: dl.boolean_kmap
+  minimization: dl.boolean_kmap
+  combinational: dl.combinational
+  sequential: dl.sequential
+  counters: dl.sequential
+  state-machines: dl.sequential
+  number-systems: dl.num_rep
+  codes: dl.num_rep
+  # COA
+  cache-memory: coa.cache_mem
+  pipelining: coa.pipelining
+  # Programming / DS
+  programming-in-c: pds.c_pointers
+  recursion: pds.recursion
+  binary-heap: pds.heaps_graphs
+  linked-list: pds.linear_ds
+  # Algorithms
+  hashing: alg.sort_hash
+  asymptotic-notations: alg.asymptotics
+  dynamic-programming: alg.dp
+  sorting: alg.sort_hash
+  # TOC
+  regular-expression: toc.reg_fa
+  finite-automata: toc.reg_fa
+  context-free-grammar: toc.cfg_pda
+  pumping-lemma: toc.pumping_clos
+  turing-machine: toc.tm_undecid
+  # OS
+  process-scheduling: os.scheduling
+  virtual-memory: os.virt_mem
+  page-replacement: os.virt_mem
+  deadlock: os.deadlock
+  # DBMS
+  database-normalization: db.norm_fd
+  relational-model: db.er_rel_alg
+  sql: db.sql
+  indexing: db.indexing
+  # Networks
+  routing: cn.routing
+  tcp: cn.tcp_sockets
+  subnetting: cn.ipv4_cidr_nat
+  # General Aptitude
+  quantitative-aptitude: ga.quant
+  logical-reasoning: ga.analytical
+  verbal-aptitude: ga.verbal
+  spatial-visualization: ga.spatial
+  # Math
+  linear-algebra: em.lin_alg
+  probability: em.prob_stats
+  calculus: em.calculus
+  graph-theory: em.graphs
+  group-theory: em.groups
+  combinatorics: em.combinatorics
+  mathematical-logic: em.logic

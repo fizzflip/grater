@@ -1,0 +1,40 @@
+# 00 — Locked decisions and stop rules
+
+Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changing any of these requires editing this file first and noting the reason.
+
+## Decisions
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | Project name `grater`; repo root is `/home/mrbot/.temp/grater` itself. Nothing leaves this folder. | User instruction. |
+| D2 | `gate-pyq/` is a **read-only upstream fixture** — never modify, never commit to it. | Its `AGENTS.md` rules govern that repo only; we only read `data/` and `site-assets/q/`. |
+| D3 | Rust crates retain `gate_*` names from `Gemini - GATE 2027 App Design.md` for continuity with the blueprint; the overall project/app is `grater`. | Avoids divergence from the design doc. |
+| D4 | CS-only; Linux/Windows + Android; Flutter (Dart) + Rust FFI. | Locked in the design chat. |
+| D5 | MVRL = Today + Sprint + bleed/calibration/ROI diagnostics. Nothing else ships before Feb 2027. | Exam crunch. |
+| D6 | Content source = local `gate-pyq` (nlplug). No LLM, no API keys, no PDF parsing, no gater JSON. | nlplug already has official keys, solutions, 2027 syllabus flags, and question crops. |
+| D7 | Answer tiers: `OFFICIAL` / `DERIVED` / `DISCREPANCY` / `EXCLUDED`. Default grading = `OFFICIAL`. | 1,580 `official_key_matched`; key provenance stays explicit. |
+| D8 | MVRL graded pool = `official_answer != null` AND `verification_status == official_key_matched`, default years 2020–2026 (~680 questions). | Current exam pattern + verified keys. |
+| D9 | Cropped question image is the **primary prompt**; paraphrased `question_text` is searchable FTS text only. | Sidesteps `\[...\]` / `\begin{array}` math-rendering gaps. |
+| D10 | Keep all 3,406 questions in `content.db`; lazy-load AST + images per question; no size limit. | User decision. |
+| D11 | R2 sync deferred, but `sync_events` + `applied_batches` stay in `user_state.db` schema. | Avoids a migration later. |
+| D12 | Exam date pref-configurable; default `2027-02-07`. | **Assumption** — change one line if your slot differs. |
+| D13 | Licence: personal non-commercial use with attribution to `SathiyarajS/gate-pyq`; distributed data adaptations must be CC BY-NC-SA 4.0. | Upstream `LICENSE-CONTENT.md`. |
+| D14 | First build target Linux desktop; Android second. | Fastest iteration loop. |
+| D15 | Timebox ~2h/day, 9 working days. | Anti-cannibalisation of revision time. |
+| D16 | Toolchain via nixpkgs / `comma`; **never build Rust inside nix-store**. All build artifacts stay in project `target/`. | User instruction; nix-store cannot reliably cache Rust builds. |
+
+## Open inputs (non-blocking defaults)
+
+| Item | Default | Action if wrong |
+|---|---|---|
+| Exam date | `2027-02-07` | Change default in `app/lib/main.dart` / `user_prefs` |
+| First device | Linux desktop | Run `make apk` earlier instead |
+| Daily budget | ~2h | Cut diagnostics to bleed + calibration only |
+
+## Stop rules (anti-spiral)
+
+1. **No new feature without editing this file.** Deferred ideas go in `08-ROADMAP.md`.
+2. **No re-research.** Source investigation is closed; `docs/04-DATA-SOURCES.md` has the conclusions.
+3. **Timebox overrun → log to `docs/BLOCKERS.md` and move to the next task.** Never redesign mid-task.
+4. **Do not modify `gate-pyq/`.** Read-only fixture.
+5. **Every task ends at its acceptance criteria** in `07-TASK-BOARD.md`. No gold-plating.
