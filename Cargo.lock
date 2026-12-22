@@ -594,8 +594,11 @@ name = "gate_analytics"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gate_storage",
  "rusqlite",
  "serde",
+ "serde_json",
+ "ulid",
 ]
 
 [[package]]
