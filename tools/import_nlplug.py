@@ -182,7 +182,18 @@ def load_repeat_map(path: Path) -> dict[str, str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--gate-pyq", type=Path, default=ROOT / "gate-pyq")
-    ap.add_argument("--out", type=Path, default=ROOT / "content_repo")
+    ap.add_argument(
+        "--repo",
+        type=Path,
+        default=ROOT / "content_repo",
+        help="input schema YAML directory",
+    )
+    ap.add_argument(
+        "--out",
+        type=Path,
+        default=ROOT / "content_repo",
+        help="output directory for questions/ + manifest.json",
+    )
     ap.add_argument("--year-min", type=int, default=1991)
     ap.add_argument("--official-only", action="store_true")
     args = ap.parse_args()
@@ -205,13 +216,13 @@ def main() -> int:
     repeat_map = load_repeat_map(repeats_path) if repeats_path.is_file() else {}
 
     aliases_doc = yaml.safe_load(
-        (args.out / "topic_aliases.yaml").read_text(encoding="utf-8")
+        (args.repo / "topic_aliases.yaml").read_text(encoding="utf-8")
     )
     subject_defaults: dict[str, str] = aliases_doc["subject_defaults"]
     topic_overrides: dict[str, str] = aliases_doc["topic_overrides"]
 
     syllabus_doc = yaml.safe_load(
-        (args.out / "syllabus.yaml").read_text(encoding="utf-8")
+        (args.repo / "syllabus.yaml").read_text(encoding="utf-8")
     )
     valid_node_ids = {t["id"] for t in syllabus_doc["topics"]}
 
@@ -223,6 +234,12 @@ def main() -> int:
 
     out_questions = args.out / "questions"
     out_questions.mkdir(parents=True, exist_ok=True)
+    # Remove previously generated question files so filtered runs (--year-min,
+    # --official-only) do not leave stale artifacts behind.
+    for stale in out_questions.glob("CS-*.md"):
+        stale.unlink()
+
+    full_corpus = not args.official_only and args.year_min == 1991
 
     assets: dict[str, dict] = {}
     manifest_questions: list[dict] = []
@@ -363,14 +380,19 @@ def main() -> int:
         raise RuntimeError(
             f"Unmapped subject/slug aliases ({len(unresolved_aliases)}): {sorted(unresolved_aliases)[:20]}"
         )
-    if written != len(rows):
-        raise RuntimeError(f"Expected {len(rows)} questions, wrote {written}")
-    if deprecated_count != 165:
-        raise RuntimeError(f"Expected 165 syllabus exclusions, got {deprecated_count}")
-    if tier_counts[AnswerTier.OFFICIAL] != 1505:
-        raise RuntimeError(
-            f"Expected 1505 OFFICIAL, got {tier_counts[AnswerTier.OFFICIAL]}"
-        )
+    if full_corpus:
+        if written != len(rows):
+            raise RuntimeError(f"Expected {len(rows)} questions, wrote {written}")
+        if deprecated_count != 165:
+            raise RuntimeError(
+                f"Expected 165 syllabus exclusions, got {deprecated_count}"
+            )
+        if tier_counts[AnswerTier.OFFICIAL] != 1505:
+            raise RuntimeError(
+                f"Expected 1505 OFFICIAL, got {tier_counts[AnswerTier.OFFICIAL]}"
+            )
+    else:
+        print("Filtered run: full-corpus count assertions skipped")
 
     manifest = {
         "schema_ver": 1,

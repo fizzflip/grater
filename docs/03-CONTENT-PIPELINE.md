@@ -52,6 +52,8 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 - `content_repo/questions/<question_id>.md` (3,406 files): YAML frontmatter with all fields above + `### Prompt` and `### Solution` sections. Human-readable mirror; generated files are excluded from markdownlint.
 - `content_repo/manifest.json` (2.4 MB): machine-readable index consumed by `gate_pack` (T3) with `schema_ver`, `source` SHA-256 fingerprints, `counts`, `assets` (`sha256 -> {file, mime_type, encoding, bytes}`), and `questions` array (including `crops` SHA-256 list in manifest order, `answer`, `derived_answer`, `repeat_of`, `search_title`, `md_path`).
 
+Run `python3 tools/import_nlplug.py` (full corpus, deterministic/idempotent). `--repo` sets the schema YAML input directory (default `content_repo`), `--out` sets generated output directory; `--year-min` and `--official-only` filter the corpus and skip full-corpus count assertions. Generated `CS-*.md` files in `--out/questions` are replaced on each run; `content_repo/questions/**` is excluded from markdownlint so generated output stays canonical.
+
 ## Compilation
 
 `gate-pack` enforces: DAG cycle-free (`petgraph::algo::toposort`), active weights sum 100, answer spec matches `q_type`, every asset resolves, FTS5 populated, `pack_manifest.json` with SHA-256.
