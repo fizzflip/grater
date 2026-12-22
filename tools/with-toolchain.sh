@@ -15,6 +15,8 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 PKGS=(
   rustc
   cargo
+  rustfmt
+  clippy
   gnumake
   pkg-config
   python3Packages.pyyaml
