@@ -2,7 +2,8 @@
 
 ## Toolchain policy (D16)
 
-- **Primary: `devenv` 2.4** (`devenv.nix` + `devenv.yaml`) provides prebuilt nixpkgs binaries: Rust, Flutter, Python, sccache, nextest, taplo, ruff, yamllint, markdownlint, lefthook, sqlite.
+- **Primary: `devenv` 2.4** (`devenv.nix` + `devenv.yaml`) provides prebuilt nixpkgs binaries: Rust, Python, sccache, nextest, taplo, ruff, yamllint, markdownlint, lefthook, sqlite.
+- **Flutter on demand:** `tools/with-flutter.sh "<command>"` or `comma flutter`. Flutter is excluded from the default devshell because nixpkgs' Flutter wrapper downloads Android SDK artifacts during evaluation (slow, unreliable cache).
 - **Never build grater's Rust crates in nix-store.** `CARGO_TARGET_DIR=$PWD/target` and `SCCACHE_DIR=$PWD/.sccache` are forced inside this project directory. Only prebuilt nixpkgs derivations enter nix-store.
 - Interactive alternative: `comma <command>` (opens an interactive picker; requires a TTY).
 - Lightweight fallback without devenv: `tools/with-toolchain.sh "<command>"` (prebuilt Rust + Python binaries only).

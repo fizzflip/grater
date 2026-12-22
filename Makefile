@@ -2,7 +2,7 @@
 # Delegates to tools/grater.py so commands also work without GNU make.
 .DEFAULT_GOAL := help
 
-.PHONY: help check content test fmt clippy run-desktop apk verify docs-check
+.PHONY: help check content test lint fmt clippy run-desktop apk verify docs-check
 
 help:
 	@python3 tools/grater.py help
@@ -15,6 +15,9 @@ content:
 
 test:
 	@python3 tools/grater.py test
+
+lint:
+	@python3 tools/grater.py lint
 
 fmt:
 	@python3 tools/grater.py fmt

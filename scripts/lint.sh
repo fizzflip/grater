@@ -22,7 +22,11 @@ yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.ym
 echo "== markdownlint (Markdown) =="
 markdownlint-cli2
 
-echo "== dart format + analyze =="
-(cd app && dart format --output=none --set-exit-if-changed lib && flutter analyze)
+if command -v dart >/dev/null 2>&1; then
+  echo "== dart format + analyze =="
+  (cd app && dart format --output=none --set-exit-if-changed lib && flutter analyze)
+else
+  echo "== dart: skipped (Flutter on demand: ./tools/with-flutter.sh 'dart format --output=none --set-exit-if-changed lib') =="
+fi
 
 echo "lint OK"

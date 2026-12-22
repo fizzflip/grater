@@ -10,7 +10,9 @@
     pkgs.git
     pkgs.jq
     pkgs.sqlite
-    pkgs.flutter
+    # Flutter is intentionally excluded from the default shell: nixpkgs' flutter
+    # wrapper fetches Android SDK artifacts during shell evaluation, which is slow
+    # and not reliably cached. Use `nix-shell -p flutter` or `comma flutter` on demand.
     pkgs.sccache
     pkgs.cargo-nextest
     pkgs.cargo-deny

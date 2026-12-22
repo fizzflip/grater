@@ -38,6 +38,8 @@ app/assets/pack_manifest.json
 .env
 user_state.db
 
+core.*
+
 # Editor / OS
 .vscode/
 .idea/
