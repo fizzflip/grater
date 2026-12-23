@@ -6,11 +6,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="${1:-debug}"
 TARGET="${2:-linux}"
 CARGO_PROFILE="$PROFILE"
-[ "$PROFILE" = "debug" ] && CARGO_PROFILE="debug"
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+export SCCACHE_DIR="${SCCACHE_DIR:-$ROOT/.sccache}"
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
+export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$ROOT}"
+if command -v sccache >/dev/null 2>&1; then
+  export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
+fi
 export TMPDIR="${TMPDIR:-$ROOT/target/test-tmp}"
-mkdir -p "$TMPDIR"
+mkdir -p "$TMPDIR" "$SCCACHE_DIR"
 
 case "$TARGET" in
   linux)

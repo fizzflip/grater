@@ -7,23 +7,50 @@ import '../../state/providers.dart';
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
 
-  Future<void> _pickExamDate(BuildContext context, WidgetRef ref) async {
+  Future<void> _pickExamDate(
+    BuildContext context,
+    WidgetRef ref,
+    String? currentExamIso,
+  ) async {
     final now = DateTime.now();
+    final firstDate = DateTime(now.year, now.month, now.day);
+    final lastDate = DateTime(now.year + 2, now.month, now.day);
+    final parsedCurrent =
+        currentExamIso == null ? null : DateTime.tryParse(currentExamIso);
+    final fallback = DateTime(now.year, now.month, now.day + 47);
+    var initialDate = parsedCurrent ?? fallback;
+    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
+    if (initialDate.isAfter(lastDate)) initialDate = lastDate;
+
     final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime(now.year, now.month, now.day + 47),
-      firstDate: now,
-      lastDate: DateTime(now.year + 2),
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
       helpText: 'Select your GATE 2027 exam date',
     );
     if (picked == null || !context.mounted) return;
     final iso = '${picked.year.toString().padLeft(4, '0')}-'
         '${picked.month.toString().padLeft(2, '0')}-'
         '${picked.day.toString().padLeft(2, '0')}';
-    await rust_api.setExamDate(examDateIso: iso);
-    if (!context.mounted) return;
-    ref.invalidate(examDateProvider);
-    ref.invalidate(dailyPlanProvider);
+    try {
+      await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
+      if (!context.mounted) return;
+      ref.invalidate(examDateProvider);
+      ref.invalidate(dailyPlanProvider);
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to save exam date: $e')),
+      );
+    }
+  }
+
+  String _countdownHeadline(int? daysLeft) {
+    if (daysLeft == null) return 'Set your exam date';
+    if (daysLeft < 0) return 'Exam date passed';
+    if (daysLeft == 0) return 'Exam day!';
+    return '$daysLeft days to GATE CS';
   }
 
   @override
@@ -31,6 +58,7 @@ class TodayScreen extends ConsumerWidget {
     final budget = ref.watch(budgetMinsProvider);
     final planAsync = ref.watch(dailyPlanProvider);
     final examAsync = ref.watch(examDateProvider);
+    final examIso = examAsync.valueOrNull;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,7 +67,7 @@ class TodayScreen extends ConsumerWidget {
           IconButton(
             tooltip: 'Set exam date',
             icon: const Icon(Icons.event),
-            onPressed: () => _pickExamDate(context, ref),
+            onPressed: () => _pickExamDate(context, ref, examIso),
           ),
           const SizedBox(width: 8),
         ],
@@ -49,13 +77,11 @@ class TodayScreen extends ConsumerWidget {
         error: (e, _) => Center(child: Text('Error building plan: $e')),
         data: (plan) {
           final questionIds = plan.items.map((i) => i.itemId).toList();
-          final examIso = examAsync.value;
-          final daysLeft = examIso == null
-              ? null
-              : DateTime.parse(examIso)
-                  .difference(DateTime(DateTime.now().year,
-                      DateTime.now().month, DateTime.now().day))
-                  .inDays;
+          final today = DateTime.now();
+          final todayMidnight = DateTime(today.year, today.month, today.day);
+          final parsedExam =
+              examIso == null ? null : DateTime.tryParse(examIso);
+          final daysLeft = parsedExam?.difference(todayMidnight).inDays;
           final bucketCounts = <rust_api.PlanBucketDto, int>{};
           for (final item in plan.items) {
             bucketCounts[item.bucket] = (bucketCounts[item.bucket] ?? 0) + 1;
@@ -71,19 +97,18 @@ class TodayScreen extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        daysLeft == null
-                            ? 'Set your exam date'
-                            : '$daysLeft days to GATE CS',
+                        _countdownHeadline(daysLeft),
                         style: Theme.of(context).textTheme.headlineSmall,
                       ),
                       const SizedBox(height: 4),
                       Text(
-                          'FSRS target retention: ${(plan.targetRetention * 100).toStringAsFixed(0)}%'
-                          ' · exam ${examIso ?? 'not set'}'),
+                        'FSRS target retention: ${(plan.targetRetention * 100).toStringAsFixed(0)}%'
+                        ' · exam ${examIso ?? 'not set'}',
+                      ),
                       if (daysLeft == null) ...[
                         const SizedBox(height: 10),
                         OutlinedButton.icon(
-                          onPressed: () => _pickExamDate(context, ref),
+                          onPressed: () => _pickExamDate(context, ref, examIso),
                           icon: const Icon(Icons.event),
                           label: const Text('Choose exam date'),
                         ),
@@ -93,8 +118,10 @@ class TodayScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              Text('Daily time budget',
-                  style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                'Daily time budget',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 8),
               SegmentedButton<int>(
                 segments: const [
@@ -110,6 +137,7 @@ class TodayScreen extends ConsumerWidget {
               const SizedBox(height: 16),
               Wrap(
                 spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final entry in bucketCounts.entries)
                     Chip(label: Text('${entry.key.name}: ${entry.value}')),
@@ -127,11 +155,14 @@ class TodayScreen extends ConsumerWidget {
                       },
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
-                    'Start Daily Sprint (${questionIds.length} questions)'),
+                  'Start Daily Sprint (${questionIds.length} questions)',
+                ),
               ),
               const SizedBox(height: 16),
-              Text('Queue preview',
-                  style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                'Queue preview',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 8),
               for (final item in plan.items)
                 ListTile(

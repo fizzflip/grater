@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -14,40 +15,105 @@ import 'features/sprint/sprint_runner_screen.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await RustLib.init();
+const _contentShaPrefKey = 'content_db_sha256';
+const _contentLenPrefKey = 'content_db_bytes';
 
-  final supportDir = await getApplicationSupportDirectory();
-  final userDb = File('${supportDir.path}/user_state.db');
-  final contentDb = File('${supportDir.path}/content.db');
+Future<void> _ensureContentDbExtracted(
+  File contentDb,
+  SharedPreferences prefs,
+) async {
+  final manifestRaw = await rootBundle.loadString('assets/pack_manifest.json');
+  final manifest = jsonDecode(manifestRaw) as Map<String, dynamic>;
+  final expectedSha = manifest['db_sha256'] as String?;
+  final expectedBytes = (manifest['db_bytes'] as num?)?.toInt();
 
-  // Extract the full bundled content pack on first launch or when its size changes.
+  final alreadyCurrent = contentDb.existsSync() &&
+      expectedSha != null &&
+      expectedBytes != null &&
+      prefs.getString(_contentShaPrefKey) == expectedSha &&
+      prefs.getInt(_contentLenPrefKey) == expectedBytes &&
+      contentDb.lengthSync() == expectedBytes;
+  if (alreadyCurrent) return;
+
   final data = await rootBundle.load('assets/content.db');
   final bundled =
       data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-  if (!contentDb.existsSync() || contentDb.lengthSync() != bundled.length) {
-    await contentDb.writeAsBytes(bundled, flush: true);
+  final tmpFile = File('${contentDb.path}.tmp');
+  await tmpFile.writeAsBytes(bundled, flush: true);
+  if (tmpFile.lengthSync() != bundled.length) {
+    tmpFile.deleteSync();
+    throw StateError('Extracted content.db size mismatch');
   }
+  await tmpFile.rename(contentDb.path);
 
-  final prefs = await SharedPreferences.getInstance();
-  var deviceId = prefs.getString('device_id');
-  if (deviceId == null || deviceId.isEmpty) {
-    deviceId = 'dev_${Platform.operatingSystem}_'
-        '${DateTime.now().microsecondsSinceEpoch}_'
-        '${Random().nextInt(1 << 30)}';
-    await prefs.setString('device_id', deviceId);
+  if (expectedSha != null) {
+    await prefs.setString(_contentShaPrefKey, expectedSha);
   }
+  await prefs.setInt(_contentLenPrefKey, bundled.length);
+}
 
-  // Empty examDateIso = load persisted user pref (or no date if unset).
-  await rust_api.initEngine(
-    userDbPath: userDb.path,
-    contentDbPath: contentDb.path,
-    deviceId: deviceId,
-    examDateIso: '',
-  );
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await RustLib.init();
 
-  runApp(const ProviderScope(child: GraterApp()));
+    final supportDir = await getApplicationSupportDirectory();
+    await supportDir.create(recursive: true);
+    final userDb = File('${supportDir.path}/user_state.db');
+    final contentDb = File('${supportDir.path}/content.db');
+    final prefs = await SharedPreferences.getInstance();
+
+    await _ensureContentDbExtracted(contentDb, prefs);
+
+    var deviceId = prefs.getString('device_id');
+    if (deviceId == null || deviceId.isEmpty) {
+      deviceId = 'dev_${Platform.operatingSystem}_'
+          '${DateTime.now().microsecondsSinceEpoch}_'
+          '${Random().nextInt(1 << 30)}';
+      await prefs.setString('device_id', deviceId);
+    }
+
+    // Empty examDateIso = load persisted user pref (or no date if unset).
+    await rust_api.initEngine(
+      userDbPath: userDb.path,
+      contentDbPath: contentDb.path,
+      deviceId: deviceId,
+      examDateIso: '',
+    );
+
+    runApp(const ProviderScope(child: GraterApp()));
+  } catch (e) {
+    runApp(_StartupErrorApp(error: '$e'));
+  }
+}
+
+class _StartupErrorApp extends StatelessWidget {
+  final String error;
+  const _StartupErrorApp({required this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'grater · Startup Error',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+      darkTheme: ThemeData(
+        colorSchemeSeed: Colors.indigo,
+        useMaterial3: true,
+        brightness: Brightness.dark,
+      ),
+      themeMode: ThemeMode.system,
+      home: Scaffold(
+        appBar: AppBar(title: const Text('grater · Startup Error')),
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SelectableText(
+            'Could not initialize grater offline engine:\n\n$error',
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class GraterApp extends StatelessWidget {
@@ -107,7 +173,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                   destinations: [
                     for (final (icon, label) in _destinations)
                       NavigationRailDestination(
-                          icon: Icon(icon), label: Text(label)),
+                        icon: Icon(icon),
+                        label: Text(label),
+                      ),
                   ],
                 ),
                 const VerticalDivider(width: 1),

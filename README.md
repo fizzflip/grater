@@ -6,7 +6,7 @@ An offline-first, native **GATE 2027 CS** daily revision app. Personal project, 
 
 ## Status
 
-**T5 complete** — Rust core (`gate_domain`, `gate_storage`, `gate_pack`, `gate_scheduler`, `gate_analytics`) and full offline `content.db` built and tested. Next: **T6** (`gate_ffi` + FRB codegen). See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order.
+**T7 complete** — Rust core (`gate_domain`, `gate_storage`, `gate_pack`, `gate_scheduler`, `gate_analytics`, `gate_ffi`), offline `content.db`, FRB 2.13.0 bindings, and Flutter MVRL UI (Today, Sprint, Analytics, AST renderer) built and tested. Next: **T8** (Android APK build + daily-use handoff). See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order.
 
 ## Layout
 

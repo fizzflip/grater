@@ -1,46 +1,157 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/render/ast_renderer.dart';
 
+import 'fake_bridge.dart';
+
 void main() {
-  testWidgets('renders paragraph with strong and code inline', (tester) async {
+  setUp(clearAstAssetCache);
+
+  testWidgets('renders paragraph with strong, emphasis, code, math, line_break',
+      (tester) async {
     const ast = '''
 [
   {"t":"paragraph","inlines":[
     {"t":"text","v":"Hello "},
     {"t":"strong","children":[{"t":"text","v":"world"}]},
+    {"t":"text","v":" "},
+    {"t":"emphasis","children":[{"t":"text","v":"fast"}]},
+    {"t":"line_break"},
+    {"t":"inline_math","tex":"O(n log n)"},
     {"t":"text","v":" in "},
     {"t":"inline_code","v":"C"}
   ]}
 ]
 ''';
     await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: AstView(astJson: ast))));
+      const MaterialApp(home: Scaffold(body: AstView(astJson: ast))),
+    );
     expect(
       find.byWidgetPredicate(
-        (w) => w is RichText && w.text.toPlainText().contains('Hello world in'),
+        (w) =>
+            w is RichText &&
+            w.text.toPlainText().contains('Hello world fast\nO(n log n)'),
       ),
       findsOneWidget,
     );
+    expect(find.text('C'), findsOneWidget);
   });
 
-  testWidgets('renders code block and bullet list', (tester) async {
+  testWidgets('renders heading, display_math, code, list, callout, and table',
+      (tester) async {
     const ast = '''
 [
+  {"t":"heading","level":2,"inlines":[{"t":"text","v":"Key Idea"}]},
+  {"t":"display_math","tex":"T(n) = 2T(n/2) + n"},
   {"t":"code_block","lang":"c","code":"int main() { return 0; }"},
-  {"t":"bullet_list","items":[[{"t":"text","v":"first"}],[{"t":"text","v":"second"}]]}
+  {"t":"bullet_list","items":[[{"t":"text","v":"first"}],[{"t":"text","v":"second"}]]},
+  {"t":"callout","style":"trap","blocks":[
+    {"t":"paragraph","inlines":[{"t":"text","v":"Watch off-by-one!"}]}
+  ]},
+  {"t":"table",
+   "headers":[[{"t":"text","v":"Algo"}],[{"t":"text","v":"Time"}]],
+   "rows":[[[{"t":"text","v":"BFS"}],[{"t":"text","v":"O(V+E)"}]]]}
 ]
 ''';
     await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: AstView(astJson: ast))));
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: AstView(astJson: ast)),
+        ),
+      ),
+    );
+    expect(find.text('Key Idea'), findsOneWidget);
+    expect(find.text('T(n) = 2T(n/2) + n'), findsOneWidget);
     expect(find.text('int main() { return 0; }'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
     expect(find.text('second'), findsOneWidget);
+    expect(find.text('TRAP'), findsOneWidget);
+    expect(find.text('Watch off-by-one!'), findsOneWidget);
+    expect(find.text('Algo'), findsOneWidget);
+    expect(find.text('O(V+E)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('handles empty and malformed JSON gracefully', (tester) async {
+  testWidgets(
+      'asset_image loads, evicts failed futures for retry, and handles corrupt bytes',
+      (tester) async {
+    const ast = '[{"t":"asset_image","asset_id":"img1","alt":"Crop 1"}]';
+    var calls = 0;
+
+    // 1. First load fails -> shows unavailable text & evicts from cache.
     await tester.pumpWidget(
-        const MaterialApp(home: Scaffold(body: AstView(astJson: 'not-json'))));
+      MaterialApp(
+        home: Scaffold(
+          body: AstView(
+            astJson: ast,
+            assetLoader: (_) async {
+              calls++;
+              throw StateError('transient failure');
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('[image unavailable: Crop 1]'), findsOneWidget);
+
+    // 2. Retry succeeds with valid PNG bytes.
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('retry'),
+        home: Scaffold(
+          body: AstView(
+            astJson: ast,
+            assetLoader: (_) async {
+              calls++;
+              return ('image/png', kTestPngBytes);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.byType(Image), findsOneWidget);
+
+    // 3. Corrupt image bytes fall back to errorBuilder without throwing.
+    const corruptAst =
+        '[{"t":"asset_image","asset_id":"corrupt","alt":"Corrupt"}]';
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('corrupt'),
+        home: Scaffold(
+          body: AstView(
+            astJson: corruptAst,
+            assetLoader: (_) async =>
+                ('image/webp', Uint8List.fromList([1, 2, 3, 4])),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('[image unavailable: Corrupt]'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('handles empty, non-list, and malformed nested JSON gracefully',
+      (tester) async {
+    for (final raw in [
+      '',
+      'not-json',
+      '{}',
+      '["oops", {"t":"bullet_list","items":["bad"]}, {"t":"callout","blocks":[42]}]',
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(raw),
+          home: Scaffold(body: AstView(astJson: raw)),
+        ),
+      );
+      expect(tester.takeException(), isNull, reason: 'input: $raw');
+    }
   });
 }

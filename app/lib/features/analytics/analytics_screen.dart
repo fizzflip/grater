@@ -2,7 +2,6 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';
 
 class AnalyticsScreen extends ConsumerWidget {
@@ -11,8 +10,9 @@ class AnalyticsScreen extends ConsumerWidget {
   Future<void> _launchTopicDrill(
       BuildContext context, WidgetRef ref, String topicId) async {
     try {
-      final ids =
-          await rust_api.getTopicQuestionIds(topicId: topicId, limit: 8);
+      final ids = await ref
+          .read(bridgeProvider)
+          .getTopicQuestionIds(topicId: topicId, limit: 8);
       if (!context.mounted) return;
       if (ids.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -36,12 +36,14 @@ class AnalyticsScreen extends ConsumerWidget {
     final dashAsync = ref.watch(diagnosticsProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Diagnostics & ROI'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SegmentedButton<int>(
+      appBar: AppBar(title: const Text('Diagnostics & ROI')),
+      body: dashAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Analytics error: $e')),
+        data: (dash) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            SegmentedButton<int>(
               segments: const [
                 ButtonSegment(value: 7, label: Text('7d')),
                 ButtonSegment(value: 14, label: Text('14d')),
@@ -51,15 +53,7 @@ class AnalyticsScreen extends ConsumerWidget {
               onSelectionChanged: (s) =>
                   ref.read(diagnosticsWindowProvider.notifier).state = s.first,
             ),
-          ),
-        ],
-      ),
-      body: dashAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Analytics error: $e')),
-        data: (dash) => ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
+            const SizedBox(height: 12),
             Card(
               child: ListTile(
                 leading: const Icon(Icons.bolt),
@@ -68,8 +62,10 @@ class AnalyticsScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Speed × Accuracy Quadrants',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Speed × Accuracy Quadrants',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             SizedBox(
               height: 240,
@@ -79,7 +75,9 @@ class AnalyticsScreen extends ConsumerWidget {
                   child: dash.quadrants.isEmpty
                       ? const Center(
                           child: Text(
-                              'Solve at least 3 questions in a topic to plot quadrants.'))
+                            'Solve at least 3 questions in a topic to plot quadrants.',
+                          ),
+                        )
                       : ScatterChart(
                           ScatterChartData(
                             minX: 0,
@@ -89,19 +87,25 @@ class AnalyticsScreen extends ConsumerWidget {
                             gridData: const FlGridData(show: true),
                             titlesData: const FlTitlesData(
                               topTitles: AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false)),
+                                sideTitles: SideTitles(showTitles: false),
+                              ),
                               rightTitles: AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false)),
+                                sideTitles: SideTitles(showTitles: false),
+                              ),
                               bottomTitles: AxisTitles(
                                 axisNameWidget:
                                     Text('Speed ratio (actual / expected)'),
                                 sideTitles: SideTitles(
-                                    showTitles: true, reservedSize: 24),
+                                  showTitles: true,
+                                  reservedSize: 24,
+                                ),
                               ),
                               leftTitles: AxisTitles(
                                 axisNameWidget: Text('Accuracy %'),
                                 sideTitles: SideTitles(
-                                    showTitles: true, reservedSize: 36),
+                                  showTitles: true,
+                                  reservedSize: 36,
+                                ),
                               ),
                             ),
                             scatterSpots: [
@@ -126,8 +130,10 @@ class AnalyticsScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Confidence Calibration',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Confidence Calibration',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Card(
               child: Padding(
@@ -142,22 +148,26 @@ class AnalyticsScreen extends ConsumerWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text('${c.confidence} (n=${c.total})'),
-                                      Text(
-                                        '${c.actualAccPct.toStringAsFixed(1)}%'
-                                        '${c.falseMasteryHits > 0 ? ' · ${c.falseMasteryHits} false mastery' : ''}',
-                                        style: TextStyle(
-                                          color: c.falseMasteryHits > 0
-                                              ? Colors.redAccent
-                                              : null,
-                                          fontWeight: FontWeight.w600,
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      spacing: 8,
+                                      runSpacing: 2,
+                                      children: [
+                                        Text('${c.confidence} (n=${c.total})'),
+                                        Text(
+                                          '${c.actualAccPct.toStringAsFixed(1)}%'
+                                          '${c.falseMasteryHits > 0 ? ' · ${c.falseMasteryHits} false mastery' : ''}',
+                                          style: TextStyle(
+                                            color: c.falseMasteryHits > 0
+                                                ? Colors.redAccent
+                                                : null,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                   const SizedBox(height: 4),
                                   LinearProgressIndicator(
@@ -172,25 +182,32 @@ class AnalyticsScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Negative-Marking Bleed',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Negative-Marking Bleed',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Card(
               child: dash.bleed.isEmpty
                   ? const ListTile(
                       title:
-                          Text('Zero negative-marking bleed in this window!'))
+                          Text('Zero negative-marking bleed in this window!'),
+                    )
                   : Column(
                       children: [
                         for (final b in dash.bleed)
                           ListTile(
                             title: Text(b.topicId),
                             subtitle: Text(
-                                '${b.negMistakes} penalties · ${b.recklessGuesses} wild guesses'),
-                            trailing: Text('-${b.marksBled.toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                    color: Colors.redAccent,
-                                    fontWeight: FontWeight.bold)),
+                              '${b.negMistakes} penalties · ${b.recklessGuesses} wild guesses',
+                            ),
+                            trailing: Text(
+                              '-${b.marksBled.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                color: Colors.redAccent,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                             onTap: () =>
                                 _launchTopicDrill(context, ref, b.topicId),
                           ),
@@ -198,8 +215,10 @@ class AnalyticsScreen extends ConsumerWidget {
                     ),
             ),
             const SizedBox(height: 16),
-            Text('Top ROI Topics (Tap to Drill)',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Top ROI Topics (Tap to Drill)',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Card(
               child: Column(
@@ -208,11 +227,15 @@ class AnalyticsScreen extends ConsumerWidget {
                     ListTile(
                       dense: true,
                       title: Text('${r.topicId} (${r.domain.toUpperCase()})'),
-                      subtitle: Text('Weight: ${r.csWeight.toStringAsFixed(1)}m'
-                          ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%'),
+                      subtitle: Text(
+                        'Weight: ${r.csWeight.toStringAsFixed(1)}m'
+                        ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%',
+                      ),
                       trailing: Chip(
-                          label: Text(
-                              '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr')),
+                        label: Text(
+                          '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr',
+                        ),
+                      ),
                       onTap: () => _launchTopicDrill(context, ref, r.topicId),
                     ),
                 ],

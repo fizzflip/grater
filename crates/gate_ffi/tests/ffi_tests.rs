@@ -461,13 +461,13 @@ async fn dynamic_exam_date_persists_across_reinit() {
     assert_eq!(get_exam_date().await.unwrap(), None);
     assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.88);
 
-    assert_eq!(
-        set_exam_date("2027-02-21".into()).await.unwrap(),
-        "2027-02-21"
-    );
+    let target_iso = (chrono::Utc::now().date_naive() + chrono::Days::new(45))
+        .format("%Y-%m-%d")
+        .to_string();
+    assert_eq!(set_exam_date(target_iso.clone()).await.unwrap(), target_iso);
     assert_eq!(
         get_exam_date().await.unwrap().as_deref(),
-        Some("2027-02-21")
+        Some(target_iso.as_str())
     );
 
     // Re-initialize with empty ISO -> reads persisted pref back from user_state.db.
@@ -476,8 +476,8 @@ async fn dynamic_exam_date_persists_across_reinit() {
         .unwrap();
     assert_eq!(
         get_exam_date().await.unwrap().as_deref(),
-        Some("2027-02-21")
+        Some(target_iso.as_str())
     );
-    // 2027-02-21 is ~60 days from Dec 2026 -> ratchet 0.90 (up from 0.88 when unset).
+    // Relative +45 days always falls inside 22..=60 -> ratchet 0.90 (up from 0.88 when unset).
     assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.90);
 }
