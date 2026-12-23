@@ -351,7 +351,11 @@ fn frb_dart_binding_contract_matches_api_rs() {
             rust_cmds.push(name.to_string());
         }
     }
-    assert_eq!(rust_cmds.len(), 9, "unexpected command list: {rust_cmds:?}");
+    assert_eq!(
+        rust_cmds.len(),
+        11,
+        "unexpected command list: {rust_cmds:?}"
+    );
     for cmd in &rust_cmds {
         let needle = format!("crateApi{}", snake_to_pascal(cmd));
         assert!(

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 298328877;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -478961171;
 
 // Section: executor
 
@@ -147,6 +147,41 @@ fn wire__crate__api__get_diagnostics_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::get_diagnostics(api_window_days).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__get_exam_date_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_exam_date",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::get_exam_date().await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -337,6 +372,42 @@ fn wire__crate__api__search_offline_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::search_offline(api_query, api_limit).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__set_exam_date_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_exam_date",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_exam_date_iso = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::set_exam_date(api_exam_date_iso).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -883,13 +954,15 @@ fn pde_ffi_dispatcher_primary_impl(
         1 => wire__crate__api__get_asset_bytes_impl(port, ptr, rust_vec_len, data_len),
         2 => wire__crate__api__get_daily_plan_impl(port, ptr, rust_vec_len, data_len),
         3 => wire__crate__api__get_diagnostics_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__get_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

@@ -361,21 +361,55 @@ pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
 }
 
-/// Opens user_state.db, attaches read-only content.db and sets the exam date.
-/// `exam_date_iso` is `YYYY-MM-DD`; 09:30 IST = 04:00 UTC.
+const EXAM_DATE_PREF_KEY: &str = "exam_date_iso";
+
+fn read_exam_date_pref(conn: &rusqlite::Connection) -> Result<Option<String>> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT val_json FROM user_prefs WHERE key = ?1",
+            params![EXAM_DATE_PREF_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match raw {
+        Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+        None => Ok(None),
+    }
+}
+
+/// Opens user_state.db, attaches read-only content.db and loads the exam date.
+/// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
+/// a non-empty `YYYY-MM-DD` is validated and saved. 09:30 IST = 04:00 UTC.
 pub async fn init_engine(
     user_db_path: String,
     content_db_path: String,
     device_id: String,
     exam_date_iso: String,
 ) -> Result<String> {
-    let exam_ms = parse_exam_date_ms(&exam_date_iso)?;
-
-    let storage = StorageEngine::open(
+    let mut storage = StorageEngine::open(
         std::path::Path::new(&user_db_path),
         std::path::Path::new(&content_db_path),
         device_id,
     )?;
+
+    // Strict date validation: only an exactly empty string means "use saved pref".
+    let provided = exam_date_iso.as_str();
+    let exam_ms = if provided.is_empty() {
+        match read_exam_date_pref(&storage.conn)? {
+            Some(iso) => parse_exam_date_ms(&iso)?,
+            None => i64::MAX, // no exam date set -> ratchet stays at 0.88
+        }
+    } else {
+        let ms = parse_exam_date_ms(provided)?;
+        storage.record_event(
+            chrono::Utc::now().timestamp_millis(),
+            &SyncEventPayload::PrefUpdated {
+                key: EXAM_DATE_PREF_KEY.into(),
+                val_json: serde_json::to_string(provided)?,
+            },
+        )?;
+        ms
+    };
 
     *runtime().lock().await = Some(EngineRuntime {
         storage,
@@ -383,6 +417,29 @@ pub async fn init_engine(
         exam_ms,
     });
     Ok("ready".into())
+}
+
+/// Sets the user's GATE exam date (`YYYY-MM-DD`) and persists it in `user_prefs`.
+pub async fn set_exam_date(exam_date_iso: String) -> Result<String> {
+    let ms = parse_exam_date_ms(&exam_date_iso)?;
+    let mut guard = runtime().lock().await;
+    let rt = guard.as_mut().context("engine not initialized")?;
+    rt.storage.record_event(
+        chrono::Utc::now().timestamp_millis(),
+        &SyncEventPayload::PrefUpdated {
+            key: EXAM_DATE_PREF_KEY.into(),
+            val_json: serde_json::to_string(&exam_date_iso)?,
+        },
+    )?;
+    rt.exam_ms = ms;
+    Ok(exam_date_iso)
+}
+
+/// Returns the saved exam date (`YYYY-MM-DD`), or None if not yet chosen.
+pub async fn get_exam_date() -> Result<Option<String>> {
+    let guard = runtime().lock().await;
+    let rt = guard.as_ref().context("engine not initialized")?;
+    read_exam_date_pref(&rt.storage.conn)
 }
 
 pub async fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {

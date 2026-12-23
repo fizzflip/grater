@@ -1,7 +1,9 @@
 analyzer:
   exclude:
     - build/**
+    - android/**
+    - linux/**
   errors:
-    # Flutter 3.50 deprecates material.dart in favour of material_ui; T7 will migrate UI stubs.
+    # Flutter 3.50 deprecates material.dart, but material_ui is not yet in the SDK; keep ignore.
     deprecated_member_use: ignore
 include: package:flutter_lints/flutter.yaml

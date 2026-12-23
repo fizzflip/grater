@@ -1,10 +1,226 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// TODO(T7): negative-marking bleed, confidence calibration, ROI table (tap to drill).
-class AnalyticsScreen extends StatelessWidget {
+import '../../bridge/api.dart' as rust_api;
+import '../../state/providers.dart';
+
+class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
 
+  Future<void> _launchTopicDrill(
+      BuildContext context, WidgetRef ref, String topicId) async {
+    try {
+      final ids =
+          await rust_api.getTopicQuestionIds(topicId: topicId, limit: 8);
+      if (!context.mounted) return;
+      if (ids.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No active questions for $topicId')),
+        );
+        return;
+      }
+      ref.read(sprintQueueProvider.notifier).state = ids;
+      ref.read(tabIndexProvider.notifier).state = 1;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    }
+  }
+
   @override
-  Widget build(BuildContext context) =>
-      const Scaffold(body: Center(child: Text('Analytics (T7)')));
+  Widget build(BuildContext context, WidgetRef ref) {
+    final days = ref.watch(diagnosticsWindowProvider);
+    final dashAsync = ref.watch(diagnosticsProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Diagnostics & ROI'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 7, label: Text('7d')),
+                ButtonSegment(value: 14, label: Text('14d')),
+                ButtonSegment(value: 30, label: Text('30d')),
+              ],
+              selected: {days},
+              onSelectionChanged: (s) =>
+                  ref.read(diagnosticsWindowProvider.notifier).state = s.first,
+            ),
+          ),
+        ],
+      ),
+      body: dashAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Analytics error: $e')),
+        data: (dash) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.bolt),
+                title: Text('Detox: ${dash.recommendedDetox.name}'),
+                subtitle: Text(dash.detoxReason),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Speed × Accuracy Quadrants',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 240,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 16, 16, 12),
+                  child: dash.quadrants.isEmpty
+                      ? const Center(
+                          child: Text(
+                              'Solve at least 3 questions in a topic to plot quadrants.'))
+                      : ScatterChart(
+                          ScatterChartData(
+                            minX: 0,
+                            maxX: 2.2,
+                            minY: 0,
+                            maxY: 100,
+                            gridData: const FlGridData(show: true),
+                            titlesData: const FlTitlesData(
+                              topTitles: AxisTitles(
+                                  sideTitles: SideTitles(showTitles: false)),
+                              rightTitles: AxisTitles(
+                                  sideTitles: SideTitles(showTitles: false)),
+                              bottomTitles: AxisTitles(
+                                axisNameWidget:
+                                    Text('Speed ratio (actual / expected)'),
+                                sideTitles: SideTitles(
+                                    showTitles: true, reservedSize: 24),
+                              ),
+                              leftTitles: AxisTitles(
+                                axisNameWidget: Text('Accuracy %'),
+                                sideTitles: SideTitles(
+                                    showTitles: true, reservedSize: 36),
+                              ),
+                            ),
+                            scatterSpots: [
+                              for (final q in dash.quadrants)
+                                ScatterSpot(
+                                  q.speedRatio.clamp(0.1, 2.15),
+                                  q.accuracyPct.clamp(0, 100),
+                                  dotPainter: FlDotCirclePainter(
+                                    radius: 7,
+                                    color: switch (q.quadrant) {
+                                      'FAST_RIGHT' => Colors.green,
+                                      'SLOW_RIGHT' => Colors.amber,
+                                      'FAST_WRONG' => Colors.deepOrange,
+                                      _ => Colors.red,
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Confidence Calibration',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: dash.calibration.isEmpty
+                    ? const Text('No graded attempts yet.')
+                    : Column(
+                        children: [
+                          for (final c in dash.calibration)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text('${c.confidence} (n=${c.total})'),
+                                      Text(
+                                        '${c.actualAccPct.toStringAsFixed(1)}%'
+                                        '${c.falseMasteryHits > 0 ? ' · ${c.falseMasteryHits} false mastery' : ''}',
+                                        style: TextStyle(
+                                          color: c.falseMasteryHits > 0
+                                              ? Colors.redAccent
+                                              : null,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  LinearProgressIndicator(
+                                    value: (c.actualAccPct / 100.0)
+                                        .clamp(0.0, 1.0),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Negative-Marking Bleed',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Card(
+              child: dash.bleed.isEmpty
+                  ? const ListTile(
+                      title:
+                          Text('Zero negative-marking bleed in this window!'))
+                  : Column(
+                      children: [
+                        for (final b in dash.bleed)
+                          ListTile(
+                            title: Text(b.topicId),
+                            subtitle: Text(
+                                '${b.negMistakes} penalties · ${b.recklessGuesses} wild guesses'),
+                            trailing: Text('-${b.marksBled.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontWeight: FontWeight.bold)),
+                            onTap: () =>
+                                _launchTopicDrill(context, ref, b.topicId),
+                          ),
+                      ],
+                    ),
+            ),
+            const SizedBox(height: 16),
+            Text('Top ROI Topics (Tap to Drill)',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: [
+                  for (final r in dash.topRoi)
+                    ListTile(
+                      dense: true,
+                      title: Text('${r.topicId} (${r.domain.toUpperCase()})'),
+                      subtitle: Text('Weight: ${r.csWeight.toStringAsFixed(1)}m'
+                          ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%'),
+                      trailing: Chip(
+                          label: Text(
+                              '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr')),
+                      onTap: () => _launchTopicDrill(context, ref, r.topicId),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

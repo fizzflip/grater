@@ -17,7 +17,7 @@ Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changi
 | D9 | Cropped WebP question image is the **primary prompt**; paraphrased `question_text` is searchable FTS text only. | Upstream `gate-pyq` has zero LaTeX, but `question_text` is often paraphrased (only 279 source-transcription verified) and many prompts depend on diagrams/options embedded in the crop. |
 | D10 | Keep all 3,406 questions in `content.db`; lazy-load AST + images per question; no size limit. | User decision. |
 | D11 | R2 sync deferred, but `sync_events` + `applied_batches` stay in `user_state.db` schema. | Avoids a migration later. |
-| D12 | Exam date pref-configurable; default `2027-02-07`. | **Assumption** — change one line if your slot differs. |
+| D12 | Exam date is **user-set at runtime** via Today's date picker, persisted in `user_prefs.exam_date_iso` through `SyncEventPayload::PrefUpdated`; no hardcoded default (`exam_ms = i64::MAX` → retention 0.88 until set). | User does not yet know their GATE 2027 slot (Feb 6/7/13/14/20/21). |
 | D13 | Licence: personal non-commercial use with attribution to `SathiyarajS/gate-pyq`; distributed data adaptations must be CC BY-NC-SA 4.0. | Upstream `LICENSE-CONTENT.md`. |
 | D14 | First build target Linux desktop; Android second. | Fastest iteration loop. |
 | D15 | Timebox ~2h/day, 9 working days. | Anti-cannibalisation of revision time. |
@@ -27,7 +27,7 @@ Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changi
 
 | Item | Default | Action if wrong |
 |---|---|---|
-| Exam date | `2027-02-07` | Change default in `app/lib/main.dart` / `user_prefs` |
+| Exam date | Set via Today screen date picker | Stored in `user_prefs.exam_date_iso`; `set_exam_date` updates FSRS ratchet immediately |
 | First device | Linux desktop | Run `make apk` earlier instead |
 | Daily budget | ~2h | Cut diagnostics to bleed + calibration only |
 

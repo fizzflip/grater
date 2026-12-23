@@ -6,12 +6,13 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `extract_snippet`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `runtime`, `sanitize_fts5_query`
+// These functions are ignored because they are not marked as `pub`: `extract_snippet`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `read_exam_date_pref`, `runtime`, `sanitize_fts5_query`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
-/// Opens user_state.db, attaches read-only content.db and sets the exam date.
-/// `exam_date_iso` is `YYYY-MM-DD`; 09:30 IST = 04:00 UTC.
+/// Opens user_state.db, attaches read-only content.db and loads the exam date.
+/// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
+/// a non-empty `YYYY-MM-DD` is validated and saved. 09:30 IST = 04:00 UTC.
 Future<String> initEngine(
         {required String userDbPath,
         required String contentDbPath,
@@ -22,6 +23,13 @@ Future<String> initEngine(
         contentDbPath: contentDbPath,
         deviceId: deviceId,
         examDateIso: examDateIso);
+
+/// Sets the user's GATE exam date (`YYYY-MM-DD`) and persists it in `user_prefs`.
+Future<String> setExamDate({required String examDateIso}) =>
+    RustLib.instance.api.crateApiSetExamDate(examDateIso: examDateIso);
+
+/// Returns the saved exam date (`YYYY-MM-DD`), or None if not yet chosen.
+Future<String?> getExamDate() => RustLib.instance.api.crateApiGetExamDate();
 
 Future<DailyPlanDto> getDailyPlan({required int budgetMins}) =>
     RustLib.instance.api.crateApiGetDailyPlan(budgetMins: budgetMins);

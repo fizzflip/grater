@@ -1,8 +1,9 @@
 //! Integration tests for the coarse `gate_ffi` API against local SQLite.
 
 use gate_ffi::api::{
-    get_asset_bytes, get_daily_plan, get_diagnostics, get_question_detail, get_topic_question_ids,
-    init_engine, search_offline, submit_attempt, tag_attempt_error,
+    get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date, get_question_detail,
+    get_topic_question_ids, init_engine, search_offline, set_exam_date, submit_attempt,
+    tag_attempt_error,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use gate_test_support::{TempDirGuard, repo_root};
@@ -436,4 +437,47 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
         queries.len(),
         total_hits
     );
+}
+
+#[tokio::test]
+async fn dynamic_exam_date_persists_across_reinit() {
+    let _guard = RUNTIME_TEST_LOCK.lock().await;
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    let content = root.join("out/content.db");
+    if !content.is_file() {
+        return;
+    }
+    let dir = TempDirGuard::new("ffi_exam_date");
+    let user = dir.path().join("user.db").to_string_lossy().into_owned();
+    let content_s = content.to_string_lossy().into_owned();
+    init_engine(
+        user.clone(),
+        content_s.clone(),
+        "dev_date".into(),
+        "".into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(get_exam_date().await.unwrap(), None);
+    assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.88);
+
+    assert_eq!(
+        set_exam_date("2027-02-21".into()).await.unwrap(),
+        "2027-02-21"
+    );
+    assert_eq!(
+        get_exam_date().await.unwrap().as_deref(),
+        Some("2027-02-21")
+    );
+
+    // Re-initialize with empty ISO -> reads persisted pref back from user_state.db.
+    init_engine(user, content_s, "dev_date".into(), "".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        get_exam_date().await.unwrap().as_deref(),
+        Some("2027-02-21")
+    );
+    // 2027-02-21 is ~60 days from Dec 2026 -> ratchet 0.90 (up from 0.88 when unset).
+    assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.90);
 }
