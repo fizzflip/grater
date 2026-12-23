@@ -25,3 +25,40 @@ impl Drop for TempDirGuard {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Deterministic xorshift64 PRNG for repeatable simulations.
+pub struct XorShift64(pub u64);
+
+impl XorShift64 {
+    #[must_use]
+    pub fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    #[must_use]
+    pub fn gen_range(&mut self, upper: usize) -> usize {
+        (self.next_u64() as usize) % upper
+    }
+
+    pub fn shuffle<T>(&mut self, slice: &mut [T]) {
+        for i in (1..slice.len()).rev() {
+            let j = self.gen_range(i + 1);
+            slice.swap(i, j);
+        }
+    }
+}
+
+/// Resolves the workspace root from a crate's `CARGO_MANIFEST_DIR`.
+#[must_use]
+pub fn repo_root(manifest_dir: &str) -> PathBuf {
+    Path::new(manifest_dir)
+        .parent()
+        .and_then(Path::parent)
+        .expect("crate lives under <root>/crates/<name>")
+        .to_path_buf()
+}

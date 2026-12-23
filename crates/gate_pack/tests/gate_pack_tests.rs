@@ -1,17 +1,16 @@
 //! T3 integration tests, negative validation matrix, determinism check, and
 //! full-corpus `out/content.db` lazy-fetch + sprint simulation.
 
-use gate_domain::{ConfidenceLevel, QuestionType, SyncEventPayload};
+use gate_domain::{ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload};
 use gate_pack::build_pack_with_gate_pyq;
 use gate_storage::StorageEngine;
+use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-use gate_test_support::TempDirGuard;
 
 fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -471,7 +470,7 @@ fn rejects_invalid_inputs_and_leaves_no_tmp_files() {
 
 #[test]
 fn full_corpus_out_db_simulation() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let out_db = root.join("out/content.db");
     if !out_db.is_file() {
         println!("[full_corpus_out_db_simulation] skipped (out/content.db absent)");
@@ -649,7 +648,7 @@ fn full_corpus_out_db_simulation() {
                 new_stability: 4.0,
                 new_stability_fast: 3.0,
                 new_difficulty: 5.0,
-                next_due_ms: base_ts + 86_400_000,
+                next_due_ms: base_ts + MS_PER_DAY_MS,
             },
         )
         .unwrap();

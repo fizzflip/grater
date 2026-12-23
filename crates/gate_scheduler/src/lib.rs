@@ -24,7 +24,7 @@ pub enum UserResponse {
     Nat { value: f64 },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttemptVerdict {
     pub attempt_id: String,
     pub is_correct: bool,
@@ -45,7 +45,7 @@ pub enum PlanBucket {
     Detox,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedItem {
     pub item_id: String,
     pub item_scope: String,
@@ -55,7 +55,7 @@ pub struct PlannedItem {
     pub rationale: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DailyPlan {
     pub days_to_exam: i64,
     pub target_retention: f32,
@@ -431,7 +431,7 @@ pub fn build_daily_plan(
 
     // Bucket 2 (20%): 1-hop prerequisite remediation for recent CONCEPT_GAPs.
     let b2_cap = (f64::from(budget_secs) * 0.20) as u32;
-    let since_7d = now_ms - 7 * 86_400_000;
+    let since_7d = now_ms - 7 * MS_PER_DAY_MS;
     {
         let mut gap_stmt = conn.prepare(
             "SELECT DISTINCT topic_id FROM attempts
@@ -510,7 +510,7 @@ pub fn build_daily_plan(
         params![since_7d],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let detox_qtype = if wrong_n >= 5 && calc_errs * 5 >= wrong_n * 2 {
+    let detox_qtype = if wrong_n >= 5 && calc_errs * 4 >= wrong_n {
         "NAT"
     } else {
         "MCQ"
@@ -779,11 +779,7 @@ mod tests {
 
     #[test]
     fn evaluate_and_schedule_clamps_exam_and_uses_fractional_elapsed() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
+        let root = gate_test_support::repo_root(env!("CARGO_MANIFEST_DIR"));
         let content = root.join("out/content.db");
         if !content.is_file() {
             return;
@@ -791,7 +787,7 @@ mod tests {
         let (mut engine, _dir) = fixture_engine("evaluate", &content);
         let fsrs = FSRS::default();
         let now = 1_766_000_000_000;
-        let exam = now + 10 * 86_400_000; // 10 days out -> ratchet 0.94, clamp cap 4d
+        let exam = now + 10 * MS_PER_DAY_MS; // 10 days out -> ratchet 0.94, clamp cap 4d
         assert_eq!(target_retention(10), 0.94);
         let item = "CS-2026-S1-Q1";
         let (v1, p1) = evaluate_and_schedule(
@@ -854,11 +850,7 @@ mod tests {
 
     #[test]
     fn daily_plan_is_deterministic_and_respects_budget() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
+        let root = gate_test_support::repo_root(env!("CARGO_MANIFEST_DIR"));
         let content = root.join("out/content.db");
         if !content.is_file() {
             return;
@@ -866,25 +858,39 @@ mod tests {
         let (mut engine, _dir) = fixture_engine("plan", &content);
         let fsrs = FSRS::default();
         let now = 1_766_000_000_000;
-        let exam = now + 47 * 86_400_000;
-        // Seed a few attempts so all buckets (including Bucket 2 via a real attempt_id) have signal.
+        let exam = now + 47 * MS_PER_DAY_MS;
+        // Seed real wrong Sure attempts (matching each item's q_type) so DecayRescue and Bucket 2 have genuine signal.
         let mut first_attempt_id = None;
         for (i, item) in ["CS-2026-S1-Q1", "CS-2026-S1-Q2", "CS-2026-S1-Q3"]
             .iter()
             .enumerate()
         {
+            let q_type: String = engine
+                .conn
+                .query_row(
+                    "SELECT q_type FROM content.questions WHERE id = ?1",
+                    params![item],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let wrong = match q_type.as_str() {
+                "MCQ" => UserResponse::Mcq { idx: 9 },
+                "MSQ" => UserResponse::Msq { mask: 0 },
+                _ => UserResponse::Nat { value: f64::NAN },
+            };
             let (verdict, payload) = evaluate_and_schedule(
                 &engine.conn,
                 &fsrs,
                 None,
                 item,
-                &UserResponse::Skipped,
+                &wrong,
                 ConfidenceLevel::Sure,
-                0,
+                60_000,
                 now + i as i64 * 1000,
                 exam,
             )
             .unwrap();
+            assert!(verdict.false_mastery);
             if first_attempt_id.is_none() {
                 first_attempt_id = Some(verdict.attempt_id);
             }

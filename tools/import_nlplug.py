@@ -337,7 +337,7 @@ def main() -> int:
         search_title = (q.question_title or "").strip() or source_label
         repeat_of = repeat_map.get(q.question_id)
 
-        record = {
+        common = {
             "id": q.question_id,
             "topic_id": topic_id,
             "q_type": q.question_type,
@@ -353,6 +353,9 @@ def main() -> int:
             "discrepancy_ids": q.discrepancy_ids,
             "answer_raw": q.official_answer,
             "answer": answer,
+        }
+        record = {
+            **common,
             "derived_answer": q.derived_answer,
             "crops": crops,
             "repeat_of": repeat_of,
@@ -364,24 +367,7 @@ def main() -> int:
         deprecated_count += int(deprecated)
         gradeable_count += int(gradeable)
 
-        frontmatter = {
-            "id": q.question_id,
-            "topic_id": topic_id,
-            "q_type": q.question_type,
-            "marks": q.marks,
-            "neg_marks": neg_marks,
-            "expected_secs": expected_secs,
-            "difficulty": 3,
-            "gradeable": gradeable,
-            "source_label": source_label,
-            "year": year,
-            "deprecated_2027": deprecated,
-            "answer_source": tier,
-            "discrepancy_ids": q.discrepancy_ids,
-            "answer_raw": q.official_answer,
-            "answer": answer,
-            "crops": crops,
-        }
+        frontmatter = {**common, "crops": crops}
         if repeat_of:
             frontmatter["repeat_of"] = repeat_of
         fm = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).strip()

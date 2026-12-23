@@ -23,7 +23,7 @@ nextest:
 	@cargo nextest run --workspace
 
 sim:
-	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_storage --test t1_simulations -- --nocapture
+	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_storage --test t1_simulations --test t2_quality_gate -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_pack --test gate_pack_tests -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_scheduler --test t4_simulations -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_analytics --test t5_simulations -- --nocapture
 
 audit:
 	@cargo audit

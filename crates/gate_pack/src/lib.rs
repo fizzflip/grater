@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackReport {
     pub pack_id: String,
     pub schema_ver: i64,
@@ -166,7 +166,6 @@ fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f64)> {
     Ok((syllabus.topics.len(), active_weight))
 }
 
-/// Splits a generated question Markdown file into `### Prompt` and `### Solution`.
 #[derive(Default)]
 struct TableState {
     headers: Vec<Vec<InlineNode>>,
@@ -207,7 +206,7 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
             | Event::Start(Tag::TableCell) => {
                 inlines.push(Vec::new());
             }
-            Event::End(TagEnd::Paragraph) => {
+            Event::End(TagEnd::Paragraph) | Event::End(TagEnd::Item) => {
                 if let Some(nodes) = inlines.pop()
                     && !nodes.is_empty()
                 {
@@ -221,17 +220,6 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
             Event::End(TagEnd::TableCell) => {
                 if let (Some(nodes), Some(t)) = (inlines.pop(), &mut table) {
                     t.current_row.push(nodes);
-                }
-            }
-            Event::End(TagEnd::Item) => {
-                if let Some(nodes) = inlines.pop()
-                    && !nodes.is_empty()
-                {
-                    if let Some(list) = list_stack.last_mut() {
-                        list.push(nodes);
-                    } else {
-                        blocks.push(AstBlock::Paragraph { inlines: nodes });
-                    }
                 }
             }
             Event::Start(Tag::List(_)) => {
@@ -749,32 +737,13 @@ mod tests {
 
     #[test]
     fn build_pack_compiles_full_corpus() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
+        let root = gate_test_support::repo_root(env!("CARGO_MANIFEST_DIR"));
         let repo = root.join("content_repo");
         if !repo.join("manifest.json").is_file() || !root.join("gate-pyq").is_dir() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!(
-            "grater_pack_unit_{}",
-            std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        struct CleanDir(std::path::PathBuf);
-        impl Drop for CleanDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _guard = CleanDir(dir.clone());
-
-        let out = dir.join("content.db");
+        let dir = gate_test_support::TempDirGuard::new("pack_unit");
+        let out = dir.path().join("content.db");
         let report = build_pack(&repo, &out).unwrap();
         assert_eq!(report.schema_ver, CONTENT_SCHEMA_VERSION);
         assert_eq!(report.topics, 56);

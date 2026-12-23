@@ -4,40 +4,15 @@
 //! RAII temp-dir guard that respects `TMPDIR`.
 
 use gate_domain::{
-    AnswerSpec, ConfidenceLevel, ErrorCategory, MemoryStateSnapshot, QuestionType,
+    AnswerSpec, ConfidenceLevel, ErrorCategory, MS_PER_DAY_MS, MemoryStateSnapshot, QuestionType,
     SyncEventPayload, is_mta, parse_official_answer,
 };
 use gate_storage::StorageEngine;
+use gate_test_support::{TempDirGuard, XorShift64, repo_root};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
-
-use gate_test_support::TempDirGuard;
-
-struct XorShift64(u64);
-
-impl XorShift64 {
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn gen_range(&mut self, upper: usize) -> usize {
-        (self.next_u64() as usize) % upper
-    }
-
-    fn shuffle<T>(&mut self, slice: &mut [T]) {
-        for i in (1..slice.len()).rev() {
-            let j = self.gen_range(i + 1);
-            slice.swap(i, j);
-        }
-    }
-}
 
 #[derive(Clone)]
 struct RawEvent {
@@ -333,7 +308,7 @@ fn sim_multidevice_sync_convergence() {
                 new_stability: 12.0,
                 new_stability_fast: 10.0,
                 new_difficulty: 3.0,
-                next_due_ms: created_at_ms + 86_400_000,
+                next_due_ms: created_at_ms + MS_PER_DAY_MS,
             }
         } else if roll < 75 || unique_attempts.is_empty() {
             let item_num = rng.gen_range(200);
@@ -400,7 +375,7 @@ fn sim_multidevice_sync_convergence() {
                 new_stability: 1.0 + rng.gen_range(30) as f32,
                 new_stability_fast: 0.8 + rng.gen_range(15) as f32,
                 new_difficulty: 1.0 + rng.gen_range(9) as f32,
-                next_due_ms: created_at_ms + (1 + rng.gen_range(14)) as i64 * 86_400_000,
+                next_due_ms: created_at_ms + (1 + rng.gen_range(14)) as i64 * MS_PER_DAY_MS,
             }
         } else if roll < 92 {
             let (ref att_id, _, _, _, _) = unique_attempts[rng.gen_range(unique_attempts.len())];
@@ -508,7 +483,7 @@ fn sim_multidevice_sync_convergence() {
 
 #[test]
 fn sim_season_persistence_restart_and_replay_scale() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let nodes = parse_syllabus_yaml(&root.join("content_repo/syllabus.yaml"));
     assert_eq!(nodes.len(), 56, "expected 54 active + 2 deprecated nodes");
 
@@ -608,7 +583,7 @@ fn sim_season_persistence_restart_and_replay_scale() {
                     new_stability: 4.5,
                     new_stability_fast: 3.1,
                     new_difficulty: 5.0,
-                    next_due_ms: ts + 86_400_000,
+                    next_due_ms: ts + MS_PER_DAY_MS,
                 }
             };
             eng.record_event(ts, &payload).unwrap();
@@ -663,7 +638,7 @@ fn sim_season_persistence_restart_and_replay_scale() {
 
 #[test]
 fn sim_upstream_corpus_content_db_dry_run() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let q_path = root.join("gate-pyq/data/questions.json");
     if !q_path.exists() {
         println!("[sim_upstream_corpus_content_db_dry_run] skipped (gate-pyq absent)");

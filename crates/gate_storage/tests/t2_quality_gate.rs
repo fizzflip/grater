@@ -8,17 +8,16 @@
 //!    against the read-only attached `content.db`.
 
 use gate_domain::{
-    AnswerSpec, ConfidenceLevel, QuestionType, SyncEventPayload, is_mta, parse_official_answer,
-    split_question_md,
+    AnswerSpec, ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload, is_mta,
+    parse_official_answer, split_question_md,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-use gate_test_support::TempDirGuard;
 
 struct SyllabusNode {
     id: String,
@@ -106,7 +105,7 @@ fn parse_syllabus_yaml(path: &Path) -> Vec<SyllabusNode> {
 }
 
 fn load_manifest() -> (PathBuf, Value) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let raw = std::fs::read_to_string(root.join("content_repo/manifest.json")).unwrap();
     (root, serde_json::from_str(&raw).unwrap())
 }
@@ -489,7 +488,7 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
             new_stability: if is_correct { 5.0 } else { 1.0 },
             new_stability_fast: if is_correct { 3.5 } else { 0.8 },
             new_difficulty: 5.0,
-            next_due_ms: base_ts + 86_400_000,
+            next_due_ms: base_ts + MS_PER_DAY_MS,
         };
         engine
             .record_event(base_ts + idx as i64 * 1000, &payload)

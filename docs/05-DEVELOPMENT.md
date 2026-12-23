@@ -2,7 +2,7 @@
 
 ## Toolchain policy (D16)
 
-- **Primary: `devenv` 2.4** (`devenv.nix` + `devenv.yaml`) provides prebuilt nixpkgs binaries: Rust, Python, sccache, nextest, taplo, ruff, yamllint, markdownlint, lefthook, sqlite.
+- **Primary: `devenv` 2.4** (`devenv.nix` + `devenv.yaml`) provides prebuilt nixpkgs binaries: Rust, Python, sccache, mold, nextest, cargo-deny, cargo-audit, taplo, ruff, shellcheck, yamllint, markdownlint, lefthook, sqlite.
 - **Flutter on demand:** `tools/with-flutter.sh "<command>"` or `comma flutter`. Flutter is excluded from the default devshell because nixpkgs' Flutter wrapper downloads Android SDK artifacts during evaluation (slow, unreliable cache).
 - **Never build grater's Rust crates in nix-store.** `CARGO_TARGET_DIR=$PWD/target` and `SCCACHE_DIR=$PWD/.sccache` are forced inside this project directory. Only prebuilt nixpkgs derivations enter nix-store.
 - Interactive alternative: `comma <command>` (opens an interactive picker; requires a TTY).
@@ -39,7 +39,7 @@ Or in an interactive terminal with comma: `, devenv`, `, cargo`, `, flutter`.
 
 Optional remote sccache backend (S3 / GCS / Cachix) can be added later by setting `SCCACHE_BUCKET` — no code change needed. `cachix.enable = false` in `devenv.nix` so no account is required.
 
-**Disk budget:** `target/` ~2.5 GB, `.sccache/` ~0.7 GB, `out/content.db` ~135 MB, `gate-pyq/` ~287 MB (read-only fixture). Use `make cache-stats` to inspect; `make clean-cache` (sccache + test temp), `make clean-out` (`out/content.db`), or `make clean` (all build artifacts). **None of these touch `gate-pyq/` or `content_repo/`.**
+**Disk budget:** `target/` ~3.0 GB (`debug` 2.6 GB, `release` 498 MB), `.sccache/` ~719 MB, `out/content.db` ~135 MB, `gate-pyq/` ~287 MB (read-only fixture). Use `make cache-stats` to inspect; `make clean-cache` (sccache + test temp), `make clean-out` (`out/content.db`), or `make clean` (all build artifacts). **None of these touch `gate-pyq/` or `content_repo/`.**
 
 ## Linters and formatters (`scripts/lint.sh`, `scripts/fmt.sh`)
 
@@ -65,7 +65,7 @@ Optional remote sccache backend (S3 / GCS / Cachix) can be added later by settin
 | `python3 tools/grater.py docs-check` | verify docs and README links |
 | `python3 tools/grater.py lint` / `fmt` | all linters / auto-formatters |
 | `python3 tools/grater.py content` | import `gate-pyq` → `content_repo/questions/`, then compile `out/content.db` |
-| `python3 tools/grater.py test` | `cargo test --workspace` + `flutter test` |
+| `python3 tools/grater.py test` | `cargo test --workspace` + Python tests + `flutter test` |
 | `python3 tools/grater.py clippy` | Rust clippy |
 | `python3 tools/grater.py run-desktop` | `flutter run -d linux` |
 | `python3 tools/grater.py apk` | Android release build |

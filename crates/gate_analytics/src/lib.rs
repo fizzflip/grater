@@ -210,7 +210,6 @@ pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec
 ///
 /// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
 /// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder` fallback.
-/// Note: `gate_scheduler` Bucket 4 uses a stricter 40% `SILLY_CALC` cutoff for NAT queues.
 pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPrescription, String)> {
     let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) =
         conn.query_row(
@@ -301,40 +300,6 @@ mod tests {
         (engine, dir)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn insert_attempt(
-        conn: &Connection,
-        topic_id: &str,
-        q_type: &str,
-        score_delta: f64,
-        is_correct: i64,
-        confidence: &str,
-        error_tag: Option<&str>,
-        elapsed_ms: i64,
-        expected_ms: i64,
-    ) {
-        conn.execute(
-            "INSERT INTO attempts (
-                attempt_id, item_id, topic_id, q_type, marks, score_delta,
-                is_correct, is_skipped, elapsed_ms, expected_ms, confidence,
-                error_tag, fsrs_rating, attempted_at_ms
-             ) VALUES (?1,?2,?3,?4,2,?5,?6,0,?7,?8,?9,?10,3,1766000000000)",
-            params![
-                ulid::Ulid::new().to_string(),
-                ulid::Ulid::new().to_string(),
-                topic_id,
-                q_type,
-                score_delta,
-                is_correct,
-                elapsed_ms,
-                expected_ms,
-                confidence,
-                error_tag
-            ],
-        )
-        .unwrap();
-    }
-
     struct SeedAttempt<'a> {
         topic_id: &'a str,
         q_type: &'a str,
@@ -383,55 +348,74 @@ mod tests {
         let since = now - 14 * MS_PER_DAY_MS;
 
         // 2 wrong MCQ guesses on coa (-2/3 each) + 1 correct + 3 fast-wrong os
-        insert_attempt(
+        for _ in 0..2 {
+            insert_seed(
+                conn,
+                SeedAttempt {
+                    topic_id: "coa.cache_mem",
+                    q_type: "MCQ",
+                    score_delta: -0.6667,
+                    is_correct: 0,
+                    is_skipped: 0,
+                    confidence: "GUESS",
+                    error_tag: None,
+                    fsrs_rating: 3,
+                    elapsed_ms: 60_000,
+                    expected_ms: 165_000,
+                    attempted_at_ms: now,
+                },
+            );
+        }
+        insert_seed(
             conn,
-            "coa.cache_mem",
-            "MCQ",
-            -0.6667,
-            0,
-            "GUESS",
-            None,
-            60_000,
-            165_000,
-        );
-        insert_attempt(
-            conn,
-            "coa.cache_mem",
-            "MCQ",
-            -0.6667,
-            0,
-            "GUESS",
-            None,
-            60_000,
-            165_000,
-        );
-        insert_attempt(
-            conn,
-            "coa.cache_mem",
-            "MCQ",
-            2.0,
-            1,
-            "SURE",
-            None,
-            100_000,
-            165_000,
+            SeedAttempt {
+                topic_id: "coa.cache_mem",
+                q_type: "MCQ",
+                score_delta: 2.0,
+                is_correct: 1,
+                is_skipped: 0,
+                confidence: "SURE",
+                error_tag: None,
+                fsrs_rating: 3,
+                elapsed_ms: 100_000,
+                expected_ms: 165_000,
+                attempted_at_ms: now,
+            },
         );
         for _ in 0..3 {
-            insert_attempt(
+            insert_seed(
                 conn,
-                "os.scheduling",
-                "MCQ",
-                -0.6667,
-                0,
-                "SURE",
-                Some("SILLY_CALC"),
-                50_000,
-                165_000,
+                SeedAttempt {
+                    topic_id: "os.scheduling",
+                    q_type: "MCQ",
+                    score_delta: -0.6667,
+                    is_correct: 0,
+                    is_skipped: 0,
+                    confidence: "SURE",
+                    error_tag: Some("SILLY_CALC"),
+                    fsrs_rating: 3,
+                    elapsed_ms: 50_000,
+                    expected_ms: 165_000,
+                    attempted_at_ms: now,
+                },
             );
         }
         for _ in 0..3 {
-            insert_attempt(
-                conn, "ga.quant", "NAT", 2.0, 1, "FIFTY", None, 100_000, 165_000,
+            insert_seed(
+                conn,
+                SeedAttempt {
+                    topic_id: "ga.quant",
+                    q_type: "NAT",
+                    score_delta: 2.0,
+                    is_correct: 1,
+                    is_skipped: 0,
+                    confidence: "FIFTY",
+                    error_tag: None,
+                    fsrs_rating: 3,
+                    elapsed_ms: 100_000,
+                    expected_ms: 165_000,
+                    attempted_at_ms: now,
+                },
             );
         }
 
@@ -470,8 +454,21 @@ mod tests {
         // Fresh window with MSQ failures -> MsqDeconstructor
         let (e2, _d2) = fixture_db("msq_detox");
         for _ in 0..4 {
-            insert_attempt(
-                &e2.conn, "ga.quant", "MSQ", 0.0, 0, "FIFTY", None, 90_000, 165_000,
+            insert_seed(
+                &e2.conn,
+                SeedAttempt {
+                    topic_id: "ga.quant",
+                    q_type: "MSQ",
+                    score_delta: 0.0,
+                    is_correct: 0,
+                    is_skipped: 0,
+                    confidence: "FIFTY",
+                    error_tag: None,
+                    fsrs_rating: 3,
+                    elapsed_ms: 90_000,
+                    expected_ms: 165_000,
+                    attempted_at_ms: now,
+                },
             );
         }
         assert_eq!(
@@ -484,16 +481,21 @@ mod tests {
         // Fresh window with calculation slips -> CalcSprint
         let (e3, _d3) = fixture_db("calc_detox");
         for _ in 0..5 {
-            insert_attempt(
+            insert_seed(
                 &e3.conn,
-                "ga.quant",
-                "NAT",
-                0.0,
-                0,
-                "SURE",
-                Some("SILLY_CALC"),
-                90_000,
-                165_000,
+                SeedAttempt {
+                    topic_id: "ga.quant",
+                    q_type: "NAT",
+                    score_delta: 0.0,
+                    is_correct: 0,
+                    is_skipped: 0,
+                    confidence: "SURE",
+                    error_tag: Some("SILLY_CALC"),
+                    fsrs_rating: 3,
+                    elapsed_ms: 90_000,
+                    expected_ms: 165_000,
+                    attempted_at_ms: now,
+                },
             );
         }
         assert_eq!(

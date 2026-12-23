@@ -16,11 +16,13 @@ All logic lives in Rust; every core invariant is testable with `cargo test --wor
 
 ## Content invariants (`tools/check_content.py`)
 
-- 54 topics, active weight sum 100.
-- Question count matches `gate-pyq/data/questions.json` (3,406).
-- Every `OFFICIAL` question has a parseable `AnswerSpec` and a resolvable asset.
-- `deprecated_2027` flags match `syllabus.json`.
-- FTS5 index populated; search smoke test.
+- `PRAGMA integrity_check == 'ok'`, zero `foreign_key_check` violations, `freelist_count == 0`, zero stray `*.tmp` files.
+- 56 syllabus topics (54 active, weight sum 100.0 + 2 deprecated) and `pack_meta.schema_ver == 1`.
+- Per-row parity against `content_repo/manifest.json` (3,406 questions, tiers, `gradeable`, `deprecated_2027`, `neg_marks <= 0.0`, crop order).
+- `pack_manifest.json` SHA-256, `db_bytes`, and table counts match `content.db`.
+- Every `prompt_ast` / `solution_ast` is non-empty with zero empty `bullet_list` items; every `OFFICIAL` gradeable question has a mode-matched `AnswerSpec`.
+- Every `raw` asset passes WebP header + SHA-256 verification (and `zstd` assets pass magic-byte check).
+- FTS5 index populated (3,406 rows) with hits across all 11 active domains.
 
 ## Full verification
 

@@ -34,6 +34,7 @@ CRATES = [
     "gate_scheduler",
     "gate_analytics",
     "gate_ffi",
+    "gate_test_support",
 ]
 REQUIRED = (
     [
@@ -186,9 +187,12 @@ def docs_check() -> int:
         p = ROOT / "docs" / d
         if not p.is_file() or p.stat().st_size < 100:
             errors.append(f"missing or empty docs/{d}")
-    md_files = [ROOT / "README.md", ROOT / "ATTRIBUTION.md"] + [
-        ROOT / "docs" / d for d in DOCS
-    ]
+    md_files = [
+        ROOT / "README.md",
+        ROOT / "ATTRIBUTION.md",
+        ROOT / "docs/BLOCKERS.md",
+        ROOT / "app/lib/bridge/README.md",
+    ] + [ROOT / "docs" / d for d in DOCS]
     for md in md_files:
         text = md.read_text(encoding="utf-8")
         for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
@@ -260,7 +264,7 @@ def main() -> int:
             ("check", "verify repository skeleton and syllabus DAG"),
             ("docs-check", "verify docs and README links"),
             ("content", "import gate-pyq data and compile content.db (T2+T3)"),
-            ("test", "cargo test --workspace + flutter test"),
+            ("test", "cargo test --workspace + Python tests + flutter test"),
             ("fmt", "format all sources (scripts/fmt.sh)"),
             ("lint", "run all linters and format checks (scripts/lint.sh)"),
             ("clippy", "cargo clippy --workspace --all-targets"),
@@ -323,6 +327,21 @@ def main() -> int:
     if args.command == "test":
         rc = run(["cargo", "test", "--workspace"])
         if rc != 0 or args.rust_only:
+            return rc
+        rc = run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tools",
+                "-p",
+                "test_*.py",
+                "-v",
+            ]
+        )
+        if rc != 0:
             return rc
         if shutil.which("flutter") is None:
             print("flutter: skipped (use tools/with-flutter.sh for Dart/Flutter tests)")

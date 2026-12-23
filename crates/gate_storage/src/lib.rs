@@ -206,7 +206,8 @@ impl StorageEngine {
                     return Ok(());
                 }
 
-                let false_mastery = i64::from(*confidence == ConfidenceLevel::Sure && !*is_correct);
+                let false_mastery =
+                    i64::from(*confidence == ConfidenceLevel::Sure && !*is_correct && !*is_skipped);
                 let lapse_inc = i64::from(*fsrs_rating == 1);
                 let scope = if item_id.starts_with("gen:") {
                     "GEN_TEMPLATE"
@@ -290,7 +291,9 @@ impl StorageEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gate_domain::{AnswerTier, ErrorCategory, MemoryStateSnapshot, QuestionType};
+    use gate_domain::{
+        AnswerTier, ErrorCategory, MS_PER_DAY_MS, MemoryStateSnapshot, QuestionType,
+    };
     use gate_test_support::TempDirGuard;
 
     fn temp_engine(name: &str, device_id: &str) -> (StorageEngine, TempDirGuard) {
@@ -607,7 +610,14 @@ mod tests {
     fn record_event_projects_attempt_error_tag_and_pref() {
         let (mut engine, _dir) = temp_engine("projection", "dev_a");
         let ts = 1_766_000_000_000;
-        let payload = attempt_payload("a1", "q1", ConfidenceLevel::Sure, false, 1, ts + 86_400_000);
+        let payload = attempt_payload(
+            "a1",
+            "q1",
+            ConfidenceLevel::Sure,
+            false,
+            1,
+            ts + MS_PER_DAY_MS,
+        );
         engine.record_event(ts, &payload).unwrap();
         engine
             .record_event(
@@ -1123,5 +1133,42 @@ mod tests {
                 "content sql missing {needle}"
             );
         }
+    }
+
+    #[test]
+    fn skipped_sure_attempt_does_not_set_false_mastery_flag() {
+        let (mut engine, _dir) = temp_engine("skip_fm", "dev_a");
+        let ts = 1_766_000_000_000;
+        let payload = SyncEventPayload::Attempt {
+            attempt_id: "skip_1".into(),
+            session_id: None,
+            item_id: "q_skip".into(),
+            topic_id: "os.scheduling".into(),
+            q_type: QuestionType::Mcq,
+            marks: 2,
+            score_delta: 0.0,
+            is_correct: false,
+            is_skipped: true,
+            elapsed_ms: 5_000,
+            expected_ms: 165_000,
+            confidence: ConfidenceLevel::Sure,
+            fsrs_rating: 1,
+            prev_state: None,
+            elapsed_days_f32: 0.0,
+            new_stability: 1.0,
+            new_stability_fast: 0.8,
+            new_difficulty: 5.0,
+            next_due_ms: ts + MS_PER_DAY_MS,
+        };
+        engine.record_event(ts, &payload).unwrap();
+        let fm: i64 = engine
+            .conn
+            .query_row(
+                "SELECT false_mastery_flag FROM fsrs_states WHERE item_id = 'q_skip'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fm, 0, "skipped attempt must not trigger false_mastery_flag");
     }
 }

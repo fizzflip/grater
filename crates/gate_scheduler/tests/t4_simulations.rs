@@ -5,36 +5,16 @@
 //! uses the real compiled `out/content.db` when present locally.
 
 use fsrs::FSRS;
-use gate_domain::{ConfidenceLevel, ErrorCategory, SyncEventPayload};
+use gate_domain::{ConfidenceLevel, ErrorCategory, MS_PER_DAY_MS, SyncEventPayload};
 use gate_scheduler::{
     DailyPlan, PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule, target_retention,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_test_support::{TempDirGuard, XorShift64, repo_root};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Instant;
-
-use gate_domain::MS_PER_DAY_MS;
-
-use gate_test_support::TempDirGuard;
-
-struct XorShift64(u64);
-
-impl XorShift64 {
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn gen_range(&mut self, upper: usize) -> usize {
-        (self.next_u64() as usize) % upper
-    }
-}
 
 fn build_fixture_content_db(path: &Path) {
     let conn = StorageEngine::create_content_db(path).unwrap();
@@ -411,7 +391,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             .all(|i| i.rationale.contains("Skip-discipline"))
     );
 
-    // 5. Add 5 wrong attempts with 3 SILLY_CALC (3/6 total wrong = 50% >= 40%) -> Detox switches to NAT precision.
+    // 5. Add 5 wrong attempts with 3 SILLY_CALC (3/6 total wrong = 50% >= 25%) -> Detox switches to NAT precision.
     for i in 0..5usize {
         let qid = format!("FX-3-{:02}", i * 3); // MCQ
         let (v, p) = evaluate_and_schedule(
@@ -494,7 +474,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
 
 #[test]
 fn sim_47_day_exam_countdown() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let real_content = root.join("out/content.db");
     let dir = TempDirGuard::new("47day");
     let content_path = if real_content.is_file() {

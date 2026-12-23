@@ -9,7 +9,7 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 | `data/questions.json` | 3,406 records, 1991–2026, 46 papers; `question_text`, `solution`, `official_answer`, `derived_answer`, `verification_status`, `discrepancy_ids`. Note: `question_title` is empty/null on 1,040 records (`974` of `official_key_matched`). |
 | `data/topics.json` | Nested per subject: `topics.json[subject]["assign"]` maps `question_id -> topic_slug`. **4 slugs collide across subjects** (`other`, `arithmetic`, `hashing`, `complexity`). |
 | `data/syllabus.json` | GATE 2027 syllabus classification: topic-level `not_listed[subject][slug]` (114 Qs) + per-question `questions.not_listed` (52 Qs) / `questions.borderline` (8 Qs) / `questions.listed` (1 override: `CS-2025-S1-Q13`). |
-| `data/repeats.json` | 70 source-reviewed repeated-question pairs (**flagged for T2** as optional repeat metadata). |
+| `data/repeats.json` | 70 source-reviewed repeated-question pairs (ingested as optional `repeat_of` frontmatter/manifest metadata; 36 later→earlier links in T2). |
 | `data/display-answers.json`, `papers.json`, `problem-patterns.json`, `DISCREPANCIES.md` | Optional local extras (54 display answers, 46 paper records, 376 pattern groups, 145 KB discrepancy notes). |
 | `site-assets/q/` | 4,351 `.webp` crops (~122.6 MB; 3,871 unique SHA-256 → 480 duplicates auto-deduped) + `manifest.json`. Zero missing crops across 3,406 Qs; 731 Qs have 2–5 crops. |
 

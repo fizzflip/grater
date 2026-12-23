@@ -12,6 +12,7 @@ Single rule: **Flutter renders and captures input; Rust owns all state, math, SQ
 | `gate_scheduler` | `fsrs` v7.0.0 auto-rating, retention ratchet, exam clamping, time-boxed daily planner. |
 | `gate_analytics` | Indexed SQL for bleed, calibration, ROI, detox prescription. |
 | `gate_ffi` | Coarse async `flutter_rust_bridge` v2 API surface (`cdylib`/`staticlib`). |
+| `gate_test_support` | Internal dev-only test helpers (`TempDirGuard`, `XorShift64`, `repo_root`). |
 
 ## Databases
 
