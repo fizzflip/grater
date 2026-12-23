@@ -626,10 +626,12 @@ dependencies = [
  "gate_domain",
  "gate_scheduler",
  "gate_storage",
+ "gate_test_support",
  "rusqlite",
  "serde",
  "serde_json",
  "tokio",
+ "zstd",
 ]
 
 [[package]]

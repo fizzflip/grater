@@ -21,7 +21,6 @@ app/.packages
 app/build/
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
-app/lib/bridge/frb_generated*.dart
 
 # Generated content pack (rebuilt via `make content`)
 /out/
