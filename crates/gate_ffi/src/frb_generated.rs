@@ -699,6 +699,17 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<i64>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::PlanBucketDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -757,7 +768,7 @@ impl SseDecode for crate::api::QuestionDetailDto {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_topicId = <String>::sse_decode(deserializer);
         let mut var_qType = <String>::sse_decode(deserializer);
-        let mut var_marks = <i64>::sse_decode(deserializer);
+        let mut var_marks = <Option<i64>>::sse_decode(deserializer);
         let mut var_negMarks = <f64>::sse_decode(deserializer);
         let mut var_expectedSecs = <i64>::sse_decode(deserializer);
         let mut var_sourceLabel = <String>::sse_decode(deserializer);
@@ -1367,6 +1378,16 @@ impl SseEncode for Option<String> {
     }
 }
 
+impl SseEncode for Option<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <i64>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::PlanBucketDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1414,7 +1435,7 @@ impl SseEncode for crate::api::QuestionDetailDto {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.topic_id, serializer);
         <String>::sse_encode(self.q_type, serializer);
-        <i64>::sse_encode(self.marks, serializer);
+        <Option<i64>>::sse_encode(self.marks, serializer);
         <f64>::sse_encode(self.neg_marks, serializer);
         <i64>::sse_encode(self.expected_secs, serializer);
         <String>::sse_encode(self.source_label, serializer);

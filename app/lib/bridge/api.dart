@@ -6,9 +6,9 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `runtime`, `sanitize_fts5_query`
+// These functions are ignored because they are not marked as `pub`: `extract_snippet`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `runtime`, `sanitize_fts5_query`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Opens user_state.db, attaches read-only content.db and sets the exam date.
 /// `exam_date_iso` is `YYYY-MM-DD`; 09:30 IST = 04:00 UTC.
@@ -342,7 +342,9 @@ class QuestionDetailDto {
   final String id;
   final String topicId;
   final String qType;
-  final PlatformInt64 marks;
+
+  /// `None` on legacy upstream questions without marks; gradeable rows are always `Some(1 | 2)`.
+  final PlatformInt64? marks;
   final double negMarks;
   final PlatformInt64 expectedSecs;
   final String sourceLabel;
@@ -359,7 +361,7 @@ class QuestionDetailDto {
     required this.id,
     required this.topicId,
     required this.qType,
-    required this.marks,
+    this.marks,
     required this.negMarks,
     required this.expectedSecs,
     required this.sourceLabel,

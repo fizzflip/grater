@@ -15,8 +15,8 @@ use gate_scheduler::{
     AttemptVerdict, DailyPlan, PlanBucket, PlannedItem, UserResponse, build_daily_plan,
     evaluate_and_schedule,
 };
-use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
-use rusqlite::params;
+use gate_storage::StorageEngine;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
@@ -35,12 +35,13 @@ fn runtime() -> &'static Mutex<Option<EngineRuntime>> {
 
 // ---------- Dart-facing DTOs ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuestionDetailDto {
     pub id: String,
     pub topic_id: String,
     pub q_type: String,
-    pub marks: i64,
+    /// `None` on legacy upstream questions without marks; gradeable rows are always `Some(1 | 2)`.
+    pub marks: Option<i64>,
     pub neg_marks: f64,
     pub expected_secs: i64,
     pub source_label: String,
@@ -54,7 +55,7 @@ pub struct QuestionDetailDto {
     pub solution_ast: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHitDto {
     pub entity_type: String,
     pub entity_id: String,
@@ -82,7 +83,7 @@ impl From<PlanBucket> for PlanBucketDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedItemDto {
     pub item_id: String,
     pub item_scope: String,
@@ -105,7 +106,7 @@ impl From<PlannedItem> for PlannedItemDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DailyPlanDto {
     pub days_to_exam: i64,
     pub target_retention: f32,
@@ -126,7 +127,7 @@ impl From<DailyPlan> for DailyPlanDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttemptVerdictDto {
     pub attempt_id: String,
     pub is_correct: bool,
@@ -172,7 +173,7 @@ impl From<DetoxPrescription> for DetoxPrescriptionDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BleedRowDto {
     pub topic_id: String,
     pub neg_mistakes: u32,
@@ -191,7 +192,7 @@ impl From<BleedRow> for BleedRowDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuadrantRowDto {
     pub topic_id: String,
     pub attempts_n: u32,
@@ -212,7 +213,7 @@ impl From<QuadrantRow> for QuadrantRowDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationRowDto {
     pub confidence: String,
     pub total: u32,
@@ -231,7 +232,7 @@ impl From<CalibrationRow> for CalibrationRowDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoiRowDto {
     pub topic_id: String,
     pub domain: String,
@@ -252,7 +253,7 @@ impl From<RoiRow> for RoiRowDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiagnosticDashboardDto {
     pub bleed: Vec<BleedRowDto>,
     pub quadrants: Vec<QuadrantRowDto>,
@@ -275,6 +276,84 @@ impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
     }
 }
 
+fn parse_exam_date_ms(exam_date_iso: &str) -> Result<i64> {
+    let b = exam_date_iso.as_bytes();
+    let canonical = b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+    if !canonical {
+        bail!("exam_date_iso must be YYYY-MM-DD");
+    }
+    Ok(NaiveDate::parse_from_str(exam_date_iso, "%Y-%m-%d")
+        .context("exam_date_iso must be a valid calendar date (YYYY-MM-DD)")?
+        .and_hms_opt(4, 0, 0)
+        .context("invalid exam hour")?
+        .and_utc()
+        .timestamp_millis())
+}
+
+fn parse_confidence(raw: &str) -> Result<ConfidenceLevel> {
+    match raw {
+        "SURE" => Ok(ConfidenceLevel::Sure),
+        "FIFTY" => Ok(ConfidenceLevel::Fifty),
+        "GUESS" => Ok(ConfidenceLevel::Guess),
+        other => bail!("invalid confidence: {other}"),
+    }
+}
+
+fn parse_error_tag(raw: &str) -> Result<ErrorCategory> {
+    match raw {
+        "CONCEPT_GAP" => Ok(ErrorCategory::ConceptGap),
+        "FORGOT_FORMULA" => Ok(ErrorCategory::ForgotFormula),
+        "SILLY_CALC" => Ok(ErrorCategory::SillyCalc),
+        "MISREAD" => Ok(ErrorCategory::Misread),
+        "MSQ_PARTIAL" => Ok(ErrorCategory::MsqPartial),
+        "TIME_PRESSURE" => Ok(ErrorCategory::TimePressure),
+        other => bail!("invalid error_tag: {other}"),
+    }
+}
+
+/// Builds a char-boundary-safe snippet around the first case-insensitive match.
+fn extract_snippet(body: &str, needle: &str) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    if !needle.is_empty() {
+        let needle_lower = needle.to_lowercase();
+        let mut lower_buf = String::with_capacity(body.len());
+        // Map every byte in lower_buf back to its originating char index in body
+        // so 1->N lowercase expansions (e.g. Turkish 'İ') never skew the window.
+        let mut orig_char_at_lower_byte: Vec<usize> = Vec::with_capacity(body.len());
+        for (ci, &(_, ch)) in chars.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                let mut enc = [0u8; 4];
+                let s = lc.encode_utf8(&mut enc);
+                lower_buf.push_str(s);
+                orig_char_at_lower_byte.extend(std::iter::repeat_n(ci, s.len()));
+            }
+        }
+        if let Some(byte_pos) = lower_buf.find(&needle_lower) {
+            let char_pos = orig_char_at_lower_byte[byte_pos];
+            let start_char = char_pos.saturating_sub(40);
+            let end_char = (char_pos + 80).min(chars.len());
+            let start_byte = chars.get(start_char).map_or(0, |(i, _)| *i);
+            let end_byte = chars.get(end_char).map_or(body.len(), |(i, _)| *i);
+            return format!(
+                "{}{}{}",
+                if start_char > 0 { "..." } else { "" },
+                body[start_byte..end_byte].trim(),
+                if end_char < chars.len() { "..." } else { "" }
+            );
+        }
+    }
+    let end_byte = chars.get(100).map_or(body.len(), |(i, _)| *i);
+    body[..end_byte].to_string()
+}
+
 // ---------- Commands ----------
 
 #[flutter_rust_bridge::frb(init)]
@@ -290,19 +369,13 @@ pub async fn init_engine(
     device_id: String,
     exam_date_iso: String,
 ) -> Result<String> {
-    let exam_ms = NaiveDate::parse_from_str(&exam_date_iso, "%Y-%m-%d")
-        .context("exam_date_iso must be YYYY-MM-DD")?
-        .and_hms_opt(4, 0, 0)
-        .context("invalid exam hour")?
-        .and_utc()
-        .timestamp_millis();
+    let exam_ms = parse_exam_date_ms(&exam_date_iso)?;
 
     let storage = StorageEngine::open(
         std::path::Path::new(&user_db_path),
         std::path::Path::new(&content_db_path),
         device_id,
     )?;
-    storage.verify_content_schema_version(CONTENT_SCHEMA_VERSION)?;
 
     *runtime().lock().await = Some(EngineRuntime {
         storage,
@@ -382,7 +455,6 @@ pub async fn get_asset_bytes(asset_id: String) -> Result<(String, Vec<u8>)> {
 /// Grades a response, updates FSRS-7 state and appends an immutable attempt event.
 /// `response_json` is a serialized `gate_scheduler::UserResponse`; `confidence_str`
 /// is one of `SURE`, `FIFTY`, `GUESS`.
-#[allow(clippy::too_many_arguments)]
 pub async fn submit_attempt(
     session_id: Option<String>,
     item_id: String,
@@ -392,12 +464,7 @@ pub async fn submit_attempt(
 ) -> Result<AttemptVerdictDto> {
     let response: UserResponse =
         serde_json::from_str(&response_json).context("invalid response_json")?;
-    let confidence = match confidence_str.as_str() {
-        "SURE" => ConfidenceLevel::Sure,
-        "FIFTY" => ConfidenceLevel::Fifty,
-        "GUESS" => ConfidenceLevel::Guess,
-        other => bail!("invalid confidence: {other}"),
-    };
+    let confidence = parse_confidence(&confidence_str)?;
     let now_ms = chrono::Utc::now().timestamp_millis();
     let mut guard = runtime().lock().await;
     let rt = guard.as_mut().context("engine not initialized")?;
@@ -417,10 +484,21 @@ pub async fn submit_attempt(
 }
 
 pub async fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<()> {
-    let tag: ErrorCategory =
-        serde_json::from_str(&format!("\"{error_tag}\"")).context("invalid error_tag")?;
+    let tag = parse_error_tag(&error_tag)?;
     let mut guard = runtime().lock().await;
     let rt = guard.as_mut().context("engine not initialized")?;
+    let exists: Option<i64> = rt
+        .storage
+        .conn
+        .query_row(
+            "SELECT 1 FROM attempts WHERE attempt_id = ?1 LIMIT 1",
+            params![attempt_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        bail!("attempt not found: {attempt_id}");
+    }
     rt.storage.record_event(
         chrono::Utc::now().timestamp_millis(),
         &SyncEventPayload::ErrorTag { attempt_id, tag },
@@ -490,22 +568,11 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let needle = query.split_whitespace().next().unwrap_or("").to_lowercase();
+    let needle = query.split_whitespace().next().unwrap_or("");
     let hits = rows
         .into_iter()
         .map(|(entity_type, entity_id, topic_id, title, body)| {
-            let snippet = if let Some(pos) = body.to_lowercase().find(&needle) {
-                let start = pos.saturating_sub(40);
-                let end = (pos + 80).min(body.len());
-                format!(
-                    "{}{}{}",
-                    if start > 0 { "..." } else { "" },
-                    body[start..end].trim(),
-                    if end < body.len() { "..." } else { "" }
-                )
-            } else {
-                body.chars().take(100).collect()
-            };
+            let snippet = extract_snippet(&body, needle);
             SearchHitDto {
                 entity_type,
                 entity_id,
@@ -516,4 +583,99 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
         })
         .collect();
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_exam_date_is_strict_and_ist_morning() {
+        // 2027-02-07 04:00:00 UTC == 09:30:00 IST
+        let ms = parse_exam_date_ms("2027-02-07").unwrap();
+        let dt = chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        assert_eq!(
+            dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2027-02-07 04:00:00"
+        );
+        for bad in [
+            "",
+            "2027-2-7",
+            " 2027-02-07",
+            "2027-02-07 ",
+            "2027/02/07",
+            "2027-13-01",
+            "2027-02-30",
+        ] {
+            assert!(
+                parse_exam_date_ms(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_confidence_and_error_tag_validate_exact_strings() {
+        assert_eq!(parse_confidence("SURE").unwrap(), ConfidenceLevel::Sure);
+        assert_eq!(parse_confidence("FIFTY").unwrap(), ConfidenceLevel::Fifty);
+        assert_eq!(parse_confidence("GUESS").unwrap(), ConfidenceLevel::Guess);
+        for bad in ["", "sure", "MAYBE", "SURE "] {
+            assert!(parse_confidence(bad).is_err(), "bad confidence {bad:?}");
+        }
+
+        for (raw, expected) in [
+            ("CONCEPT_GAP", ErrorCategory::ConceptGap),
+            ("FORGOT_FORMULA", ErrorCategory::ForgotFormula),
+            ("SILLY_CALC", ErrorCategory::SillyCalc),
+            ("MISREAD", ErrorCategory::Misread),
+            ("MSQ_PARTIAL", ErrorCategory::MsqPartial),
+            ("TIME_PRESSURE", ErrorCategory::TimePressure),
+        ] {
+            assert_eq!(parse_error_tag(raw).unwrap(), expected);
+        }
+        for bad in ["", "concept_gap", "CONCEPT_GAP\"", "UNKNOWN"] {
+            assert!(parse_error_tag(bad).is_err(), "bad error_tag {bad:?}");
+        }
+    }
+
+    #[test]
+    fn sanitize_fts5_query_handles_keywords_quotes_and_punctuation() {
+        assert_eq!(sanitize_fts5_query(""), "");
+        assert_eq!(sanitize_fts5_query("   \"\"  "), "");
+        assert_eq!(
+            sanitize_fts5_query("cache memory"),
+            "\"cache\"* \"memory\"*"
+        );
+        assert_eq!(
+            sanitize_fts5_query("OR \"C++\" a:b"),
+            "\"OR\"* \"C++\"* \"a:b\"*"
+        );
+    }
+
+    #[test]
+    fn extract_snippet_never_panics_on_multibyte_utf8() {
+        assert_eq!(extract_snippet("", "cache"), "");
+        assert_eq!(
+            extract_snippet("plain ascii text", "ascii"),
+            "plain ascii text"
+        );
+
+        // Place 3-byte '→' and 2-byte '≥' right across the -40 / +80 boundaries.
+        let prefix = "a".repeat(39) + "→";
+        let suffix = "b".repeat(73) + "≥" + &"c".repeat(20);
+        let body = format!("{prefix}cache{suffix}");
+        let snip = extract_snippet(&body, "cache");
+        assert!(snip.contains("cache"));
+        assert!(snip.is_char_boundary(snip.len()));
+
+        // Turkish dotted capital 'İ' expands from 2->3 UTF-8 bytes and 1->2 chars on lowercase.
+        let turkish = format!("{}cache{}", "İ".repeat(60), "αβγ".repeat(50));
+        let snip_tr = extract_snippet(&turkish, "cache");
+        assert!(snip_tr.contains("cache"));
+
+        // Non-matching multibyte fallback > 100 chars.
+        let long_mb = "Σλ→".repeat(60);
+        let fallback = extract_snippet(&long_mb, "notpresent");
+        assert_eq!(fallback.chars().count(), 100);
+    }
 }
