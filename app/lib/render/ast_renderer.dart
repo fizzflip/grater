@@ -289,11 +289,43 @@ class AstView extends StatelessWidget {
 Future<(String, Uint8List)> _defaultAssetLoader(String assetId) =>
     rust_api.getAssetBytes(assetId: assetId);
 
+/// Maximum number of decoded image asset futures retained in memory.
+const int kAstAssetCacheMaxEntries = 64;
+
 final Map<String, Future<(String, Uint8List)>> _assetCache = {};
+
+Future<(String, Uint8List)> _loadCachedAsset(
+  String assetId,
+  AstAssetLoader loader,
+) {
+  final existing = _assetCache.remove(assetId);
+  if (existing != null) {
+    // Re-insert at the end to keep least-recently-used ordering.
+    _assetCache[assetId] = existing;
+    return existing;
+  }
+  if (_assetCache.length >= kAstAssetCacheMaxEntries) {
+    _assetCache.remove(_assetCache.keys.first);
+  }
+  late final Future<(String, Uint8List)> created;
+  created = loader(assetId).catchError((Object err, StackTrace st) {
+    // Evict failed loads so transient errors can retry on next render.
+    if (identical(_assetCache[assetId], created)) {
+      _assetCache.remove(assetId);
+    }
+    Error.throwWithStackTrace(err, st);
+  });
+  _assetCache[assetId] = created;
+  return created;
+}
 
 /// Clears the in-memory decoded asset future cache (for widget tests).
 @visibleForTesting
 void clearAstAssetCache() => _assetCache.clear();
+
+/// Returns the current number of cached asset futures (for widget tests).
+@visibleForTesting
+int get astAssetCacheLength => _assetCache.length;
 
 class _CompressedAssetImage extends StatelessWidget {
   final String assetId;
@@ -308,13 +340,7 @@ class _CompressedAssetImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (assetId.isEmpty) return const SizedBox.shrink();
-    final future = _assetCache.putIfAbsent(assetId, () {
-      return loader(assetId).catchError((Object err, StackTrace st) {
-        // Evict failed loads so transient errors can retry on next render.
-        _assetCache.remove(assetId);
-        Error.throwWithStackTrace(err, st);
-      });
-    });
+    final future = _loadCachedAsset(assetId, loader);
     return FutureBuilder<(String, Uint8List)>(
       future: future,
       builder: (ctx, snap) {

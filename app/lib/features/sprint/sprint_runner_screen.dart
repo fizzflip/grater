@@ -20,7 +20,12 @@ const _errorTags = [
 
 class SprintRunnerScreen extends ConsumerStatefulWidget {
   final List<String> questionIds;
-  const SprintRunnerScreen({super.key, required this.questionIds});
+  final bool isActive;
+  const SprintRunnerScreen({
+    super.key,
+    required this.questionIds,
+    this.isActive = true,
+  });
 
   @override
   ConsumerState<SprintRunnerScreen> createState() => _SprintRunnerScreenState();
@@ -56,6 +61,12 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
     if (!listEquals(oldWidget.questionIds, widget.questionIds)) {
       _index = 0;
       _loadCurrent();
+    } else if (oldWidget.isActive != widget.isActive) {
+      if (widget.isActive) {
+        _resumeTimer();
+      } else {
+        _stopTimer();
+      }
     }
   }
 
@@ -66,14 +77,32 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
     super.dispose();
   }
 
-  void _startTimer() {
-    _stopTimer();
-    _watch
-      ..reset()
-      ..start();
+  void _startTickTimer() {
+    _tickTimer?.cancel();
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+  }
+
+  void _startTimer() {
+    _stopTimer();
+    _watch.reset();
+    if (widget.isActive) {
+      _watch.start();
+      _startTickTimer();
+    }
+  }
+
+  void _resumeTimer() {
+    if (_tickTimer == null &&
+        widget.isActive &&
+        _q != null &&
+        _verdict == null &&
+        !_submitting &&
+        _error == null) {
+      _watch.start();
+      _startTickTimer();
+    }
   }
 
   void _stopTimer() {
@@ -254,149 +283,170 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                 child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${q.topicId} · ${q.qType}'
-                            '${q.marks != null ? ' · ${q.marks}m' : ''}',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        Chip(label: Text(q.answerSource)),
-                      ],
-                    ),
-                    Text(
-                      q.sourceLabel,
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    const Divider(height: 20),
-                    AstView(
-                      astJson: q.promptAst,
-                      assetLoader: (id) => bridge.getAssetBytes(assetId: id),
-                    ),
-                    if (_verdict == null) ...[
-                      const SizedBox(height: 12),
-                      if (q.qType == 'MCQ')
-                        for (var i = 0; i < 4; i++)
-                          RadioListTile<int>(
-                            value: i,
-                            groupValue: _mcqSelected,
-                            title: Text(
-                              'Option ${String.fromCharCode(65 + i)}',
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${q.topicId} · ${q.qType}'
+                                    '${q.marks != null ? ' · ${q.marks}m' : ''}',
+                                    style:
+                                        Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                ),
+                                Chip(label: Text(q.answerSource)),
+                              ],
                             ),
-                            onChanged: _submitting
-                                ? null
-                                : (v) => setState(() {
-                                      _mcqSelected = v;
-                                      _error = null;
-                                    }),
-                          ),
-                      if (q.qType == 'MSQ')
-                        for (var i = 0; i < 4; i++)
-                          CheckboxListTile(
-                            value: ((_msqMask >> i) & 1) == 1,
-                            title: Text(
-                              'Option ${String.fromCharCode(65 + i)}',
+                            Text(
+                              q.sourceLabel,
+                              style: Theme.of(context).textTheme.labelMedium,
                             ),
-                            onChanged: _submitting
-                                ? null
-                                : (_) => setState(() {
-                                      _msqMask ^= (1 << i);
-                                      _error = null;
-                                    }),
-                          ),
-                      if (q.qType == 'NAT')
-                        TextField(
-                          controller: _natCtrl,
-                          enabled: !_submitting,
-                          onChanged: (_) => setState(() => _error = null),
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                            signed: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Numerical Answer (NAT)',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                    ],
-                    if (_verdict != null) ...[
-                      const SizedBox(height: 12),
-                      Card(
-                        color: _verdict!.isCorrect
-                            ? Colors.green.withValues(alpha: 0.12)
-                            : Colors.red.withValues(alpha: 0.12),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _verdict!.isSkipped
-                                    ? 'Skipped (0.0 marks)'
+                            const Divider(height: 20),
+                            AstView(
+                              astJson: q.promptAst,
+                              assetLoader: (id) =>
+                                  bridge.getAssetBytes(assetId: id),
+                            ),
+                            if (_verdict == null) ...[
+                              const SizedBox(height: 12),
+                              if (q.qType == 'MCQ')
+                                for (var i = 0; i < 4; i++)
+                                  RadioListTile<int>(
+                                    value: i,
+                                    groupValue: _mcqSelected,
+                                    title: Text(
+                                      'Option ${String.fromCharCode(65 + i)}',
+                                    ),
+                                    onChanged: _submitting
+                                        ? null
+                                        : (v) => setState(() {
+                                              _mcqSelected = v;
+                                              _error = null;
+                                            }),
+                                  ),
+                              if (q.qType == 'MSQ')
+                                for (var i = 0; i < 4; i++)
+                                  CheckboxListTile(
+                                    value: ((_msqMask >> i) & 1) == 1,
+                                    title: Text(
+                                      'Option ${String.fromCharCode(65 + i)}',
+                                    ),
+                                    onChanged: _submitting
+                                        ? null
+                                        : (_) => setState(() {
+                                              _msqMask ^= (1 << i);
+                                              _error = null;
+                                            }),
+                                  ),
+                              if (q.qType == 'NAT')
+                                TextField(
+                                  controller: _natCtrl,
+                                  enabled: !_submitting,
+                                  onChanged: (_) =>
+                                      setState(() => _error = null),
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                    signed: true,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Numerical Answer (NAT)',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                            ],
+                            if (_verdict != null) ...[
+                              const SizedBox(height: 12),
+                              Card(
+                                color: _verdict!.isSkipped
+                                    ? Colors.amber.withValues(alpha: 0.14)
                                     : _verdict!.isCorrect
-                                        ? 'Correct (+${_verdict!.scoreDelta.toStringAsFixed(2)}) · next in ${_verdict!.nextIntervalDays.toStringAsFixed(1)}d'
-                                        : 'Incorrect (${_verdict!.scoreDelta.toStringAsFixed(2)})'
-                                            '${_verdict!.falseMastery ? ' · FALSE MASTERY' : ''}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                                        ? Colors.green.withValues(alpha: 0.12)
+                                        : Colors.red.withValues(alpha: 0.12),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _verdict!.isSkipped
+                                            ? 'Skipped (0.0 marks)'
+                                            : _verdict!.isCorrect
+                                                ? 'Correct (+${_verdict!.scoreDelta.toStringAsFixed(2)}) · next in ${_verdict!.nextIntervalDays.toStringAsFixed(1)}d'
+                                                : 'Incorrect (${_verdict!.scoreDelta.toStringAsFixed(2)})'
+                                                    '${_verdict!.falseMastery ? ' · FALSE MASTERY' : ''}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      if (!_verdict!.isCorrect) ...[
+                                        const SizedBox(height: 8),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            for (final (code, label)
+                                                in _errorTags)
+                                              ChoiceChip(
+                                                label: Text(label),
+                                                selected: _taggedError == code,
+                                                onSelected: (_) =>
+                                                    _tagError(code),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                              if (!_verdict!.isCorrect) ...[
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final (code, label) in _errorTags)
-                                      ChoiceChip(
-                                        label: Text(label),
-                                        selected: _taggedError == code,
-                                        onSelected: (_) => _tagError(code),
-                                      ),
-                                  ],
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Solution',
+                                    style:
+                                        Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                  const Spacer(),
+                                  TextButton(
+                                    onPressed: () => setState(
+                                      () => _showSolution = !_showSolution,
+                                    ),
+                                    child: Text(
+                                      _showSolution ? 'Hide' : 'Show solution',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (_showSolution)
+                                AstView(
+                                  astJson: q.solutionAst,
+                                  assetLoader: (id) =>
+                                      bridge.getAssetBytes(assetId: id),
                                 ),
-                              ],
                             ],
-                          ),
+                            if (_error != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text(
+                                  'Error: $_error',
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Text(
-                            'Solution',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const Spacer(),
-                          TextButton(
-                            onPressed: () =>
-                                setState(() => _showSolution = !_showSolution),
-                            child: Text(
-                              _showSolution ? 'Hide' : 'Show solution',
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_showSolution)
-                        AstView(
-                          astJson: q.solutionAst,
-                          assetLoader: (id) =>
-                              bridge.getAssetBytes(assetId: id),
-                        ),
-                    ],
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          'Error: $_error',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
+                    ),
                   ],
                 ),
               ),
@@ -444,8 +494,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                             FilledButton.icon(
                               onPressed: _index + 1 < widget.questionIds.length
                                   ? _next
-                                  : null,
-                              icon: const Icon(Icons.arrow_forward),
+                                  : () => ref
+                                      .read(tabIndexProvider.notifier)
+                                      .state = 0,
+                              icon: Icon(
+                                _index + 1 < widget.questionIds.length
+                                    ? Icons.arrow_forward
+                                    : Icons.check,
+                              ),
                               label: Text(
                                 _index + 1 < widget.questionIds.length
                                     ? 'Next'

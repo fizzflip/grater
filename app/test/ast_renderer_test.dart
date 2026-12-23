@@ -154,4 +154,49 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'input: $raw');
     }
   });
+
+  testWidgets('asset cache stays bounded to kAstAssetCacheMaxEntries',
+      (tester) async {
+    final loaded = <String>[];
+    for (var i = 0; i < kAstAssetCacheMaxEntries + 5; i++) {
+      final id = 'asset_$i';
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(id),
+          home: Scaffold(
+            body: AstView(
+              astJson: '[{"t":"asset_image","asset_id":"$id","alt":"$id"}]',
+              assetLoader: (key) async {
+                loaded.add(key);
+                return ('image/png', kTestPngBytes);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(astAssetCacheLength, kAstAssetCacheMaxEntries);
+    expect(loaded.length, kAstAssetCacheMaxEntries + 5);
+
+    // Re-requesting the evicted oldest entry reloads it.
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('recheck_oldest'),
+        home: Scaffold(
+          body: AstView(
+            astJson: '[{"t":"asset_image","asset_id":"asset_0","alt":"0"}]',
+            assetLoader: (key) async {
+              loaded.add(key);
+              return ('image/png', kTestPngBytes);
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(loaded.last, 'asset_0');
+    expect(loaded.length, kAstAssetCacheMaxEntries + 6);
+    expect(astAssetCacheLength, kAstAssetCacheMaxEntries);
+  });
 }

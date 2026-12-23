@@ -25,6 +25,15 @@ Completed and committed. Exit checks (inside `devenv shell`):
 - `make lint` (rustfmt, clippy, taplo, ruff, yamllint, markdownlint; Dart on demand)
 - `lefthook validate`, `bash -n` on all shell scripts
 
+## Deferred T8/T9 follow-ups (from T7 runtime audit)
+
+Items intentionally deferred during the T7 live-app runtime audit so they are tracked for T8/T9:
+
+1. **Human-readable topic titles in UI (T8/T9):** expose `syllabus.yaml` topic titles through `content.topics` SQL/DTOs and regenerate FRB bindings so Today/Analytics show readable titles instead of raw IDs (e.g. `ga.verbal`).
+2. **Dark-mode framing around white-background WebP crops (T9):** add subtle rounded surface padding/border (without color inversion, so colored diagrams remain accurate).
+3. **Android native library packaging (T8):** wire `jniLibs` / `cargo-ndk` into `app/android/app/build.gradle.kts` and profile cold-start `content.db` streaming copy on low-RAM Android devices (instead of `rootBundle.load` buffering 140.5 MB in RAM).
+4. **Re-submit behavior on Previous (T9):** decide whether tapping Previous on an already-submitted question in `SprintRunnerScreen` should display the prior verdict read-only or continue allowing a fresh re-attempt.
+
 ## Rules
 
 - Do not start a task before its dependencies pass acceptance.

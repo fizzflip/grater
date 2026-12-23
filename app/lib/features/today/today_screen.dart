@@ -53,6 +53,13 @@ class TodayScreen extends ConsumerWidget {
     return '$daysLeft days to GATE CS';
   }
 
+  String _bucketLabel(rust_api.PlanBucketDto bucket) => switch (bucket) {
+        rust_api.PlanBucketDto.decayRescue => 'Decay rescue',
+        rust_api.PlanBucketDto.prereqRemediation => 'Prereq remediation',
+        rust_api.PlanBucketDto.roiFrontier => 'ROI frontier',
+        rust_api.PlanBucketDto.detox => 'Detox',
+      };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final budget = ref.watch(budgetMinsProvider);
@@ -78,10 +85,13 @@ class TodayScreen extends ConsumerWidget {
         data: (plan) {
           final questionIds = plan.items.map((i) => i.itemId).toList();
           final today = DateTime.now();
-          final todayMidnight = DateTime(today.year, today.month, today.day);
+          final todayUtc = DateTime.utc(today.year, today.month, today.day);
           final parsedExam =
               examIso == null ? null : DateTime.tryParse(examIso);
-          final daysLeft = parsedExam?.difference(todayMidnight).inDays;
+          final examUtc = parsedExam == null
+              ? null
+              : DateTime.utc(parsedExam.year, parsedExam.month, parsedExam.day);
+          final daysLeft = examUtc?.difference(todayUtc).inDays;
           final bucketCounts = <rust_api.PlanBucketDto, int>{};
           for (final item in plan.items) {
             bucketCounts[item.bucket] = (bucketCounts[item.bucket] ?? 0) + 1;
@@ -140,7 +150,9 @@ class TodayScreen extends ConsumerWidget {
                 runSpacing: 8,
                 children: [
                   for (final entry in bucketCounts.entries)
-                    Chip(label: Text('${entry.key.name}: ${entry.value}')),
+                    Chip(
+                      label: Text('${_bucketLabel(entry.key)}: ${entry.value}'),
+                    ),
                   Chip(label: Text('~${plan.totalEstMins}m')),
                 ],
               ),
@@ -168,7 +180,9 @@ class TodayScreen extends ConsumerWidget {
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.quiz_outlined, size: 20),
-                  title: Text('${item.topicId} · ${item.bucket.name}'),
+                  title: Text(
+                    '${item.topicId} · ${_bucketLabel(item.bucket)}',
+                  ),
                   subtitle: Text(item.rationale),
                   trailing: Text('${(item.estSecs / 60).ceil()}m'),
                 ),

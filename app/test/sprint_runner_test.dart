@@ -252,4 +252,58 @@ void main() {
     expect(find.text('Prompt for Q2'), findsOneWidget);
     expect(find.text('Prompt for Q1'), findsNothing);
   });
+
+  testWidgets('skipped card uses amber tint and Done returns to Today tab',
+      (tester) async {
+    final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const GraterApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container.read(sprintQueueProvider.notifier).state = ['Q1'];
+    container.read(tabIndexProvider.notifier).state = 1;
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+
+    final cardFinder = find.ancestor(
+      of: find.text('Skipped (0.0 marks)'),
+      matching: find.byType(Card),
+    );
+    final card = tester.widget<Card>(cardFinder);
+    expect(card.color, Colors.amber.withValues(alpha: 0.14));
+
+    final doneBtn = find.widgetWithText(FilledButton, 'Done');
+    expect(tester.widget<FilledButton>(doneBtn).onPressed, isNotNull);
+    await tester.tap(doneBtn);
+    await tester.pumpAndSettle();
+    expect(container.read(tabIndexProvider), 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('inactive Sprint tab stops periodic tick timer', (tester) async {
+    final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: const MaterialApp(
+          home: SprintRunnerScreen(questionIds: ['Q1'], isActive: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('00:00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

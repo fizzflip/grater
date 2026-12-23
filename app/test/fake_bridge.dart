@@ -29,6 +29,8 @@ class FakeGraterBridge implements GraterBridge {
     String confidenceStr,
   )? onSubmit;
   Future<void> Function(String attemptId, String errorTag)? onTagError;
+  Future<rust_api.DiagnosticDashboardDto> Function(int windowDays)?
+      onGetDiagnostics;
 
   int getDailyPlanCalls = 0;
   int? lastBudgetMins;
@@ -139,6 +141,7 @@ class FakeGraterBridge implements GraterBridge {
   }) async {
     getDiagnosticsCalls++;
     lastWindowDays = windowDays;
+    if (onGetDiagnostics != null) return onGetDiagnostics!(windowDays);
     return dashboard;
   }
 

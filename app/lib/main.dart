@@ -52,38 +52,99 @@ Future<void> _ensureContentDbExtracted(
   await prefs.setInt(_contentLenPrefKey, bundled.length);
 }
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  try {
-    await RustLib.init();
-
-    final supportDir = await getApplicationSupportDirectory();
-    await supportDir.create(recursive: true);
-    final userDb = File('${supportDir.path}/user_state.db');
-    final contentDb = File('${supportDir.path}/content.db');
-    final prefs = await SharedPreferences.getInstance();
-
-    await _ensureContentDbExtracted(contentDb, prefs);
-
-    var deviceId = prefs.getString('device_id');
-    if (deviceId == null || deviceId.isEmpty) {
-      deviceId = 'dev_${Platform.operatingSystem}_'
-          '${DateTime.now().microsecondsSinceEpoch}_'
-          '${Random().nextInt(1 << 30)}';
-      await prefs.setString('device_id', deviceId);
-    }
-
-    // Empty examDateIso = load persisted user pref (or no date if unset).
-    await rust_api.initEngine(
-      userDbPath: userDb.path,
-      contentDbPath: contentDb.path,
-      deviceId: deviceId,
-      examDateIso: '',
+ThemeData _graterTheme(Brightness brightness) => ThemeData(
+      colorSchemeSeed: Colors.indigo,
+      useMaterial3: true,
+      brightness: brightness,
     );
 
-    runApp(const ProviderScope(child: GraterApp()));
-  } catch (e) {
-    runApp(_StartupErrorApp(error: '$e'));
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const GraterBootstrapApp());
+}
+
+/// Immediately paints a Material shell so cold-start extraction of the bundled
+/// 135 MB content.db never leaves a blank black window before first frame.
+class GraterBootstrapApp extends StatefulWidget {
+  const GraterBootstrapApp({super.key});
+
+  @override
+  State<GraterBootstrapApp> createState() => _GraterBootstrapAppState();
+}
+
+class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
+  bool _ready = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    try {
+      await RustLib.init();
+
+      final supportDir = await getApplicationSupportDirectory();
+      await supportDir.create(recursive: true);
+      final userDb = File('${supportDir.path}/user_state.db');
+      final contentDb = File('${supportDir.path}/content.db');
+      final prefs = await SharedPreferences.getInstance();
+
+      await _ensureContentDbExtracted(contentDb, prefs);
+
+      var deviceId = prefs.getString('device_id');
+      if (deviceId == null || deviceId.isEmpty) {
+        deviceId = 'dev_${Platform.operatingSystem}_'
+            '${DateTime.now().microsecondsSinceEpoch}_'
+            '${Random().nextInt(1 << 30)}';
+        await prefs.setString('device_id', deviceId);
+      }
+
+      // Empty examDateIso = load persisted user pref (or no date if unset).
+      await rust_api.initEngine(
+        userDbPath: userDb.path,
+        contentDbPath: contentDb.path,
+        deviceId: deviceId,
+        examDateIso: '',
+      );
+
+      if (!mounted) return;
+      setState(() => _ready = true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready) {
+      return const ProviderScope(child: GraterApp());
+    }
+    if (_error != null) {
+      return _StartupErrorApp(error: _error!);
+    }
+    return MaterialApp(
+      title: 'grater · GATE CS 2027',
+      debugShowCheckedModeBanner: false,
+      theme: _graterTheme(Brightness.light),
+      darkTheme: _graterTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      home: const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Preparing offline question bank…'),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -96,12 +157,8 @@ class _StartupErrorApp extends StatelessWidget {
     return MaterialApp(
       title: 'grater · Startup Error',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      darkTheme: ThemeData(
-        colorSchemeSeed: Colors.indigo,
-        useMaterial3: true,
-        brightness: Brightness.dark,
-      ),
+      theme: _graterTheme(Brightness.light),
+      darkTheme: _graterTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: Scaffold(
         appBar: AppBar(title: const Text('grater · Startup Error')),
@@ -124,12 +181,8 @@ class GraterApp extends StatelessWidget {
     return MaterialApp(
       title: 'grater · GATE CS 2027',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      darkTheme: ThemeData(
-        colorSchemeSeed: Colors.indigo,
-        useMaterial3: true,
-        brightness: Brightness.dark,
-      ),
+      theme: _graterTheme(Brightness.light),
+      darkTheme: _graterTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: const AppShell(),
     );
@@ -150,6 +203,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     (Icons.insights, 'Analytics'),
   ];
 
+  // Preserves tab state (stopwatch, selected answers, sprint index, scroll)
+  // when resizing/rotating across the 900px NavigationRail/NavigationBar split.
+  final GlobalKey _stackKey = GlobalKey();
+
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.sizeOf(context).width >= 900;
@@ -157,9 +214,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     final queue = ref.watch(sprintQueueProvider);
     final pages = <Widget>[
       const TodayScreen(),
-      SprintRunnerScreen(questionIds: queue),
+      SprintRunnerScreen(questionIds: queue, isActive: tab == 1),
       const AnalyticsScreen(),
     ];
+    final stack = IndexedStack(key: _stackKey, index: tab, children: pages);
 
     return Scaffold(
       body: isWide
@@ -179,10 +237,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ],
                 ),
                 const VerticalDivider(width: 1),
-                Expanded(child: IndexedStack(index: tab, children: pages)),
+                Expanded(child: stack),
               ],
             )
-          : IndexedStack(index: tab, children: pages),
+          : stack,
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(

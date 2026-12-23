@@ -211,7 +211,48 @@ def docs_check() -> int:
     return 0
 
 
-def run(cmd: list[str], *, cwd: Path | None = None) -> int:
+def _copy_file_atomic(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dst)
+
+
+def _sync_app_assets() -> int:
+    """Keep app/assets/{content.db,pack_manifest.json} synced with out/."""
+    out_db = ROOT / "out" / "content.db"
+    out_manifest = ROOT / "out" / "pack_manifest.json"
+    app_assets = ROOT / "app" / "assets"
+    if not app_assets.is_dir():
+        return 0
+    if not out_db.is_file() or not out_manifest.is_file():
+        return 0
+
+    dst_db = app_assets / "content.db"
+    dst_manifest = app_assets / "pack_manifest.json"
+    manifest_bytes = out_manifest.read_bytes()
+    already_synced = (
+        dst_manifest.is_file()
+        and dst_manifest.read_bytes() == manifest_bytes
+        and dst_db.is_file()
+        and dst_db.stat().st_size == out_db.stat().st_size
+    )
+    if already_synced:
+        return 0
+
+    _copy_file_atomic(out_db, dst_db)
+    _copy_file_atomic(out_manifest, dst_manifest)
+    print("OK: synced out/{content.db,pack_manifest.json} -> app/assets/")
+    return 0
+
+
+def run(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    env_overrides: dict[str, str] | None = None,
+) -> int:
     exe = shutil.which(cmd[0])
     if exe is None:
         print(f"PREREQ MISSING: {cmd[0]} (see docs/05-DEVELOPMENT.md)")
@@ -223,6 +264,8 @@ def run(cmd: list[str], *, cwd: Path | None = None) -> int:
     env.setdefault("SCCACHE_BASEDIRS", str(ROOT))
     if shutil.which("sccache") is not None:
         env.setdefault("RUSTC_WRAPPER", "sccache")
+    if env_overrides:
+        env.update(env_overrides)
     print("$", " ".join(cmd))
     return subprocess.call(cmd, cwd=cwd or ROOT, env=env)
 
@@ -314,7 +357,7 @@ def main() -> int:
         )
         if rc != 0:
             return rc
-        return run(
+        rc = run(
             [
                 sys.executable,
                 "tools/check_content.py",
@@ -324,6 +367,9 @@ def main() -> int:
                 "content_repo",
             ]
         )
+        if rc != 0:
+            return rc
+        return _sync_app_assets()
     if args.command == "test":
         rc = run(["cargo", "test", "--workspace"])
         if rc != 0 or args.rust_only:
@@ -354,7 +400,27 @@ def main() -> int:
     if args.command == "clippy":
         return run(["cargo", "clippy", "--workspace", "--all-targets"])
     if args.command == "run-desktop":
-        return run(["flutter", "run", "-d", "linux"], cwd=ROOT / "app")
+        _sync_app_assets()
+        if (
+            not (ROOT / "app" / "assets" / "content.db").is_file()
+            or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
+        ):
+            print(
+                "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
+            )
+            return 1
+        rc = run(["bash", "tools/build_rust_ffi.sh", "debug", "linux"])
+        if rc != 0:
+            return rc
+        return run(
+            ["flutter", "run", "-d", "linux"],
+            cwd=ROOT / "app",
+            env_overrides={
+                "FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR": str(
+                    ROOT / "target" / "debug"
+                )
+            },
+        )
     if args.command == "apk":
         return run(["flutter", "build", "apk", "--release"], cwd=ROOT / "app")
     if args.command == "verify":

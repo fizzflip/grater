@@ -112,6 +112,22 @@ install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
    COMPONENT Runtime)
 
+# Install the Rust FFI shared library built by tools/build_rust_ffi.sh so
+# `flutter build linux` produces a self-contained runnable bundle.
+if(CMAKE_BUILD_TYPE MATCHES "Debug")
+  set(GATE_FFI_PROFILE "debug")
+else()
+  set(GATE_FFI_PROFILE "release")
+endif()
+set(GATE_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../target/${GATE_FFI_PROFILE}/libgate_ffi.so")
+if(NOT EXISTS "${GATE_FFI_LIB}")
+  message(FATAL_ERROR
+    "Missing ${GATE_FFI_LIB}. Build it first with: bash tools/build_rust_ffi.sh ${GATE_FFI_PROFILE} linux")
+endif()
+install(FILES "${GATE_FFI_LIB}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")

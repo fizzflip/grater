@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,6 +75,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Set your exam date'), findsOneWidget);
+    expect(find.text('ROI frontier: 1'), findsOneWidget);
+    expect(find.text('coa.cache_mem · ROI frontier'), findsOneWidget);
 
     // Budget switch triggers getDailyPlan(budgetMins: 90).
     await tester.tap(find.text('90m'));
@@ -186,11 +190,18 @@ void main() {
     await tester.tap(find.text('Analytics'));
     await tester.pumpAndSettle();
     expect(find.text('Diagnostics & ROI'), findsOneWidget);
-    expect(find.text('Detox: skipDiscipline'), findsOneWidget);
+    expect(find.text('Detox: Skip discipline'), findsOneWidget);
 
+    // Pinned 7d/14d/30d selector stays mounted while reloading diagnostics.
+    final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
+    bridge.onGetDiagnostics = (_) => reloadGate.future;
     await tester.tap(find.text('30d'));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(bridge.lastWindowDays, 30);
+    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    reloadGate.complete(bridge.dashboard);
+    await tester.pumpAndSettle();
 
     // Scroll down to bleed row and launch drill into Sprint.
     final bleedTile = find.text('coa.cache_mem');
