@@ -6,7 +6,7 @@ An offline-first, native **GATE 2027 CS** daily revision app. Personal project, 
 
 ## Status
 
-**T1 — domain & storage verified.** See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order. Current milestone: MVRL, ~9 working days at ~2h/day.
+**T5 complete** — Rust core (`gate_domain`, `gate_storage`, `gate_pack`, `gate_scheduler`, `gate_analytics`) and full offline `content.db` built and tested. Next: **T6** (`gate_ffi` + FRB codegen). See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order.
 
 ## Layout
 

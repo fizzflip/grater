@@ -12,34 +12,12 @@ use gate_scheduler::{
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::Instant;
 
-const DAY_MS: i64 = 86_400_000;
+use gate_domain::MS_PER_DAY_MS;
 
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(name: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("grater_t4_sim_{name}_{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use gate_test_support::TempDirGuard;
 
 struct XorShift64(u64);
 
@@ -303,7 +281,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     let mut eng = StorageEngine::open(&user, &content, "dev_t4".into()).unwrap();
     let fsrs = FSRS::default();
     let now = 1_766_000_000_000_i64;
-    let exam = now + 45 * DAY_MS;
+    let exam = now + 45 * MS_PER_DAY_MS;
 
     // 1. Guardrails: reject non-gradeable, deprecated, legacy, unknown, and mismatched responses.
     for bad_id in [
@@ -532,7 +510,7 @@ fn sim_47_day_exam_countdown() {
     let mut rng = XorShift64(0x2027_0207_CAFE_BABE);
 
     let start_ms = 1_766_361_600_000_i64; // arbitrary UTC day 0 (47 days to exam)
-    let exam_ms = start_ms + 47 * DAY_MS;
+    let exam_ms = start_ms + 47 * MS_PER_DAY_MS;
 
     let mut total_attempts = 0usize;
     let mut total_correct = 0usize;
@@ -544,7 +522,7 @@ fn sim_47_day_exam_countdown() {
     let mut plan_total_ms = 0.0f64;
 
     for day in 0..47i64 {
-        let now_ms = start_ms + day * DAY_MS;
+        let now_ms = start_ms + day * MS_PER_DAY_MS;
         let days_left = 47 - day;
         let t0 = Instant::now();
         let plan = build_daily_plan(&eng.conn, &fsrs, 60, now_ms, exam_ms).unwrap();
@@ -667,12 +645,14 @@ fn sim_47_day_exam_countdown() {
     assert!(bucket_counts.get("Detox").copied().unwrap_or(0) > 0);
 
     let pre = dump_user_state(&eng);
-    let plan_pre =
-        plan_signature(&build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - DAY_MS, exam_ms).unwrap());
+    let plan_pre = plan_signature(
+        &build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - MS_PER_DAY_MS, exam_ms).unwrap(),
+    );
     eng.replay_all_events().unwrap();
     let post = dump_user_state(&eng);
-    let plan_post =
-        plan_signature(&build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - DAY_MS, exam_ms).unwrap());
+    let plan_post = plan_signature(
+        &build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - MS_PER_DAY_MS, exam_ms).unwrap(),
+    );
     assert_eq!(pre, post);
     assert_eq!(plan_pre, plan_post);
 

@@ -39,6 +39,8 @@ Or in an interactive terminal with comma: `, devenv`, `, cargo`, `, flutter`.
 
 Optional remote sccache backend (S3 / GCS / Cachix) can be added later by setting `SCCACHE_BUCKET` — no code change needed. `cachix.enable = false` in `devenv.nix` so no account is required.
 
+**Disk budget:** `target/` ~2.5 GB, `.sccache/` ~0.7 GB, `out/content.db` ~135 MB, `gate-pyq/` ~287 MB (read-only fixture). Use `make cache-stats` to inspect; `make clean-cache` (sccache + test temp), `make clean-out` (`out/content.db`), or `make clean` (all build artifacts). **None of these touch `gate-pyq/` or `content_repo/`.**
+
 ## Linters and formatters (`scripts/lint.sh`, `scripts/fmt.sh`)
 
 | Language | Check | Auto-fix |

@@ -9,6 +9,7 @@
 
 use gate_domain::{
     AnswerSpec, ConfidenceLevel, QuestionType, SyncEventPayload, is_mta, parse_official_answer,
+    split_question_md,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use rusqlite::{Connection, params};
@@ -17,25 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("grater_t2_{name}_{}", ulid::Ulid::new()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use gate_test_support::TempDirGuard;
 
 struct SyllabusNode {
     id: String,
@@ -120,11 +103,6 @@ fn parse_syllabus_yaml(path: &Path) -> Vec<SyllabusNode> {
         }
     }
     nodes
-}
-
-fn parse_md_bodies(md: &str) -> (&str, &str) {
-    let (_, after_fm) = md.split_once("\n---\n\n### Prompt\n\n").unwrap();
-    after_fm.split_once("\n\n### Solution\n\n").unwrap()
 }
 
 fn load_manifest() -> (PathBuf, Value) {
@@ -300,7 +278,7 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
                 .join("content_repo")
                 .join(q["md_path"].as_str().unwrap());
             let md = std::fs::read_to_string(&md_path).unwrap();
-            let (prompt, solution) = parse_md_bodies(&md);
+            let (prompt, solution) = split_question_md(&md).unwrap();
 
             for sha in q["crops"].as_array().unwrap() {
                 total_ref_bytes += assets_obj[sha.as_str().unwrap()]["bytes"].as_u64().unwrap();

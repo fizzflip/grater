@@ -7,6 +7,7 @@ members = [
   "crates/gate_scheduler",
   "crates/gate_analytics",
   "crates/gate_ffi",
+  "crates/gate_test_support",
 ]
 
 [workspace.package]

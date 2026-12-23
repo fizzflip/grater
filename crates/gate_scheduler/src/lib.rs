@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-const MS_PER_DAY: f64 = 86_400_000.0;
+use gate_domain::MS_PER_DAY_MS;
 
 // ---------- Public API types ----------
 
@@ -226,12 +226,12 @@ pub fn evaluate_and_schedule(
                 stability_fast: sf as f32,
                 difficulty: d as f32,
             }),
-            ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY as f32),
+            ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY_MS as f32),
         ),
         None => (None, 0.0),
     };
 
-    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY).floor() as i64;
+    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
     let desired_r = target_retention(days_to_exam);
     let next = fsrs.next_states_with_elapsed_days(prev_state, desired_r, elapsed_days_f32)?;
     let chosen = match fsrs_rating {
@@ -257,7 +257,7 @@ pub fn evaluate_and_schedule(
         let cap = ((days_to_exam as f32) * 0.4).floor().max(1.0);
         interval_days = interval_days.min(cap);
     }
-    let next_due_ms = now_ms + (f64::from(interval_days) * MS_PER_DAY).round() as i64;
+    let next_due_ms = now_ms + (f64::from(interval_days) * MS_PER_DAY_MS as f64).round() as i64;
     let attempt_id = ulid::Ulid::new().to_string();
 
     let payload = SyncEventPayload::Attempt {
@@ -316,7 +316,7 @@ pub fn build_daily_plan(
     exam_ms: i64,
 ) -> Result<DailyPlan> {
     let budget_secs = budget_mins.max(10) * 60;
-    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY).floor() as i64;
+    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
     let desired_r = target_retention(days_to_exam);
     let mut items: Vec<PlannedItem> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -340,7 +340,7 @@ pub fn build_daily_plan(
              WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND f.due_at_ms <= ?1
              ORDER BY f.item_id ASC",
         )?;
-        let rows = stmt.query_map(params![now_ms + 43_200_000], |r| {
+        let rows = stmt.query_map(params![now_ms + MS_PER_DAY_MS / 2], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -356,7 +356,7 @@ pub fn build_daily_plan(
         let mut candidates: Vec<(f32, PlannedItem)> = Vec::new();
         for row in rows {
             let (id, topic_id, est, weight, s, sf, d, last_ms, fm) = row?;
-            let elapsed = ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY as f32);
+            let elapsed = ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY_MS as f32);
             let retr = fsrs.current_retrievability(
                 MemoryState {
                     stability: s,
@@ -560,9 +560,15 @@ pub fn build_daily_plan(
     }
 
     // Bucket 3 (remainder): ROI frontier, deterministic ordering.
-    let since_30d = now_ms - 30 * 86_400_000;
+    let since_30d = now_ms - 30 * MS_PER_DAY_MS;
     let b3_cap = budget_secs.saturating_sub(total_used);
     {
+        let mut q_stmt = conn.prepare(
+            "SELECT q.id, q.expected_secs FROM content.questions q
+             LEFT JOIN fsrs_states f ON f.item_id = q.id
+             WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
+             ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 3",
+        )?;
         let mut roi_stmt = conn.prepare(
             "SELECT t.id, t.cs_weight, t.est_study_mins,
                     COALESCE(AVG(CASE WHEN a.fsrs_rating = 1 THEN 0.0 ELSE a.is_correct END), 0.0) AS mastery
@@ -588,12 +594,6 @@ pub fn build_daily_plan(
             if used.b3 >= b3_cap {
                 break;
             }
-            let mut q_stmt = conn.prepare(
-                "SELECT q.id, q.expected_secs FROM content.questions q
-                 LEFT JOIN fsrs_states f ON f.item_id = q.id
-                 WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
-                 ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 3",
-            )?;
             let roi = if est_mins > 0.0 {
                 (weight * (1.0 - mastery)) / (est_mins / 60.0)
             } else {
@@ -642,24 +642,8 @@ mod tests {
     use super::*;
     use gate_domain::ErrorCategory;
     use gate_storage::StorageEngine;
-    use std::path::{Path, PathBuf};
-
-    struct TempDirGuard(PathBuf);
-    impl TempDirGuard {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("grater_t4_{name}_{}", ulid::Ulid::new()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use gate_test_support::TempDirGuard;
+    use std::path::Path;
 
     fn fixture_engine(name: &str, content_db: &Path) -> (StorageEngine, TempDirGuard) {
         let dir = TempDirGuard::new(name);

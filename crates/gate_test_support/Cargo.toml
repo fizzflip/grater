@@ -1,0 +1,8 @@
+[package]
+name = "gate_test_support"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+ulid = { workspace = true }

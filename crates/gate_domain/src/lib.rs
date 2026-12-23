@@ -2,8 +2,27 @@
 //!
 //! No enum or struct ends in `Kind` (flutter_rust_bridge v2 codegen collision).
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+/// Milliseconds in one UTC day; shared by scheduler, analytics and simulations.
+pub const MS_PER_DAY_MS: i64 = 86_400_000;
+
+/// Splits a generated question Markdown file into trimmed `### Prompt` and
+/// `### Solution` bodies (tolerant of section ordering and CRLF-free LF text).
+pub fn split_question_md(raw: &str) -> Result<(&str, &str)> {
+    let body = raw
+        .strip_prefix("---\n")
+        .and_then(|s| s.find("\n---\n").map(|i| &s[i + 5..]))
+        .context("question Markdown missing YAML frontmatter")?;
+    let p_start = body.find("### Prompt\n").context("missing ### Prompt")? + "### Prompt\n".len();
+    let rel = body[p_start..]
+        .find("### Solution\n")
+        .context("missing ### Solution")?;
+    let p_end = p_start + rel;
+    let s_start = p_end + "### Solution\n".len();
+    Ok((body[p_start..p_end].trim(), body[s_start..].trim()))
+}
 
 // ---------- Syllabus DAG ----------
 

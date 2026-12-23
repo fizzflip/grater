@@ -10,28 +10,10 @@ use gate_domain::{
 use gate_storage::StorageEngine;
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
-struct TempDirGuard(PathBuf);
-
-impl TempDirGuard {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("grater_sim_{name}_{}", ulid::Ulid::new()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use gate_test_support::TempDirGuard;
 
 struct XorShift64(u64);
 

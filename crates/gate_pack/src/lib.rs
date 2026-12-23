@@ -6,7 +6,9 @@
 //! are read, never modified.
 
 use anyhow::{Context, Result, bail};
-use gate_domain::{AnswerSpec, AstBlock, InlineNode, SyllabusFile, parse_official_answer};
+use gate_domain::{
+    AnswerSpec, AstBlock, InlineNode, SyllabusFile, parse_official_answer, split_question_md,
+};
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use petgraph::algo::toposort;
 use petgraph::graph::DiGraph;
@@ -165,20 +167,6 @@ fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f64)> {
 }
 
 /// Splits a generated question Markdown file into `### Prompt` and `### Solution`.
-fn split_question_md(raw: &str) -> Result<(&str, &str)> {
-    let body = raw
-        .strip_prefix("---\n")
-        .and_then(|s| s.find("\n---\n").map(|i| &s[i + 5..]))
-        .context("question Markdown missing YAML frontmatter")?;
-    let p_start = body.find("### Prompt\n").context("missing ### Prompt")? + "### Prompt\n".len();
-    let rel = body[p_start..]
-        .find("### Solution\n")
-        .context("missing ### Solution")?;
-    let p_end = p_start + rel;
-    let s_start = p_end + "### Solution\n".len();
-    Ok((body[p_start..p_end].trim(), body[s_start..].trim()))
-}
-
 #[derive(Default)]
 struct TableState {
     headers: Vec<Vec<InlineNode>>,

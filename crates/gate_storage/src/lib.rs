@@ -291,26 +291,7 @@ impl StorageEngine {
 mod tests {
     use super::*;
     use gate_domain::{AnswerTier, ErrorCategory, MemoryStateSnapshot, QuestionType};
-
-    struct TempDirGuard(std::path::PathBuf);
-
-    impl TempDirGuard {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("grater_t1_{name}_{}", ulid::Ulid::new()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use gate_test_support::TempDirGuard;
 
     fn temp_engine(name: &str, device_id: &str) -> (StorageEngine, TempDirGuard) {
         let dir = TempDirGuard::new(name);

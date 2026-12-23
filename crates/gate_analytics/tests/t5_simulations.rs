@@ -13,27 +13,12 @@ use gate_scheduler::{PlanBucket, UserResponse, build_daily_plan, evaluate_and_sc
 use gate_storage::StorageEngine;
 use rusqlite::params;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
-const MS_PER_DAY: i64 = 86_400_000;
+use gate_domain::MS_PER_DAY_MS;
 
-struct TempDirGuard(PathBuf);
-impl TempDirGuard {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("grater_t5_sim_{name}_{}", ulid::Ulid::new()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use gate_test_support::TempDirGuard;
 
 #[derive(Clone)]
 struct QRow {
@@ -255,10 +240,10 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
     let mut eng = StorageEngine::open(&user, &content, "sim_dev".into()).unwrap();
     let fsrs = FSRS::default();
     let base = 1_766_000_000_000i64;
-    let exam = base + 47 * MS_PER_DAY;
+    let exam = base + 47 * MS_PER_DAY_MS;
 
     // 1. Fresh state: query_roi matches scheduler Bucket 3 top topic.
-    let roi0 = query_roi(&eng.conn, base - 30 * MS_PER_DAY, 10).unwrap();
+    let roi0 = query_roi(&eng.conn, base - 30 * MS_PER_DAY_MS, 10).unwrap();
     assert_eq!(
         roi0.iter().map(|r| r.topic_id.as_str()).collect::<Vec<_>>(),
         vec!["t.high", "t.mid", "t.low"]
@@ -302,7 +287,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         assert_eq!(v.fsrs_rating, 1);
         eng.record_event(ts, &p).unwrap();
     }
-    let roi_after_guess = query_roi(&eng.conn, ts - 30 * MS_PER_DAY, 10).unwrap();
+    let roi_after_guess = query_roi(&eng.conn, ts - 30 * MS_PER_DAY_MS, 10).unwrap();
     assert_eq!(roi_after_guess[0].topic_id, "t.high");
     assert_eq!(roi_after_guess[0].mastery, 0.0);
     assert_eq!(roi_after_guess[0].roi_marks_per_hr, 6.0);
@@ -347,7 +332,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         assert!(v.fsrs_rating >= 3);
         eng.record_event(ts, &p).unwrap();
     }
-    let roi_after_sure = query_roi(&eng.conn, ts - 30 * MS_PER_DAY, 10).unwrap();
+    let roi_after_sure = query_roi(&eng.conn, ts - 30 * MS_PER_DAY_MS, 10).unwrap();
     assert_eq!(roi_after_sure[0].topic_id, "t.mid");
     assert_eq!(roi_after_sure[1].topic_id, "t.high");
     assert_eq!(roi_after_sure[1].mastery, 0.5);
@@ -391,12 +376,14 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY).unwrap().0,
+        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
+            .unwrap()
+            .0,
         DetoxPrescription::SkipDiscipline
     );
 
     // Advance 8 days -> bleed ages out, MSQ failures trigger MsqDeconstructor.
-    ts += 8 * MS_PER_DAY;
+    ts += 8 * MS_PER_DAY_MS;
     for _ in 0..4 {
         ts += 60_000;
         let (_, p) = evaluate_and_schedule(
@@ -414,12 +401,14 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY).unwrap().0,
+        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
+            .unwrap()
+            .0,
         DetoxPrescription::MsqDeconstructor
     );
 
     // Advance 8 days -> MSQ ages out, 5 NAT misses with 2 SILLY_CALC (40%) trigger CalcSprint.
-    ts += 8 * MS_PER_DAY;
+    ts += 8 * MS_PER_DAY_MS;
     for i in 0..5 {
         ts += 60_000;
         let (v, p) = evaluate_and_schedule(
@@ -448,14 +437,18 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         }
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY).unwrap().0,
+        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
+            .unwrap()
+            .0,
         DetoxPrescription::CalcSprint
     );
 
     // Advance 8 days -> everything ages out -> SpeedLadder fallback.
-    ts += 8 * MS_PER_DAY;
+    ts += 8 * MS_PER_DAY_MS;
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY).unwrap().0,
+        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
+            .unwrap()
+            .0,
         DetoxPrescription::SpeedLadder
     );
 }
@@ -506,7 +499,7 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
     };
 
     let base_ms = 1_766_000_000_000i64;
-    let exam_ms = base_ms + 47 * MS_PER_DAY;
+    let exam_ms = base_ms + 47 * MS_PER_DAY_MS;
     let mut log: Vec<LoggedAttempt> = Vec::new();
     let mut seen_phases = Vec::new();
     let mut timings_ms = Vec::new();
@@ -515,7 +508,7 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
 
     for day_idx in 0..47i64 {
         let days_to_exam = 47 - day_idx;
-        let mut now_ms = base_ms + day_idx * MS_PER_DAY;
+        let mut now_ms = base_ms + day_idx * MS_PER_DAY_MS;
 
         // 4 distinct behavior phases so every DetoxPrescription triggers cleanly.
         let batch: Vec<(
@@ -666,7 +659,7 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
         );
 
         // Ground-truth parity for 14-day window.
-        let since_14d = now_ms - 14 * MS_PER_DAY;
+        let since_14d = now_ms - 14 * MS_PER_DAY_MS;
         let mut expected_bleed: BTreeMap<String, (u32, f64, u32)> = BTreeMap::new();
         let mut expected_cal: BTreeMap<&'static str, (u32, u32)> = BTreeMap::new();
         for a in log.iter().filter(|a| a.ts >= since_14d && !a.is_skipped) {
@@ -773,7 +766,7 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
     assert_eq!(dash_before, dash_after);
     assert_eq!(plan_before, plan_after);
 
-    let quads_final = query_quadrants(&eng.conn, final_now_ms - 14 * MS_PER_DAY).unwrap();
+    let quads_final = query_quadrants(&eng.conn, final_now_ms - 14 * MS_PER_DAY_MS).unwrap();
     let avg_ms = timings_ms.iter().sum::<f64>() / timings_ms.len() as f64;
     let max_ms = timings_ms.iter().copied().fold(0.0_f64, f64::max);
     println!(

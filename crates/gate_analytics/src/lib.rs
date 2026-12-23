@@ -7,7 +7,7 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-const MS_PER_DAY: i64 = 86_400_000;
+use gate_domain::MS_PER_DAY_MS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BleedRow {
@@ -262,9 +262,9 @@ pub fn build_dashboard(
     now_ms: i64,
     window_days: u32,
 ) -> Result<DiagnosticDashboard> {
-    let since_ms = now_ms.saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY));
-    let since_7d_ms = now_ms.saturating_sub(7 * MS_PER_DAY);
-    let since_30d_ms = now_ms.saturating_sub(30 * MS_PER_DAY);
+    let since_ms = now_ms.saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
+    let since_7d_ms = now_ms.saturating_sub(7 * MS_PER_DAY_MS);
+    let since_30d_ms = now_ms.saturating_sub(30 * MS_PER_DAY_MS);
     let (recommended_detox, detox_reason) = recommend_detox(conn, since_7d_ms)?;
     Ok(DiagnosticDashboard {
         bleed: query_bleed(conn, since_ms)?,
@@ -280,24 +280,7 @@ pub fn build_dashboard(
 mod tests {
     use super::*;
     use gate_storage::StorageEngine;
-    use std::path::{Path, PathBuf};
-
-    struct TempDirGuard(PathBuf);
-    impl TempDirGuard {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("grater_t5_{name}_{}", ulid::Ulid::new()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use gate_test_support::TempDirGuard;
 
     fn fixture_db(name: &str) -> (StorageEngine, TempDirGuard) {
         let dir = TempDirGuard::new(name);
@@ -397,7 +380,7 @@ mod tests {
         let (engine, _dir) = fixture_db("diagnostics");
         let conn = &engine.conn;
         let now = 1_766_000_000_000;
-        let since = now - 14 * MS_PER_DAY;
+        let since = now - 14 * MS_PER_DAY_MS;
 
         // 2 wrong MCQ guesses on coa (-2/3 each) + 1 correct + 3 fast-wrong os
         insert_attempt(
@@ -474,13 +457,13 @@ mod tests {
         let ga_quad = quads.iter().find(|r| r.topic_id == "ga.quant").unwrap();
         assert_eq!(ga_quad.quadrant, "FAST_RIGHT");
 
-        let roi = query_roi(conn, now - 30 * MS_PER_DAY, 10).unwrap();
+        let roi = query_roi(conn, now - 30 * MS_PER_DAY_MS, 10).unwrap();
         assert_eq!(roi.len(), 3, "deprecated topic excluded");
         // os.scheduling has mastery 0 and 1.5m/40min -> ROI 2.25 > coa's 2.0
         assert_eq!(roi[0].topic_id, "os.scheduling");
 
         assert_eq!(
-            recommend_detox(conn, now - 7 * MS_PER_DAY).unwrap().0,
+            recommend_detox(conn, now - 7 * MS_PER_DAY_MS).unwrap().0,
             DetoxPrescription::SkipDiscipline
         );
 
@@ -492,7 +475,9 @@ mod tests {
             );
         }
         assert_eq!(
-            recommend_detox(&e2.conn, now - 7 * MS_PER_DAY).unwrap().0,
+            recommend_detox(&e2.conn, now - 7 * MS_PER_DAY_MS)
+                .unwrap()
+                .0,
             DetoxPrescription::MsqDeconstructor
         );
 
@@ -512,14 +497,18 @@ mod tests {
             );
         }
         assert_eq!(
-            recommend_detox(&e3.conn, now - 7 * MS_PER_DAY).unwrap().0,
+            recommend_detox(&e3.conn, now - 7 * MS_PER_DAY_MS)
+                .unwrap()
+                .0,
             DetoxPrescription::CalcSprint
         );
 
         // Empty window -> SpeedLadder
         let (e4, _d4) = fixture_db("speed_detox");
         assert_eq!(
-            recommend_detox(&e4.conn, now - 7 * MS_PER_DAY).unwrap().0,
+            recommend_detox(&e4.conn, now - 7 * MS_PER_DAY_MS)
+                .unwrap()
+                .0,
             DetoxPrescription::SpeedLadder
         );
     }
@@ -529,9 +518,9 @@ mod tests {
         let (engine, _dir) = fixture_db("windows_and_skipped");
         let conn = &engine.conn;
         let now = 1_766_000_000_000;
-        let since_7d = now - 7 * MS_PER_DAY;
-        let since_14d = now - 14 * MS_PER_DAY;
-        let since_30d = now - 30 * MS_PER_DAY;
+        let since_7d = now - 7 * MS_PER_DAY_MS;
+        let since_14d = now - 14 * MS_PER_DAY_MS;
+        let since_30d = now - 30 * MS_PER_DAY_MS;
 
         // Just before 7d cutoff: included in 14d dashboard bleed/quad/cal and 30d ROI, excluded from 7d detox.
         for _ in 0..3 {
@@ -751,7 +740,7 @@ mod tests {
             );
         }
 
-        let bleed = query_bleed(conn, now - MS_PER_DAY).unwrap();
+        let bleed = query_bleed(conn, now - MS_PER_DAY_MS).unwrap();
         assert_eq!(bleed.len(), 2);
         assert_eq!(bleed[0].topic_id, "coa.cache_mem");
         assert_eq!(bleed[0].marks_bled, 0.67);
@@ -762,7 +751,7 @@ mod tests {
         assert_eq!(bleed[1].neg_mistakes, 2);
         assert_eq!(bleed[1].reckless_guesses, 1);
 
-        let quads = query_quadrants(conn, now - MS_PER_DAY).unwrap();
+        let quads = query_quadrants(conn, now - MS_PER_DAY_MS).unwrap();
         let coa = quads
             .iter()
             .find(|r| r.topic_id == "coa.cache_mem")
@@ -796,7 +785,7 @@ mod tests {
             );
         }
         assert!(
-            query_quadrants(&e2.conn, now - MS_PER_DAY)
+            query_quadrants(&e2.conn, now - MS_PER_DAY_MS)
                 .unwrap()
                 .is_empty()
         );
@@ -816,13 +805,13 @@ mod tests {
                 attempted_at_ms: now,
             },
         );
-        let q2 = query_quadrants(&e2.conn, now - MS_PER_DAY).unwrap();
+        let q2 = query_quadrants(&e2.conn, now - MS_PER_DAY_MS).unwrap();
         assert_eq!(q2.len(), 1);
         assert_eq!(q2[0].speed_ratio, 1.0);
         assert_eq!(q2[0].quadrant, "FAST_RIGHT");
 
         // Calibration rows sorted alphabetically: FIFTY, GUESS, SURE.
-        let cal = query_calibration(conn, now - MS_PER_DAY).unwrap();
+        let cal = query_calibration(conn, now - MS_PER_DAY_MS).unwrap();
         let keys: Vec<&str> = cal.iter().map(|r| r.confidence.as_str()).collect();
         assert_eq!(keys, vec!["FIFTY", "GUESS", "SURE"]);
         assert_eq!(cal[0].false_mastery_hits, 0);
@@ -872,7 +861,7 @@ mod tests {
             );
         }
 
-        let roi_all = query_roi(&engine.conn, now - 30 * MS_PER_DAY, 100).unwrap();
+        let roi_all = query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 100).unwrap();
         let ids: Vec<&str> = roi_all.iter().map(|r| r.topic_id.as_str()).collect();
         // Both t.z and t.a round to 1.000, but unrounded t.z (1.0004) > t.a (1.0001).
         assert_eq!(ids, vec!["t.lucky", "t.z", "t.a", "t.zero_mins"]);
@@ -883,12 +872,12 @@ mod tests {
         assert_eq!(roi_all[3].roi_marks_per_hr, 0.0);
 
         assert!(
-            query_roi(&engine.conn, now - 30 * MS_PER_DAY, 0)
+            query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 0)
                 .unwrap()
                 .is_empty()
         );
         assert_eq!(
-            query_roi(&engine.conn, now - 30 * MS_PER_DAY, 2)
+            query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 2)
                 .unwrap()
                 .len(),
             2
@@ -911,7 +900,7 @@ mod tests {
                 attempted_at_ms: now,
             },
         );
-        let roi_after = query_roi(&engine.conn, now - 30 * MS_PER_DAY, 1).unwrap();
+        let roi_after = query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 1).unwrap();
         assert_eq!(roi_after[0].mastery, 0.25);
         assert_eq!(roi_after[0].roi_marks_per_hr, 3.0);
     }
@@ -919,7 +908,7 @@ mod tests {
     #[test]
     fn detox_priority_thresholds_and_serde() {
         let now = 1_766_000_000_000;
-        let since = now - 7 * MS_PER_DAY;
+        let since = now - 7 * MS_PER_DAY_MS;
 
         // Priority: SkipDiscipline beats MsqDeconstructor + CalcSprint.
         let (e1, _d1) = fixture_db("detox_prio");
