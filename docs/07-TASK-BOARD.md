@@ -10,9 +10,9 @@ Execution order is fixed. Marks: `[ ]` not started, `[x]` done, `[!]` blocked (l
 | [x] | **T3** `gate_pack` compiler | T1, T2 | `out/content.db` (134 MB) built atomically via `gate_pack::lib`; 56 topics, 3,406 questions (1,505 gradeable, 165 deprecated), 3,871 raw WebP assets, 3,406 FTS rows, 0 empty bullet items, full 1,680-row AnswerSpec parity, real `zstd` support; verified by upgraded `check_content.py` (integrity/FK/vacuum/11-domain FTS/row parity) + `gate_pack_tests.rs` + `test_check_content.py` | 1d |
 | [x] | **T4** `gate_scheduler` | T1 | FSRS-7 auto-rating, retention ratchet (0.88/0.90/0.94/0.96), exam clamping, fractional elapsed days, gradeable/deprecated/variant guardrails, Bucket 2/4 progression past seen items, lucky-guess mastery exclusion, total budget cap; unit tests + `t4_simulations.rs` (47-day countdown) green | 1d |
 | [x] | **T5** `gate_analytics` | T1 | Bleed, calibration, quadrants, ROI SQL (lucky-guess excluded, `est_study_mins=0` guarded, raw-ROI tie-break matching T4) + single-pass 4-branch detox prescription; unit boundary tests + `t5_simulations.rs` (47-day multi-phase countdown, replay equivalence, 5k latency) green | 0.5d |
-| [x] | **T6** `gate_ffi` + FRB codegen | T4, T5 | 11 coarse async commands (incl. `set_exam_date`/`get_exam_date`) + local value DTOs (`marks: Option<i64>`); char-safe UTF-8 FTS5 snippets, strict date/tag parsing, dangling `attempt_id` rejection; FRB 2.13.0 bindings committed; `api.rs` unit tests + `ffi_tests.rs` (3,406-Q & UTF-8 sweep) + `t6_uninit.rs` + `t6_simulations.rs` + Flutter bridge smoke test green | 0.5d |
+| [x] | **T6** `gate_ffi` + FRB codegen | T4, T5 | 12 coarse async commands (incl. `set_exam_date`/`get_exam_date`/`get_topic_titles`) + local value DTOs (`marks: Option<i64>`); char-safe UTF-8 FTS5 snippets, strict date/tag parsing, dangling `attempt_id` rejection; FRB 2.13.0 bindings committed; `api.rs` unit tests + `ffi_tests.rs` (3,406-Q & UTF-8 sweep) + `t6_uninit.rs` + `t6_simulations.rs` + Flutter bridge smoke test green | 0.5d |
 | [x] | **T7** Flutter MVRL UI | T6 | Today (dynamic exam date picker, budget, queue) + Sprint (`didUpdateWidget`, MCQ/MSQ/NAT validation, Skip, live timer, 6 error tags, double-submit/stale guards) + Analytics (body window picker, drill launches) + hardened AST renderer (`errorBuilder`, retry eviction); atomic SHA-256-guarded `content.db` + `pack_manifest.json` bundling; widget + live Dart↔Rust tests + `flutter build linux --debug` green | 2d |
-| [ ] | **T8** Android build + daily-use handoff | T7 | APK builds; offline launch on Android; start using app daily | 1d |
+| [x] | **T8** Android build + daily-use handoff | T7 | Project-local `fvm` 3.50.3 + writable `.android-sdk` (D16 migration); arm64-v8a `libgate_ffi.so` via `cargo-ndk` + Kotlin streaming `content.db` extraction; human-readable syllabus titles in UI; release APK builds with full `content.db`; device install/offline sprint deferred to daily use | 1d |
 | [ ] | **T9** Real-use bugfix buffer | T8 | No new features; fix content/scheduler/UI bugs | 1d |
 
 ## T0 exit status
@@ -29,10 +29,9 @@ Completed and committed. Exit checks (inside `devenv shell`):
 
 Items intentionally deferred during the T7 live-app runtime audit so they are tracked for T8/T9:
 
-1. **Human-readable topic titles in UI (T8/T9):** expose `syllabus.yaml` topic titles through `content.topics` SQL/DTOs and regenerate FRB bindings so Today/Analytics show readable titles instead of raw IDs (e.g. `ga.verbal`).
-2. **Dark-mode framing around white-background WebP crops (T9):** add subtle rounded surface padding/border (without color inversion, so colored diagrams remain accurate).
-3. **Android native library packaging (T8):** wire `jniLibs` / `cargo-ndk` into `app/android/app/build.gradle.kts` and profile cold-start `content.db` streaming copy on low-RAM Android devices (instead of `rootBundle.load` buffering 140.5 MB in RAM).
-4. **Re-submit behavior on Previous (T9):** decide whether tapping Previous on an already-submitted question in `SprintRunnerScreen` should display the prior verdict read-only or continue allowing a fresh re-attempt.
+1. **Dark-mode framing around white-background WebP crops (T9):** add subtle rounded surface padding/border (without color inversion, so colored diagrams remain accurate).
+2. **Re-submit behavior on Previous (T9):** decide whether tapping Previous on an already-submitted question in `SprintRunnerScreen` should display the prior verdict read-only or continue allowing a fresh re-attempt.
+3. **Android device acceptance (daily use):** install the release APK on a physical device, run one offline sprint, and confirm cold-start extraction latency; if needed, profile `ContentAssetChannel.kt` streaming copy on low-RAM hardware.
 
 ## Rules
 

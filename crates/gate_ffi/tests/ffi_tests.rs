@@ -2,8 +2,8 @@
 
 use gate_ffi::api::{
     get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date, get_question_detail,
-    get_topic_question_ids, init_engine, search_offline, set_exam_date, submit_attempt,
-    tag_attempt_error,
+    get_topic_question_ids, get_topic_titles, init_engine, search_offline, set_exam_date,
+    submit_attempt, tag_attempt_error,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use gate_test_support::{TempDirGuard, repo_root};
@@ -480,4 +480,28 @@ async fn dynamic_exam_date_persists_across_reinit() {
     );
     // Relative +45 days always falls inside 22..=60 -> ratchet 0.90 (up from 0.88 when unset).
     assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.90);
+}
+
+#[tokio::test]
+async fn topic_titles_are_human_readable() {
+    let _guard = RUNTIME_TEST_LOCK.lock().await;
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    let content = root.join("out/content.db");
+    if !content.is_file() {
+        return;
+    }
+    let dir = TempDirGuard::new("ffi_topic_titles");
+    init_engine(
+        dir.path().join("user.db").to_string_lossy().into_owned(),
+        content.to_string_lossy().into_owned(),
+        "dev_titles".into(),
+        "".into(),
+    )
+    .await
+    .unwrap();
+
+    let titles = get_topic_titles().await.unwrap();
+    assert!(titles.len() >= 54);
+    let verbal = titles.iter().find(|t| t.id == "ga.verbal").unwrap();
+    assert_eq!(verbal.title, "Verbal Aptitude");
 }

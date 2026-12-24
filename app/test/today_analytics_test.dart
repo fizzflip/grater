@@ -211,4 +211,92 @@ void main() {
     expect(find.text('Drill Q1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('human-readable syllabus titles replace raw IDs in UI',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final bridge = FakeGraterBridge(
+      examDate: _isoOffsetDays(45),
+      topicTitles: const [
+        rust_api.TopicTitleDto(
+            id: 'coa.cache_mem', title: 'Cache & Memory Hierarchy'),
+      ],
+      dailyPlan: const rust_api.DailyPlanDto(
+        daysToExam: 45,
+        targetRetention: 0.90,
+        budgetMins: 60,
+        totalEstMins: 3,
+        items: [
+          rust_api.PlannedItemDto(
+            itemId: 'Q1',
+            itemScope: 'QUESTION',
+            topicId: 'coa.cache_mem',
+            bucket: rust_api.PlanBucketDto.roiFrontier,
+            estSecs: 165,
+            rationale: 'High ROI',
+          ),
+        ],
+      ),
+      questions: {
+        'Q1': const rust_api.QuestionDetailDto(
+          id: 'Q1',
+          topicId: 'coa.cache_mem',
+          qType: 'MCQ',
+          marks: 2,
+          negMarks: -0.6667,
+          expectedSecs: 165,
+          sourceLabel: 'GATE Q1',
+          year: 2025,
+          answerSource: 'OFFICIAL',
+          gradeable: true,
+          deprecated2027: false,
+          promptAst:
+              '[{"t":"paragraph","inlines":[{"t":"text","v":"Cache Q1"}]}]',
+          solutionAst: '[]',
+        ),
+      },
+      dashboard: const rust_api.DiagnosticDashboardDto(
+        bleed: [
+          rust_api.BleedRowDto(
+            topicId: 'coa.cache_mem',
+            negMistakes: 1,
+            marksBled: 0.67,
+            recklessGuesses: 1,
+          ),
+        ],
+        quadrants: [],
+        calibration: [],
+        topRoi: [],
+        recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
+        detoxReason: 'No acute bleed.',
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const GraterApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+        find.text('Cache & Memory Hierarchy · ROI frontier'), findsOneWidget);
+
+    await tester.tap(find.text('Start Daily Sprint (1 questions)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cache & Memory Hierarchy · MCQ · 2m'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.insights));
+    await tester.pumpAndSettle();
+    expect(find.text('Cache & Memory Hierarchy'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

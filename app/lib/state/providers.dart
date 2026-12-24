@@ -36,6 +36,7 @@ abstract interface class GraterBridge {
     required String query,
     required int limit,
   });
+  Future<List<rust_api.TopicTitleDto>> getTopicTitles();
 }
 
 class RustGraterBridge implements GraterBridge {
@@ -104,10 +105,22 @@ class RustGraterBridge implements GraterBridge {
     required int limit,
   }) =>
       rust_api.searchOffline(query: query, limit: limit);
+
+  @override
+  Future<List<rust_api.TopicTitleDto>> getTopicTitles() =>
+      rust_api.getTopicTitles();
 }
 
 final bridgeProvider =
     Provider<GraterBridge>((ref) => const RustGraterBridge());
+
+/// Source-grounded syllabus titles (content.topics, from syllabus.yaml).
+final topicTitlesProvider = FutureProvider.autoDispose<Map<String, String>>(
+  (ref) async {
+    final rows = await ref.watch(bridgeProvider).getTopicTitles();
+    return {for (final row in rows) row.id: row.title};
+  },
+);
 
 final budgetMinsProvider = StateProvider<int>((ref) => 60);
 final diagnosticsWindowProvider = StateProvider<int>((ref) => 14);

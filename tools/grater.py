@@ -389,10 +389,16 @@ def main() -> int:
         )
         if rc != 0:
             return rc
-        if shutil.which("flutter") is None:
-            print("flutter: skipped (use tools/with-flutter.sh for Dart/Flutter tests)")
+        if (
+            not (ROOT / ".fvmrc").is_file()
+            or not (ROOT / ".fvm" / "flutter_sdk").exists()
+        ):
+            print("flutter: skipped (bootstrap with `tools/with-flutter.sh bootstrap`)")
             return 0
-        return run(["flutter", "test"], cwd=ROOT / "app")
+        return run(
+            ["bash", str(ROOT / "tools/with-flutter.sh"), "flutter", "test"],
+            cwd=ROOT / "app",
+        )
     if args.command == "fmt":
         return run(["bash", "scripts/fmt.sh"])
     if args.command == "lint":
@@ -409,11 +415,28 @@ def main() -> int:
                 "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
             )
             return 1
-        rc = run(["bash", "tools/build_rust_ffi.sh", "debug", "linux"])
+        rc = run(
+            [
+                "bash",
+                str(ROOT / "tools/with-flutter.sh"),
+                "bash",
+                "tools/build_rust_ffi.sh",
+                "debug",
+                "linux",
+            ],
+            cwd=ROOT,
+        )
         if rc != 0:
             return rc
         return run(
-            ["flutter", "run", "-d", "linux"],
+            [
+                "bash",
+                str(ROOT / "tools/with-flutter.sh"),
+                "flutter",
+                "run",
+                "-d",
+                "linux",
+            ],
             cwd=ROOT / "app",
             env_overrides={
                 "FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR": str(
@@ -422,7 +445,39 @@ def main() -> int:
             },
         )
     if args.command == "apk":
-        return run(["flutter", "build", "apk", "--release"], cwd=ROOT / "app")
+        _sync_app_assets()
+        if (
+            not (ROOT / "app" / "assets" / "content.db").is_file()
+            or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
+        ):
+            print(
+                "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
+            )
+            return 1
+        rc = run(
+            [
+                "bash",
+                str(ROOT / "tools/with-flutter.sh"),
+                "bash",
+                "tools/build_rust_ffi.sh",
+                "release",
+                "android",
+            ],
+            cwd=ROOT,
+        )
+        if rc != 0:
+            return rc
+        return run(
+            [
+                "bash",
+                str(ROOT / "tools/with-flutter.sh"),
+                "flutter",
+                "build",
+                "apk",
+                "--release",
+            ],
+            cwd=ROOT / "app",
+        )
     if args.command == "verify":
         rc = check(allow_missing_corpus=args.allow_missing_corpus) or docs_check()
         if rc:

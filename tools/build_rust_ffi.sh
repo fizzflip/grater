@@ -34,7 +34,18 @@ case "$TARGET" in
     echo "Tip: for flutter run -d linux, set FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=$ROOT/target/$CARGO_PROFILE"
     ;;
   android)
-    echo "Android: use cargo-ndk + tools/with-android.sh (T8)"
+    if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "$ANDROID_NDK_HOME" ]; then
+      echo "FAIL: ANDROID_NDK_HOME missing; run via tools/with-flutter.sh (bootstrap first)" >&2
+      exit 1
+    fi
+    JNI_DIR="$ROOT/app/android/app/src/main/jniLibs"
+    mkdir -p "$JNI_DIR"
+    if [ "$PROFILE" = "release" ]; then
+      cargo ndk -t arm64-v8a -o "$JNI_DIR" build --release -p gate_ffi
+    else
+      cargo ndk -t arm64-v8a -o "$JNI_DIR" build -p gate_ffi
+    fi
+    echo "Staged $JNI_DIR/arm64-v8a/libgate_ffi.so"
     ;;
   *)
     echo "Unsupported target: $TARGET" >&2; exit 1 ;;

@@ -101,5 +101,13 @@ void main() {
     final legacy = await api.getQuestionDetail(questionId: 'CS-1991-Q45');
     expect(legacy.marks, isNull);
     expect(legacy.gradeable, isFalse);
+
+    // Human-readable titles come from content.topics (syllabus.yaml).
+    final titles = await api.getTopicTitles();
+    expect(titles.length, greaterThanOrEqualTo(54));
+    expect(
+      titles.firstWhere((t) => t.id == 'ga.verbal').title,
+      'Verbal Aptitude',
+    );
   });
 }

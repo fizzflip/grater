@@ -353,7 +353,7 @@ fn frb_dart_binding_contract_matches_api_rs() {
     }
     assert_eq!(
         rust_cmds.len(),
-        11,
+        12,
         "unexpected command list: {rust_cmds:?}"
     );
     for cmd in &rust_cmds {

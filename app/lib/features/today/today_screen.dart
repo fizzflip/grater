@@ -65,6 +65,7 @@ class TodayScreen extends ConsumerWidget {
     final budget = ref.watch(budgetMinsProvider);
     final planAsync = ref.watch(dailyPlanProvider);
     final examAsync = ref.watch(examDateProvider);
+    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
     final examIso = examAsync.valueOrNull;
 
     return Scaffold(
@@ -181,7 +182,7 @@ class TodayScreen extends ConsumerWidget {
                   dense: true,
                   leading: const Icon(Icons.quiz_outlined, size: 20),
                   title: Text(
-                    '${item.topicId} · ${_bucketLabel(item.bucket)}',
+                    '${titles[item.topicId] ?? item.topicId} · ${_bucketLabel(item.bucket)}',
                   ),
                   subtitle: Text(item.rationale),
                   trailing: Text('${(item.estSecs / 60).ceil()}m'),

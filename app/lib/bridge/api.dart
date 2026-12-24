@@ -8,7 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `extract_snippet`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `read_exam_date_pref`, `runtime`, `sanitize_fts5_query`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Opens user_state.db, attaches read-only content.db and loads the exam date.
 /// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
@@ -63,6 +63,10 @@ Future<void> tagAttemptError(
 
 Future<DiagnosticDashboardDto> getDiagnostics({required int windowDays}) =>
     RustLib.instance.api.crateApiGetDiagnostics(windowDays: windowDays);
+
+/// Human-readable syllabus topic titles from `content.topics` (source: syllabus.yaml).
+Future<List<TopicTitleDto>> getTopicTitles() =>
+    RustLib.instance.api.crateApiGetTopicTitles();
 
 Future<List<String>> getTopicQuestionIds(
         {required String topicId, required int limit}) =>
@@ -491,4 +495,25 @@ class SearchHitDto {
           topicId == other.topicId &&
           title == other.title &&
           snippet == other.snippet;
+}
+
+class TopicTitleDto {
+  final String id;
+  final String title;
+
+  const TopicTitleDto({
+    required this.id,
+    required this.title,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TopicTitleDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title;
 }

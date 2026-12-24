@@ -17,6 +17,26 @@ import 'state/providers.dart';
 
 const _contentShaPrefKey = 'content_db_sha256';
 const _contentLenPrefKey = 'content_db_bytes';
+const _contentChannel = MethodChannel('com.grater.grater/content_asset');
+
+/// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
+/// (constant RAM); falls back to rootBundle.load on desktop or debug runs.
+Future<int> _stageContentDb(File contentDb) async {
+  final tmpFile = File('${contentDb.path}.tmp');
+  if (tmpFile.existsSync()) tmpFile.deleteSync();
+  if (Platform.isAndroid) {
+    final staged = await _contentChannel.invokeMethod<String>(
+      'extractContentDb',
+      {'destPath': contentDb.path},
+    );
+    if (staged != null) return File(staged).lengthSync();
+  }
+  final data = await rootBundle.load('assets/content.db');
+  final bundled =
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  await tmpFile.writeAsBytes(bundled, flush: true);
+  return bundled.length;
+}
 
 Future<void> _ensureContentDbExtracted(
   File contentDb,
@@ -35,12 +55,9 @@ Future<void> _ensureContentDbExtracted(
       contentDb.lengthSync() == expectedBytes;
   if (alreadyCurrent) return;
 
-  final data = await rootBundle.load('assets/content.db');
-  final bundled =
-      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   final tmpFile = File('${contentDb.path}.tmp');
-  await tmpFile.writeAsBytes(bundled, flush: true);
-  if (tmpFile.lengthSync() != bundled.length) {
+  final stagedBytes = await _stageContentDb(contentDb);
+  if (expectedBytes != null && stagedBytes != expectedBytes) {
     tmpFile.deleteSync();
     throw StateError('Extracted content.db size mismatch');
   }
@@ -49,7 +66,7 @@ Future<void> _ensureContentDbExtracted(
   if (expectedSha != null) {
     await prefs.setString(_contentShaPrefKey, expectedSha);
   }
-  await prefs.setInt(_contentLenPrefKey, bundled.length);
+  await prefs.setInt(_contentLenPrefKey, stagedBytes);
 }
 
 ThemeData _graterTheme(Brightness brightness) => ThemeData(

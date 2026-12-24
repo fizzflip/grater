@@ -21,7 +21,7 @@ Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changi
 | D13 | Licence: personal non-commercial use with attribution to `SathiyarajS/gate-pyq`; distributed data adaptations must be CC BY-NC-SA 4.0. | Upstream `LICENSE-CONTENT.md`. |
 | D14 | First build target Linux desktop; Android second. | Fastest iteration loop. |
 | D15 | Timebox ~2h/day, 9 working days. | Anti-cannibalisation of revision time. |
-| D16 | Toolchain via nixpkgs / `comma`; **never build Rust inside nix-store**. All build artifacts stay in project `target/`. | User instruction; nix-store cannot reliably cache Rust builds. |
+| D16 | Core toolchain via nixpkgs / `comma`; **never build Rust inside nix-store**. All build artifacts stay in project `target/`, `.sccache/`, and local cache dirs. Project-local version managers (`fvm`, `rust-overlay`, `sdkmanager` into `.android-sdk/`) are permitted for Android builds with a writable SDK; D1 still holds (all caches inside this folder). | User instruction; nix-store cannot reliably cache Rust builds, and nix-store's read-only Android SDK breaks Gradle component installation while nixpkgs' Flutter wrapper downloads Android SDK artifacts on shell evaluation. |
 
 ## Open inputs (non-blocking defaults)
 

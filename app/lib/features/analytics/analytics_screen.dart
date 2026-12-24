@@ -42,6 +42,7 @@ class AnalyticsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
+    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
 
     return Scaffold(
       appBar: AppBar(title: const Text('Diagnostics & ROI')),
@@ -220,7 +221,7 @@ class AnalyticsScreen extends ConsumerWidget {
                             children: [
                               for (final b in dash.bleed)
                                 ListTile(
-                                  title: Text(b.topicId),
+                                  title: Text(titles[b.topicId] ?? b.topicId),
                                   subtitle: Text(
                                     '${b.negMistakes} penalties · ${b.recklessGuesses} wild guesses',
                                   ),
@@ -250,7 +251,7 @@ class AnalyticsScreen extends ConsumerWidget {
                           ListTile(
                             dense: true,
                             title: Text(
-                                '${r.topicId} (${r.domain.toUpperCase()})'),
+                                '${titles[r.topicId] ?? r.topicId} (${r.domain.toUpperCase()})'),
                             subtitle: Text(
                               'Weight: ${r.csWeight.toStringAsFixed(1)}m'
                               ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%',

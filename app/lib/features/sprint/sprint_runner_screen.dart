@@ -248,6 +248,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
   @override
   Widget build(BuildContext context) {
     final bridge = ref.watch(bridgeProvider);
+    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
 
     if (widget.questionIds.isEmpty) {
       return Scaffold(
@@ -294,7 +295,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '${q.topicId} · ${q.qType}'
+                                    '${titles[q.topicId] ?? q.topicId} · ${q.qType}'
                                     '${q.marks != null ? ' · ${q.marks}m' : ''}',
                                     style:
                                         Theme.of(context).textTheme.titleMedium,

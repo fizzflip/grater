@@ -33,11 +33,11 @@ else
   echo "== shellcheck: skipped (not installed in current shell profile) =="
 fi
 
-if command -v dart >/dev/null 2>&1; then
-  echo "== dart format + analyze =="
-  (cd app && dart format --output=none --set-exit-if-changed lib && flutter analyze)
+if [ -f .fvmrc ] && [ -e .fvm/flutter_sdk ]; then
+  echo "== dart format + analyze (fvm 3.50.3) =="
+  ./tools/with-flutter.sh 'cd app && dart format --output=none --set-exit-if-changed lib test && flutter analyze'
 else
-  echo "== dart: skipped (Flutter on demand: ./tools/with-flutter.sh 'dart format --output=none --set-exit-if-changed lib') =="
+  echo "== dart: skipped (bootstrap with ./tools/with-flutter.sh bootstrap) =="
 fi
 
 echo "lint OK"

@@ -21,6 +21,7 @@ class FakeGraterBridge implements GraterBridge {
   Map<String, rust_api.QuestionDetailDto> questions;
   Map<String, List<String>> topicQuestionIds;
   Map<String, (String, Uint8List)> assets;
+  List<rust_api.TopicTitleDto> topicTitles;
 
   Future<rust_api.QuestionDetailDto> Function(String questionId)? onGetDetail;
   Future<rust_api.AttemptVerdictDto> Function(
@@ -47,6 +48,7 @@ class FakeGraterBridge implements GraterBridge {
     Map<String, rust_api.QuestionDetailDto>? questions,
     Map<String, List<String>>? topicQuestionIds,
     Map<String, (String, Uint8List)>? assets,
+    List<rust_api.TopicTitleDto>? topicTitles,
   })  : dailyPlan = dailyPlan ??
             const rust_api.DailyPlanDto(
               daysToExam: 45,
@@ -66,7 +68,11 @@ class FakeGraterBridge implements GraterBridge {
             ),
         questions = questions ?? {},
         topicQuestionIds = topicQuestionIds ?? {},
-        assets = assets ?? {};
+        assets = assets ?? {},
+        topicTitles = topicTitles ??
+            const [
+              rust_api.TopicTitleDto(id: 'ga.verbal', title: 'Verbal Aptitude'),
+            ];
 
   @override
   Future<String?> getExamDate() async => examDate;
@@ -151,6 +157,9 @@ class FakeGraterBridge implements GraterBridge {
     required int limit,
   }) async =>
       (topicQuestionIds[topicId] ?? const []).take(limit).toList();
+
+  @override
+  Future<List<rust_api.TopicTitleDto>> getTopicTitles() async => topicTitles;
 
   @override
   Future<List<rust_api.SearchHitDto>> searchOffline({

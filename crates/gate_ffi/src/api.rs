@@ -55,6 +55,12 @@ pub struct QuestionDetailDto {
     pub solution_ast: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicTitleDto {
+    pub id: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHitDto {
     pub entity_type: String,
@@ -572,6 +578,25 @@ pub async fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto>
         window_days,
     )?
     .into())
+}
+
+/// Human-readable syllabus topic titles from `content.topics` (source: syllabus.yaml).
+pub async fn get_topic_titles() -> Result<Vec<TopicTitleDto>> {
+    let guard = runtime().lock().await;
+    let rt = guard.as_ref().context("engine not initialized")?;
+    let mut stmt = rt
+        .storage
+        .conn
+        .prepare("SELECT id, title FROM content.topics ORDER BY id ASC")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(TopicTitleDto {
+                id: r.get(0)?,
+                title: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 pub async fn get_topic_question_ids(topic_id: String, limit: u32) -> Result<Vec<String>> {

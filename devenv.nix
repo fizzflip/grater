@@ -10,9 +10,8 @@
     pkgs.git
     pkgs.jq
     pkgs.sqlite
-    # Flutter is intentionally excluded from the default shell: nixpkgs' flutter
-    # wrapper fetches Android SDK artifacts during shell evaluation, which is slow
-    # and not reliably cached. Use `nix-shell -p flutter` or `comma flutter` on demand.
+    # Flutter/Android are excluded from the default shell: T8 uses project-local
+    # fvm 3.50.3 + writable .android-sdk via tools/with-flutter.sh (D16).
     pkgs.sccache
     pkgs.mold
     pkgs.cargo-nextest

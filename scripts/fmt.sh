@@ -8,10 +8,10 @@ taplo fmt Cargo.toml crates/*/Cargo.toml
 ruff check --fix tools
 ruff format tools
 markdownlint-cli2 --fix
-if command -v dart >/dev/null 2>&1; then
-  (cd app && dart format lib)
+if [ -f .fvmrc ] && [ -e .fvm/flutter_sdk ]; then
+  ./tools/with-flutter.sh 'cd app && dart format lib test'
 else
-  echo "dart: skipped (Flutter on demand: ./tools/with-flutter.sh 'dart format lib')"
+  echo "dart: skipped (bootstrap with ./tools/with-flutter.sh bootstrap)"
 fi
 
 echo "fmt OK"

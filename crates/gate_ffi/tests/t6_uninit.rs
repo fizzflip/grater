@@ -5,7 +5,8 @@
 
 use gate_ffi::api::{
     get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date, get_question_detail,
-    get_topic_question_ids, search_offline, set_exam_date, submit_attempt, tag_attempt_error,
+    get_topic_question_ids, get_topic_titles, search_offline, set_exam_date, submit_attempt,
+    tag_attempt_error,
 };
 
 #[tokio::test]
@@ -48,8 +49,9 @@ async fn all_commands_reject_before_init_engine() {
             .unwrap_err()
             .to_string(),
         get_exam_date().await.unwrap_err().to_string(),
+        get_topic_titles().await.unwrap_err().to_string(),
     ];
-    assert_eq!(errors.len(), 10);
+    assert_eq!(errors.len(), 11);
     for (idx, msg) in errors.iter().enumerate() {
         assert!(
             msg.contains("engine not initialized"),
