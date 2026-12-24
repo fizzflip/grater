@@ -122,7 +122,7 @@ impl StorageEngine {
         let event_id = self
             .ulid_gen
             .generate()
-            .unwrap_or_else(|_| ulid::Ulid::new())
+            .unwrap_or_else(|_| ulid::Ulid::generate())
             .to_string();
         let event_type = match payload {
             SyncEventPayload::Attempt { .. } => "ATTEMPT",

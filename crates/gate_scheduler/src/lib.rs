@@ -258,7 +258,7 @@ pub fn evaluate_and_schedule(
         interval_days = interval_days.min(cap);
     }
     let next_due_ms = now_ms + (f64::from(interval_days) * MS_PER_DAY_MS as f64).round() as i64;
-    let attempt_id = ulid::Ulid::new().to_string();
+    let attempt_id = ulid::Ulid::generate().to_string();
 
     let payload = SyncEventPayload::Attempt {
         attempt_id: attempt_id.clone(),

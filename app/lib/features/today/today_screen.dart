@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/api.dart' as rust_api;
@@ -65,8 +65,8 @@ class TodayScreen extends ConsumerWidget {
     final budget = ref.watch(budgetMinsProvider);
     final planAsync = ref.watch(dailyPlanProvider);
     final examAsync = ref.watch(examDateProvider);
-    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
-    final examIso = examAsync.valueOrNull;
+    final titles = ref.watch(topicTitlesProvider).value ?? const {};
+    final examIso = examAsync.value;
 
     return Scaffold(
       appBar: AppBar(
@@ -143,7 +143,7 @@ class TodayScreen extends ConsumerWidget {
                 ],
                 selected: {budget},
                 onSelectionChanged: (s) =>
-                    ref.read(budgetMinsProvider.notifier).state = s.first,
+                    ref.read(budgetMinsProvider.notifier).set(s.first),
               ),
               const SizedBox(height: 16),
               Wrap(
@@ -162,9 +162,8 @@ class TodayScreen extends ConsumerWidget {
                 onPressed: questionIds.isEmpty
                     ? null
                     : () {
-                        ref.read(sprintQueueProvider.notifier).state =
-                            questionIds;
-                        ref.read(tabIndexProvider.notifier).state = 1;
+                        ref.read(sprintQueueProvider.notifier).set(questionIds);
+                        ref.read(tabIndexProvider.notifier).set(1);
                       },
                 icon: const Icon(Icons.play_arrow),
                 label: Text(

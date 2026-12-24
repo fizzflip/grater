@@ -278,11 +278,11 @@ def verify_apk(
         if not dex_blob:
             errors.append("No classes*.dex found in APK")
         else:
-            for needle in EXPECTED_DEX_STRINGS:
-                if needle not in dex_blob:
-                    errors.append(
-                        f"Missing DEX contract string: {needle.decode('ascii')}"
-                    )
+            errors.extend(
+                f"Missing DEX contract string: {needle.decode('ascii')}"
+                for needle in EXPECTED_DEX_STRINGS
+                if needle not in dex_blob
+            )
 
     if not skip_sdk_tools:
         _check_sdk_tools(apk, allowed, errors)

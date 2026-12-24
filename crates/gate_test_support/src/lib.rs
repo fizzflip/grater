@@ -9,7 +9,7 @@ pub struct TempDirGuard(PathBuf);
 impl TempDirGuard {
     #[must_use]
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("grater_{name}_{}", ulid::Ulid::new()));
+        let dir = std::env::temp_dir().join(format!("grater_{name}_{}", ulid::Ulid::generate()));
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
@@ -54,12 +54,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Initially empty queue inside IndexedStack.
-    container.read(tabIndexProvider.notifier).state = 1;
+    container.read(tabIndexProvider.notifier).set(1);
     await tester.pumpAndSettle();
     expect(find.text('No sprint queued yet.'), findsOneWidget);
 
     // Launch sprint queue -> must load Q1 automatically (Bug #1 regression).
-    container.read(sprintQueueProvider.notifier).state = ['Q1', 'Q2'];
+    container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
     await tester.pumpAndSettle();
     expect(find.text('Prompt for Q1'), findsOneWidget);
     expect(find.text('Sprint (1/2)'), findsOneWidget);
@@ -71,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Prompt for Q2'), findsOneWidget);
 
-    container.read(sprintQueueProvider.notifier).state = ['Q3'];
+    container.read(sprintQueueProvider.notifier).set(['Q3']);
     await tester.pumpAndSettle();
     expect(find.text('Prompt for Q3'), findsOneWidget);
     expect(find.text('Sprint (1/1)'), findsOneWidget);
@@ -239,10 +239,10 @@ void main() {
         child: const GraterApp(),
       ),
     );
-    staleContainer.read(tabIndexProvider.notifier).state = 1;
-    staleContainer.read(sprintQueueProvider.notifier).state = ['Q1'];
+    staleContainer.read(tabIndexProvider.notifier).set(1);
+    staleContainer.read(sprintQueueProvider.notifier).set(['Q1']);
     await tester.pump();
-    staleContainer.read(sprintQueueProvider.notifier).state = ['Q2'];
+    staleContainer.read(sprintQueueProvider.notifier).set(['Q2']);
     await tester.pump();
     expect(calls, 2);
     q2Gate.complete(_q('Q2', 'MCQ'));
@@ -268,8 +268,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    container.read(sprintQueueProvider.notifier).state = ['Q1'];
-    container.read(tabIndexProvider.notifier).state = 1;
+    container.read(sprintQueueProvider.notifier).set(['Q1']);
+    container.read(tabIndexProvider.notifier).set(1);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Skip'));

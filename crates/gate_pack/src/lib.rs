@@ -419,7 +419,7 @@ pub fn build_pack(repo: &Path, out_db: &Path) -> Result<PackReport> {
 pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> Result<PackReport> {
     let syllabus_raw =
         std::fs::read_to_string(repo.join("syllabus.yaml")).context("reading syllabus.yaml")?;
-    let syllabus: SyllabusFile = serde_yaml_ng::from_str(&syllabus_raw)?;
+    let syllabus: SyllabusFile = serde_saphyr::from_str(&syllabus_raw)?;
     let (topic_count, _) = validate_syllabus_dag(&syllabus)?;
     let valid_topics: HashSet<&str> = syllabus.topics.iter().map(|t| t.id.as_str()).collect();
 

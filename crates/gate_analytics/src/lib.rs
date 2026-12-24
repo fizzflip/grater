@@ -322,8 +322,8 @@ mod tests {
                 error_tag, fsrs_rating, attempted_at_ms
              ) VALUES (?1,?2,?3,?4,2,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             params![
-                ulid::Ulid::new().to_string(),
-                ulid::Ulid::new().to_string(),
+                ulid::Ulid::generate().to_string(),
+                ulid::Ulid::generate().to_string(),
                 s.topic_id,
                 s.q_type,
                 s.score_delta,

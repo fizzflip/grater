@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -284,7 +284,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 NavigationRail(
                   selectedIndex: tab,
                   onDestinationSelected: (i) =>
-                      ref.read(tabIndexProvider.notifier).state = i,
+                      ref.read(tabIndexProvider.notifier).set(i),
                   labelType: NavigationRailLabelType.all,
                   destinations: [
                     for (final (icon, label) in _destinations)
@@ -304,7 +304,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           : NavigationBar(
               selectedIndex: tab,
               onDestinationSelected: (i) =>
-                  ref.read(tabIndexProvider.notifier).state = i,
+                  ref.read(tabIndexProvider.notifier).set(i),
               destinations: [
                 for (final (icon, label) in _destinations)
                   NavigationDestination(icon: Icon(icon), label: label),

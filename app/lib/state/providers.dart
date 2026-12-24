@@ -122,12 +122,34 @@ final topicTitlesProvider = FutureProvider<Map<String, String>>(
   },
 );
 
-final budgetMinsProvider = StateProvider<int>((ref) => 60);
-final diagnosticsWindowProvider = StateProvider<int>((ref) => 14);
-final tabIndexProvider = StateProvider<int>((ref) => 0);
+class IntSettingNotifier extends Notifier<int> {
+  final int initial;
+  IntSettingNotifier(this.initial);
+
+  @override
+  int build() => initial;
+
+  void set(int value) => state = value;
+}
+
+class SprintQueueNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() => const <String>[];
+
+  void set(List<String> ids) => state = ids;
+}
+
+final budgetMinsProvider =
+    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(60));
+final diagnosticsWindowProvider =
+    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(14));
+final tabIndexProvider =
+    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(0));
 
 /// Question IDs for the active sprint (populated by Today / Analytics / Sprint tab).
-final sprintQueueProvider = StateProvider<List<String>>((ref) => <String>[]);
+final sprintQueueProvider = NotifierProvider<SprintQueueNotifier, List<String>>(
+  SprintQueueNotifier.new,
+);
 
 final examDateProvider = FutureProvider.autoDispose<String?>((ref) async {
   return ref.watch(bridgeProvider).getExamDate();

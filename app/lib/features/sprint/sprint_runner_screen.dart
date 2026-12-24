@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/api.dart' as rust_api;
@@ -248,7 +248,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
   @override
   Widget build(BuildContext context) {
     final bridge = ref.watch(bridgeProvider);
-    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
+    final titles = ref.watch(topicTitlesProvider).value ?? const {};
 
     if (widget.questionIds.isEmpty) {
       return Scaffold(
@@ -261,7 +261,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: () {
-                  ref.read(tabIndexProvider.notifier).state = 0;
+                  ref.read(tabIndexProvider.notifier).set(0);
                 },
                 child: const Text('Go to Today'),
               ),
@@ -317,20 +317,28 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                             if (_verdict == null) ...[
                               const SizedBox(height: 12),
                               if (q.qType == 'MCQ')
-                                for (var i = 0; i < 4; i++)
-                                  RadioListTile<int>(
-                                    value: i,
-                                    groupValue: _mcqSelected,
-                                    title: Text(
-                                      'Option ${String.fromCharCode(65 + i)}',
-                                    ),
-                                    onChanged: _submitting
-                                        ? null
-                                        : (v) => setState(() {
-                                              _mcqSelected = v;
-                                              _error = null;
-                                            }),
+                                RadioGroup<int>(
+                                  groupValue: _mcqSelected,
+                                  onChanged: (v) {
+                                    if (_submitting) return;
+                                    setState(() {
+                                      _mcqSelected = v;
+                                      _error = null;
+                                    });
+                                  },
+                                  child: Column(
+                                    children: [
+                                      for (var i = 0; i < 4; i++)
+                                        RadioListTile<int>(
+                                          value: i,
+                                          enabled: !_submitting,
+                                          title: Text(
+                                            'Option ${String.fromCharCode(65 + i)}',
+                                          ),
+                                        ),
+                                    ],
                                   ),
+                                ),
                               if (q.qType == 'MSQ')
                                 for (var i = 0; i < 4; i++)
                                   CheckboxListTile(
@@ -497,7 +505,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                   ? _next
                                   : () => ref
                                       .read(tabIndexProvider.notifier)
-                                      .state = 0,
+                                      .set(0),
                               icon: Icon(
                                 _index + 1 < widget.questionIds.length
                                     ? Icons.arrow_forward

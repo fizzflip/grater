@@ -11,7 +11,6 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 flutter_rust_bridge = { workspace = true }
 fsrs = { workspace = true }
 gate_analytics = { path = "../gate_analytics" }

@@ -4,7 +4,6 @@
 //! Return types are local DTOs so FRB generates Dart value classes (not opaque handles).
 
 use anyhow::{Context, Result, bail};
-use chrono::NaiveDate;
 use fsrs::FSRS;
 use gate_analytics::{
     BleedRow, CalibrationRow, DetoxPrescription, DiagnosticDashboard, QuadrantRow, RoiRow,
@@ -282,6 +281,38 @@ impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
     }
 }
 
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis().min(i64::MAX as u128) as i64)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Howard Hinnant's `days_from_civil`: days since Unix epoch (1970-01-01).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64; // [0, 399]
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    era * 146_097 + doe as i64 - 719_468
+}
+
 fn parse_exam_date_ms(exam_date_iso: &str) -> Result<i64> {
     let b = exam_date_iso.as_bytes();
     let canonical = b.len() == 10
@@ -293,12 +324,15 @@ fn parse_exam_date_ms(exam_date_iso: &str) -> Result<i64> {
     if !canonical {
         bail!("exam_date_iso must be YYYY-MM-DD");
     }
-    Ok(NaiveDate::parse_from_str(exam_date_iso, "%Y-%m-%d")
-        .context("exam_date_iso must be a valid calendar date (YYYY-MM-DD)")?
-        .and_hms_opt(4, 0, 0)
-        .context("invalid exam hour")?
-        .and_utc()
-        .timestamp_millis())
+    let year: i64 = exam_date_iso[0..4].parse()?;
+    let month: u32 = exam_date_iso[5..7].parse()?;
+    let day: u32 = exam_date_iso[8..10].parse()?;
+    let max_day = days_in_month(year, month);
+    if max_day == 0 || day == 0 || day > max_day {
+        bail!("exam_date_iso must be a valid calendar date (YYYY-MM-DD)");
+    }
+    // 09:30 IST = 04:00 UTC
+    Ok(days_from_civil(year, month, day) * 86_400_000 + 4 * 3_600_000)
 }
 
 fn parse_confidence(raw: &str) -> Result<ConfidenceLevel> {
@@ -408,7 +442,7 @@ pub async fn init_engine(
     } else {
         let ms = parse_exam_date_ms(provided)?;
         storage.record_event(
-            chrono::Utc::now().timestamp_millis(),
+            now_ms(),
             &SyncEventPayload::PrefUpdated {
                 key: EXAM_DATE_PREF_KEY.into(),
                 val_json: serde_json::to_string(provided)?,
@@ -431,7 +465,7 @@ pub async fn set_exam_date(exam_date_iso: String) -> Result<String> {
     let mut guard = runtime().lock().await;
     let rt = guard.as_mut().context("engine not initialized")?;
     rt.storage.record_event(
-        chrono::Utc::now().timestamp_millis(),
+        now_ms(),
         &SyncEventPayload::PrefUpdated {
             key: EXAM_DATE_PREF_KEY.into(),
             val_json: serde_json::to_string(&exam_date_iso)?,
@@ -455,7 +489,7 @@ pub async fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
         &rt.storage.conn,
         &rt.fsrs,
         budget_mins,
-        chrono::Utc::now().timestamp_millis(),
+        now_ms(),
         rt.exam_ms,
     )?
     .into())
@@ -528,7 +562,7 @@ pub async fn submit_attempt(
     let response: UserResponse =
         serde_json::from_str(&response_json).context("invalid response_json")?;
     let confidence = parse_confidence(&confidence_str)?;
-    let now_ms = chrono::Utc::now().timestamp_millis();
+    let now_ms = now_ms();
     let mut guard = runtime().lock().await;
     let rt = guard.as_mut().context("engine not initialized")?;
     let (verdict, payload) = evaluate_and_schedule(
@@ -562,22 +596,15 @@ pub async fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<
     if exists.is_none() {
         bail!("attempt not found: {attempt_id}");
     }
-    rt.storage.record_event(
-        chrono::Utc::now().timestamp_millis(),
-        &SyncEventPayload::ErrorTag { attempt_id, tag },
-    )?;
+    rt.storage
+        .record_event(now_ms(), &SyncEventPayload::ErrorTag { attempt_id, tag })?;
     Ok(())
 }
 
 pub async fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto> {
     let guard = runtime().lock().await;
     let rt = guard.as_ref().context("engine not initialized")?;
-    Ok(build_dashboard(
-        &rt.storage.conn,
-        chrono::Utc::now().timestamp_millis(),
-        window_days,
-    )?
-    .into())
+    Ok(build_dashboard(&rt.storage.conn, now_ms(), window_days)?.into())
 }
 
 /// Human-readable syllabus topic titles from `content.topics` (source: syllabus.yaml).
@@ -673,21 +700,24 @@ mod tests {
 
     #[test]
     fn parse_exam_date_is_strict_and_ist_morning() {
-        // 2027-02-07 04:00:00 UTC == 09:30:00 IST
+        // 2027-02-07 04:00:00 UTC == 09:30:00 IST == 1_801_972_800_000 ms since Unix epoch.
         let ms = parse_exam_date_ms("2027-02-07").unwrap();
-        let dt = chrono::DateTime::from_timestamp_millis(ms).unwrap();
-        assert_eq!(
-            dt.format("%Y-%m-%d %H:%M:%S").to_string(),
-            "2027-02-07 04:00:00"
-        );
+        assert_eq!(ms, 1_801_972_800_000);
+        // Leap day accepted in leap year; rejected in non-leap / century non-leap years.
+        assert!(parse_exam_date_ms("2024-02-29").is_ok());
+        assert!(parse_exam_date_ms("2000-02-29").is_ok());
         for bad in [
             "",
             "2027-2-7",
             " 2027-02-07",
             "2027-02-07 ",
             "2027/02/07",
+            "2027-00-10",
             "2027-13-01",
+            "2027-02-00",
             "2027-02-30",
+            "2025-02-29",
+            "2100-02-29",
         ] {
             assert!(
                 parse_exam_date_ms(bad).is_err(),

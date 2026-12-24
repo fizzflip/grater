@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
@@ -110,8 +110,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Start on Q2 and select Option B on desktop (NavigationRail).
-    container.read(sprintQueueProvider.notifier).state = ['Q1', 'Q2'];
-    container.read(tabIndexProvider.notifier).state = 1;
+    container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
+    container.read(tabIndexProvider.notifier).set(1);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();

@@ -1,5 +1,5 @@
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/api.dart' as rust_api;
@@ -23,15 +23,15 @@ class AnalyticsScreen extends ConsumerWidget {
           .getTopicQuestionIds(topicId: topicId, limit: 8);
       if (!context.mounted) return;
       if (ids.isEmpty) {
-        final titles = ref.read(topicTitlesProvider).valueOrNull ?? const {};
+        final titles = ref.read(topicTitlesProvider).value ?? const {};
         final label = titles[topicId] ?? topicId;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('No active questions for $label')),
         );
         return;
       }
-      ref.read(sprintQueueProvider.notifier).state = ids;
-      ref.read(tabIndexProvider.notifier).state = 1;
+      ref.read(sprintQueueProvider.notifier).set(ids);
+      ref.read(tabIndexProvider.notifier).set(1);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -44,7 +44,7 @@ class AnalyticsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
-    final titles = ref.watch(topicTitlesProvider).valueOrNull ?? const {};
+    final titles = ref.watch(topicTitlesProvider).value ?? const {};
 
     return Scaffold(
       appBar: AppBar(title: const Text('Diagnostics & ROI')),
@@ -61,9 +61,8 @@ class AnalyticsScreen extends ConsumerWidget {
                   ButtonSegment(value: 30, label: Text('30d')),
                 ],
                 selected: {days},
-                onSelectionChanged: (s) => ref
-                    .read(diagnosticsWindowProvider.notifier)
-                    .state = s.first,
+                onSelectionChanged: (s) =>
+                    ref.read(diagnosticsWindowProvider.notifier).set(s.first),
               ),
             ),
           ),

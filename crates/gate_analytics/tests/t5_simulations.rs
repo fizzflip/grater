@@ -849,7 +849,7 @@ fn sim_scale_5000_attempts_dashboard_latency() {
                 error_tag, fsrs_rating, attempted_at_ms
              ) VALUES (?1,?2,?3,?4,2,?5,?6,?7,?8,165000,?9,?10,?11,?12)",
             params![
-                ulid::Ulid::new().to_string(),
+                ulid::Ulid::generate().to_string(),
                 format!("Q-{i}"),
                 tid,
                 q_type,
