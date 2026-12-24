@@ -20,29 +20,50 @@ const _contentLenPrefKey = 'content_db_bytes';
 const _contentChannel = MethodChannel('com.grater.grater/content_asset');
 
 /// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
-/// (constant RAM); falls back to rootBundle.load on desktop or debug runs.
-Future<int> _stageContentDb(File contentDb) async {
+/// (constant RAM, background thread, single-pass SHA-256 + fsync); falls back
+/// to rootBundle.load on desktop or debug runs.
+Future<(File, int)> _stageContentDb(
+  File contentDb, {
+  required AssetBundle bundle,
+  required MethodChannel channel,
+  required bool useAndroidChannel,
+  required int? expectedBytes,
+  required String? expectedSha,
+}) async {
   final tmpFile = File('${contentDb.path}.tmp');
   if (tmpFile.existsSync()) tmpFile.deleteSync();
-  if (Platform.isAndroid) {
-    final staged = await _contentChannel.invokeMethod<String>(
+  if (useAndroidChannel) {
+    final staged = await channel.invokeMethod<String>(
       'extractContentDb',
-      {'destPath': contentDb.path},
+      {
+        'destPath': contentDb.path,
+        if (expectedBytes != null) 'expectedBytes': expectedBytes,
+        if (expectedSha != null) 'expectedSha256': expectedSha,
+      },
     );
-    if (staged != null) return File(staged).lengthSync();
+    if (staged != null) {
+      final stagedFile = File(staged);
+      return (stagedFile, stagedFile.lengthSync());
+    }
   }
-  final data = await rootBundle.load('assets/content.db');
+  final data = await bundle.load('assets/content.db');
   final bundled =
       data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   await tmpFile.writeAsBytes(bundled, flush: true);
-  return bundled.length;
+  return (tmpFile, bundled.length);
 }
 
-Future<void> _ensureContentDbExtracted(
+/// Extracts `assets/content.db` when missing or stale vs `pack_manifest.json`.
+@visibleForTesting
+Future<void> ensureContentDbExtracted(
   File contentDb,
-  SharedPreferences prefs,
-) async {
-  final manifestRaw = await rootBundle.loadString('assets/pack_manifest.json');
+  SharedPreferences prefs, {
+  AssetBundle? bundle,
+  MethodChannel? channel,
+  bool? useAndroidChannel,
+}) async {
+  final assetBundle = bundle ?? rootBundle;
+  final manifestRaw = await assetBundle.loadString('assets/pack_manifest.json');
   final manifest = jsonDecode(manifestRaw) as Map<String, dynamic>;
   final expectedSha = manifest['db_sha256'] as String?;
   final expectedBytes = (manifest['db_bytes'] as num?)?.toInt();
@@ -55,18 +76,38 @@ Future<void> _ensureContentDbExtracted(
       contentDb.lengthSync() == expectedBytes;
   if (alreadyCurrent) return;
 
+  await contentDb.parent.create(recursive: true);
   final tmpFile = File('${contentDb.path}.tmp');
-  final stagedBytes = await _stageContentDb(contentDb);
-  if (expectedBytes != null && stagedBytes != expectedBytes) {
-    tmpFile.deleteSync();
-    throw StateError('Extracted content.db size mismatch');
-  }
-  await tmpFile.rename(contentDb.path);
+  File? stagedFile;
+  try {
+    final (file, stagedBytes) = await _stageContentDb(
+      contentDb,
+      bundle: assetBundle,
+      channel: channel ?? _contentChannel,
+      useAndroidChannel: useAndroidChannel ?? Platform.isAndroid,
+      expectedBytes: expectedBytes,
+      expectedSha: expectedSha,
+    );
+    stagedFile = file;
+    if (expectedBytes != null && stagedBytes != expectedBytes) {
+      if (stagedFile.existsSync()) stagedFile.deleteSync();
+      throw StateError('Extracted content.db size mismatch');
+    }
+    await stagedFile.rename(contentDb.path);
 
-  if (expectedSha != null) {
-    await prefs.setString(_contentShaPrefKey, expectedSha);
+    if (expectedSha != null) {
+      await prefs.setString(_contentShaPrefKey, expectedSha);
+    }
+    await prefs.setInt(_contentLenPrefKey, stagedBytes);
+  } catch (_) {
+    if (stagedFile != null && stagedFile.existsSync()) {
+      stagedFile.deleteSync();
+    }
+    if (tmpFile.existsSync()) {
+      tmpFile.deleteSync();
+    }
+    rethrow;
   }
-  await prefs.setInt(_contentLenPrefKey, stagedBytes);
 }
 
 ThemeData _graterTheme(Brightness brightness) => ThemeData(
@@ -109,7 +150,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
       final contentDb = File('${supportDir.path}/content.db');
       final prefs = await SharedPreferences.getInstance();
 
-      await _ensureContentDbExtracted(contentDb, prefs);
+      await ensureContentDbExtracted(contentDb, prefs);
 
       var deviceId = prefs.getString('device_id');
       if (deviceId == null || deviceId.isEmpty) {

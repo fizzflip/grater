@@ -115,7 +115,7 @@ final bridgeProvider =
     Provider<GraterBridge>((ref) => const RustGraterBridge());
 
 /// Source-grounded syllabus titles (content.topics, from syllabus.yaml).
-final topicTitlesProvider = FutureProvider.autoDispose<Map<String, String>>(
+final topicTitlesProvider = FutureProvider<Map<String, String>>(
   (ref) async {
     final rows = await ref.watch(bridgeProvider).getTopicTitles();
     return {for (final row in rows) row.id: row.title};

@@ -39,6 +39,19 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    packaging {
+        jniLibs {
+            // Transitive plugin libs (jni, androidx.datastore) ignore ndk.abiFilters
+            // in AGP 9.3; exclude non-arm64 ABIs so Android never picks an ABI
+            // missing libflutter.so / libgate_ffi.so.
+            excludes += listOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+            )
+        }
+    }
 }
 
 kotlin {

@@ -51,6 +51,3 @@ core.*
 .idea/
 .DS_Store
 *.swp
-
-# FVM Version Cache
-.fvm/

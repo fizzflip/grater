@@ -40,13 +40,14 @@ let
   ];
   nixLdFlags = lib.concatMapStringsSep " "
     (p: "-rpath,${p}/lib -rpath-link,${p}/lib -L${p}/lib") nixLibs;
+  nixLibPath = lib.concatMapStringsSep ":" (p: "${p}/lib") nixLibs;
 in mkShell {
   packages = [
-    fvm unzip sdkmanager cargo-ndk jdk17 sccache
+    fvm unzip sdkmanager cargo-ndk jdk17 sccache patchelf
     gtk3 cmake ninja pkg-config clang
     rustToolchain
   ];
-  shellHook = "export NIX_LDFLAGS=\"${nixLdFlags}\"";
+  shellHook = "export NIX_LDFLAGS=\"${nixLdFlags}\" GRATER_NIX_LIB_PATH=\"${nixLibPath}\"";
 }
 '
 

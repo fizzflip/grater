@@ -47,11 +47,16 @@ REQUIRED = (
         "tools/grater.py",
         "tools/import_nlplug.py",
         "tools/check_content.py",
+        "tools/check_apk.py",
+        "tools/build_rust_ffi.sh",
         "tools/requirements.txt",
+        ".fvmrc",
         "content_repo/syllabus.yaml",
         "content_repo/topic_aliases.yaml",
         "app/pubspec.yaml",
         "app/analysis_options.yaml",
+        "app/android/app/build.gradle.kts",
+        "app/android/app/src/main/kotlin/com/grater/grater/ContentAssetChannel.kt",
         "app/lib/main.dart",
         "app/lib/render/ast_renderer.dart",
         "devenv.nix",
@@ -467,7 +472,7 @@ def main() -> int:
         )
         if rc != 0:
             return rc
-        return run(
+        rc = run(
             [
                 "bash",
                 str(ROOT / "tools/with-flutter.sh"),
@@ -475,8 +480,22 @@ def main() -> int:
                 "build",
                 "apk",
                 "--release",
+                "--target-platform",
+                "android-arm64",
             ],
             cwd=ROOT / "app",
+        )
+        if rc != 0:
+            return rc
+        return run(
+            [
+                sys.executable,
+                "tools/check_apk.py",
+                "--apk",
+                "app/build/app/outputs/flutter-apk/app-release.apk",
+                "--expected-db",
+                "out/content.db",
+            ]
         )
     if args.command == "verify":
         rc = check(allow_missing_corpus=args.allow_missing_corpus) or docs_check()

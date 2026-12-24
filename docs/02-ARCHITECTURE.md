@@ -32,7 +32,7 @@ Single rule: **Flutter renders and captures input; Rust owns all state, math, SQ
 
 ## FFI surface (coarse commands)
 
-`init_engine`, `set_exam_date`, `get_exam_date`, `get_daily_plan`, `get_question_detail`, `get_asset_bytes`, `submit_attempt`, `tag_attempt_error`, `get_diagnostics`, `get_topic_question_ids`, `search_offline` (11 commands). Serialized AST JSON crosses the bridge; Flutter decodes typed blocks without fighting recursive FFI codegen. `QuestionDetailDto.marks` is `Option<i64>` (`None` for the 450 legacy questions without marks; gradeable rows are always `Some(1 | 2)`).
+`init_engine`, `set_exam_date`, `get_exam_date`, `get_daily_plan`, `get_question_detail`, `get_asset_bytes`, `submit_attempt`, `tag_attempt_error`, `get_diagnostics`, `get_topic_question_ids`, `get_topic_titles`, `search_offline` (12 commands). Serialized AST JSON crosses the bridge; Flutter decodes typed blocks without fighting recursive FFI codegen. `QuestionDetailDto.marks` is `Option<i64>` (`None` for the 450 legacy questions without marks; gradeable rows are always `Some(1 | 2)`).
 
 ## Lazy loading
 

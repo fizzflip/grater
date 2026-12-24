@@ -100,6 +100,26 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# On NixOS (via tools/with-flutter.sh), Flutter's prebuilt libflutter_linux_gtk.so
+# only has RUNPATH=$ORIGIN and misses Nix store libs (libepoxy, wayland, fontconfig).
+# Patch only the installed bundle copy; non-Nix Linux builds stay untouched.
+set(GRATER_NIX_LIB_PATH "$ENV{GRATER_NIX_LIB_PATH}")
+if(GRATER_NIX_LIB_PATH)
+  find_program(PATCHELF_EXECUTABLE patchelf)
+  if(PATCHELF_EXECUTABLE)
+    install(CODE "
+      execute_process(
+        COMMAND \"${PATCHELF_EXECUTABLE}\" --set-rpath \"\$ORIGIN:${GRATER_NIX_LIB_PATH}\"
+          \"${INSTALL_BUNDLE_LIB_DIR}/libflutter_linux_gtk.so\"
+        RESULT_VARIABLE _patchelf_rc
+      )
+      if(NOT _patchelf_rc EQUAL 0)
+        message(FATAL_ERROR \"patchelf failed on libflutter_linux_gtk.so\")
+      endif()
+    " COMPONENT Runtime)
+  endif()
+endif()
+
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

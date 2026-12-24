@@ -23,8 +23,10 @@ class AnalyticsScreen extends ConsumerWidget {
           .getTopicQuestionIds(topicId: topicId, limit: 8);
       if (!context.mounted) return;
       if (ids.isEmpty) {
+        final titles = ref.read(topicTitlesProvider).valueOrNull ?? const {};
+        final label = titles[topicId] ?? topicId;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No active questions for $topicId')),
+          SnackBar(content: Text('No active questions for $label')),
         );
         return;
       }

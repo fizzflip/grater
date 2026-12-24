@@ -299,4 +299,106 @@ void main() {
     expect(find.text('Cache & Memory Hierarchy'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'longest syllabus title and empty-drill snackbar fit cleanly at 390x844',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const longTitle = 'Turing Machines & Undecidability';
+    final bridge = FakeGraterBridge(
+      examDate: _isoOffsetDays(45),
+      topicTitles: const [
+        rust_api.TopicTitleDto(id: 'toc.tm_undecid', title: longTitle),
+      ],
+      dailyPlan: const rust_api.DailyPlanDto(
+        daysToExam: 45,
+        targetRetention: 0.90,
+        budgetMins: 60,
+        totalEstMins: 3,
+        items: [
+          rust_api.PlannedItemDto(
+            itemId: 'L1',
+            itemScope: 'QUESTION',
+            topicId: 'toc.tm_undecid',
+            bucket: rust_api.PlanBucketDto.prereqRemediation,
+            estSecs: 165,
+            rationale: 'Foundation drill before retrying another topic',
+          ),
+        ],
+      ),
+      questions: {
+        'L1': const rust_api.QuestionDetailDto(
+          id: 'L1',
+          topicId: 'toc.tm_undecid',
+          qType: 'MCQ',
+          marks: 2,
+          negMarks: -0.6667,
+          expectedSecs: 165,
+          sourceLabel: 'GATE L1',
+          year: 2025,
+          answerSource: 'DISCREPANCY',
+          gradeable: false,
+          deprecated2027: false,
+          promptAst:
+              '[{"t":"paragraph","inlines":[{"t":"text","v":"Long title Q1"}]}]',
+          solutionAst: '[]',
+        ),
+      },
+      dashboard: const rust_api.DiagnosticDashboardDto(
+        bleed: [
+          rust_api.BleedRowDto(
+            topicId: 'toc.tm_undecid',
+            negMistakes: 2,
+            marksBled: 1.33,
+            recklessGuesses: 1,
+          ),
+        ],
+        quadrants: [],
+        calibration: [],
+        topRoi: [
+          rust_api.RoiRowDto(
+            topicId: 'toc.tm_undecid',
+            domain: 'toc',
+            csWeight: 3.0,
+            mastery: 0.1,
+            roiMarksPerHr: 2.70,
+          ),
+        ],
+        recommendedDetox: rust_api.DetoxPrescriptionDto.msqDeconstructor,
+        detoxReason: 'MSQ partial errors.',
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const GraterApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('$longTitle · Prereq remediation'), findsOneWidget);
+
+    await tester.tap(find.text('Start Daily Sprint (1 questions)'));
+    await tester.pumpAndSettle();
+    expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.insights));
+    await tester.pumpAndSettle();
+    expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
+    final bleedTile = find.text(longTitle);
+    await tester.scrollUntilVisible(bleedTile, 200);
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    await tester.tap(bleedTile);
+    await tester.pumpAndSettle();
+    expect(find.text('No active questions for $longTitle'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
