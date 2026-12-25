@@ -2,10 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
 import 'package:grater/features/mistakes_history_screen.dart';
+import 'package:grater/features/sprint/answer_review_screen.dart';
+import 'package:grater/features/sprint/sprint_runner_screen.dart';
+import 'package:grater/render/ast_renderer.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
 import 'package:grater/features/settings/settings_screen.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
+import 'package:grater/widgets/grater_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_bridge.dart';
@@ -231,5 +235,140 @@ void main() {
     expect(light.textTheme.bodyMedium?.fontFamily, GraterTokens.fontDisplay);
     expect(GraterTokens.mono().fontFamily, GraterTokens.fontMono);
     expect(GraterTokens.cropPaper, Colors.white);
+  });
+
+  testWidgets('Sprint renders optionsJson text and confidence-as-submit', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final q = rust_api.QuestionDetailDto(
+      id: 'Q1',
+      topicId: 'coa.cache_mem',
+      qType: 'MCQ',
+      marks: 2,
+      negMarks: -0.6667,
+      expectedSecs: 165,
+      sourceLabel: 'GATE CS-2026-S2 Q1',
+      year: 2026,
+      answerSource: 'OFFICIAL',
+      gradeable: true,
+      deprecated2027: false,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Cache Q1"}]}]',
+      optionsJson:
+          '["64 KB data, 18 KB tag","64 KB data, 2.25 KB tag","32 KB, 2.25 KB","128 KB, 4.5 KB"]',
+      solutionAst: '[]',
+    );
+    final bridge = FakeGraterBridge(questions: {'Q1': q});
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('64 KB data, 18 KB tag'), findsOneWidget);
+    await tester.tap(find.text('64 KB data, 18 KB tag'));
+    await tester.tap(find.text('Sure'));
+    await tester.pumpAndSettle();
+    expect(bridge.submissions.length, 1);
+    expect(bridge.submissions.first.$3, 'SURE');
+  });
+
+  testWidgets('Desktop Sprint uses two-column option grid', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final q = rust_api.QuestionDetailDto(
+      id: 'Q1',
+      topicId: 'coa.cache_mem',
+      qType: 'MCQ',
+      marks: 2,
+      negMarks: -0.6667,
+      expectedSecs: 165,
+      sourceLabel: 'GATE CS-2026-S2 Q1',
+      year: 2026,
+      answerSource: 'OFFICIAL',
+      gradeable: true,
+      deprecated2027: false,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Cache Q1"}]}]',
+      solutionAst: '[]',
+    );
+    final bridge = FakeGraterBridge(questions: {'Q1': q});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GraterCard), findsWidgets);
+    expect(find.text('Option A'), findsOneWidget);
+    expect(find.text('Option B'), findsOneWidget);
+  });
+
+  testWidgets('Answer Review shows trap breakdown and FSRS scheduling', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final q = rust_api.QuestionDetailDto(
+      id: 'Q1',
+      topicId: 'coa.cache_mem',
+      qType: 'MCQ',
+      marks: 2,
+      negMarks: -0.6667,
+      expectedSecs: 165,
+      sourceLabel: 'GATE CS-2026-S2 Q1',
+      year: 2026,
+      answerSource: 'OFFICIAL',
+      gradeable: true,
+      deprecated2027: false,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Cache Q1"}]}]',
+      solutionAst:
+          '[{"t":"paragraph","inlines":[{"t":"text","v":"Divide bits by 8"}]}]',
+    );
+    const verdict = rust_api.AttemptVerdictDto(
+      attemptId: 'a1',
+      isCorrect: false,
+      isSkipped: false,
+      scoreDelta: -0.67,
+      fsrsRating: 1,
+      falseMastery: true,
+      nextIntervalDays: 1,
+      nextDueMs: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnswerReviewScreen(
+          question: q,
+          verdict: verdict,
+          confidence: 'SURE',
+          elapsedMs: 44000,
+          index: 2,
+          total: 12,
+          topicTitle: 'Cache & Memory Hierarchy',
+          assetLoader: (id) async => ('image/png', kTestPngBytes),
+          assetCache: AstAssetCache(),
+          onTag: (_) async {},
+          onNext: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Answer Review'), findsOneWidget);
+    expect(find.text('Trap breakdown'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Next due: 1d (Reset)'), 400);
+    expect(find.text('Next due: 1d (Reset)'), findsOneWidget);
+    await tester.tap(find.text('View prompt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cache Q1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

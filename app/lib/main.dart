@@ -330,7 +330,9 @@ class StartupErrorScreen extends StatelessWidget {
                     Text('Diagnostic log', style: tt.titleSmall),
                     const SizedBox(height: GraterTokens.sm),
                     SelectableText(
-                      'ERR_CORPUS_INIT\n$error\nstore: local://grater_v1.db',
+                      'ERR_CORPUS_INIT\n$error\n'
+                      'store: local://grater_v1.db\n'
+                      'corpus: gate_cs_2027_bundle.sqlite',
                       style: GraterTokens.captionMono,
                     ),
                   ],

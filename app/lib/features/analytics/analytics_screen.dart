@@ -330,16 +330,21 @@ class AnalyticsScreen extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'X: actual / expected time (0–2.2×) · Y: topic accuracy (0–100%)',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 12,
                       runSpacing: 4,
                       children: [
                         for (final (color, label) in [
-                          (Colors.green, 'Fast & right'),
-                          (Colors.amber.shade700, 'Slow & right'),
-                          (Colors.deepOrange, 'Fast & wrong'),
-                          (Colors.red, 'Slow & wrong'),
+                          ('FAST_RIGHT', 'Fast Right'),
+                          ('SLOW_RIGHT', 'Slow Right'),
+                          ('FAST_WRONG', 'Fast Wrong'),
+                          ('SLOW_WRONG', 'Slow Wrong'),
                         ])
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -348,7 +353,11 @@ class AnalyticsScreen extends ConsumerWidget {
                                 width: 10,
                                 height: 10,
                                 decoration: BoxDecoration(
-                                  color: color,
+                                  color: _quadrantColor(
+                                    color,
+                                    Theme.of(context).brightness ==
+                                        Brightness.dark,
+                                  ),
                                   shape: BoxShape.circle,
                                 ),
                               ),

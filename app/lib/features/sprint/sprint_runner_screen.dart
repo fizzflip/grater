@@ -11,6 +11,7 @@ import '../../render/ast_renderer.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import 'answer_review_screen.dart';
 import 'sprint_summary_screen.dart';
 
 const _errorTags = [
@@ -26,7 +27,10 @@ class _SavedAttempt {
   final int? mcqSelected;
   final int msqMask;
   final String natText;
+  final String itemId;
   final String confidence;
+  final String qType;
+  final String topicTitle;
   final Duration elapsed;
   final rust_api.AttemptVerdictDto verdict;
   final String? taggedError;
@@ -36,7 +40,10 @@ class _SavedAttempt {
     required this.mcqSelected,
     required this.msqMask,
     required this.natText,
+    required this.itemId,
     required this.confidence,
+    required this.qType,
+    required this.topicTitle,
     required this.elapsed,
     required this.verdict,
     required this.taggedError,
@@ -48,7 +55,10 @@ class _SavedAttempt {
         mcqSelected: mcqSelected,
         msqMask: msqMask,
         natText: natText,
+        itemId: itemId,
         confidence: confidence,
+        qType: qType,
+        topicTitle: topicTitle,
         elapsed: elapsed,
         verdict: verdict,
         taggedError: taggedError ?? this.taggedError,
@@ -294,6 +304,24 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     }
   }
 
+  String _optionLabel(rust_api.QuestionDetailDto q, int i) {
+    final raw = q.optionsJson;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List && i < decoded.length) {
+          return decoded[i].toString();
+        }
+        if (decoded is Map) {
+          final key = String.fromCharCode(65 + i);
+          final v = decoded[key] ?? decoded[i.toString()];
+          if (v != null) return v.toString();
+        }
+      } catch (_) {}
+    }
+    return 'Option ${String.fromCharCode(65 + i)}';
+  }
+
   bool _canSubmit(rust_api.QuestionDetailDto q) {
     if (_isReadOnly(q)) return false;
     return switch (q.qType) {
@@ -328,7 +356,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     };
   }
 
-  Future<void> _submit({bool skip = false}) async {
+  Future<void> _submit({bool skip = false, String? confidence}) async {
     final q = _q;
     if (q == null || _isReadOnly(q) || _verdict != null || _submitting) return;
     final responseJson = skip
@@ -351,7 +379,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           .submitAttempt(
             itemId: q.id,
             responseJson: responseJson,
-            confidenceStr: _confidence,
+            confidenceStr: confidence ?? _confidence,
             elapsedMs: BigInt.from(elapsed.inMilliseconds),
           );
       if (!mounted || seq != _loadSeq) return;
@@ -359,7 +387,11 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         mcqSelected: _mcqSelected,
         msqMask: _msqMask,
         natText: _natCtrl.text,
-        confidence: _confidence,
+        itemId: q.id,
+        confidence: confidence ?? _confidence,
+        qType: q.qType,
+        topicTitle:
+            ref.read(topicTitlesProvider).value?[q.topicId] ?? q.topicId,
         elapsed: elapsed,
         verdict: verdict,
         taggedError: null,
@@ -591,43 +623,146 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                               ),
                             if (_verdict == null && !readOnly) ...[
                               const SizedBox(height: 12),
-                              if (q.qType == 'MCQ')
-                                RadioGroup<int>(
-                                  groupValue: _mcqSelected,
-                                  onChanged: (v) {
-                                    if (_submitting) return;
-                                    setState(() {
-                                      _mcqSelected = v;
-                                      _error = null;
-                                    });
-                                  },
-                                  child: Column(
-                                    children: [
-                                      for (var i = 0; i < 4; i++)
-                                        RadioListTile<int>(
-                                          value: i,
-                                          enabled: !_submitting,
-                                          title: Text(
-                                            'Option ${String.fromCharCode(65 + i)}',
+                              Builder(
+                                builder: (ctx) {
+                                  final wide =
+                                      MediaQuery.sizeOf(ctx).width >=
+                                      GraterTokens.wideBreakpoint;
+                                  if (!wide) {
+                                    return Column(
+                                      children: [
+                                        if (q.qType == 'MCQ')
+                                          RadioGroup<int>(
+                                            groupValue: _mcqSelected,
+                                            onChanged: (v) {
+                                              if (_submitting) return;
+                                              setState(() {
+                                                _mcqSelected = v;
+                                                _error = null;
+                                              });
+                                            },
+                                            child: Column(
+                                              children: [
+                                                for (var i = 0; i < 4; i++)
+                                                  RadioListTile<int>(
+                                                    value: i,
+                                                    enabled: !_submitting,
+                                                    title: Text(
+                                                      _optionLabel(q, i),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              if (q.qType == 'MSQ')
-                                for (var i = 0; i < 4; i++)
-                                  CheckboxListTile(
-                                    value: ((_msqMask >> i) & 1) == 1,
-                                    title: Text(
-                                      'Option ${String.fromCharCode(65 + i)}',
+                                        if (q.qType == 'MSQ')
+                                          for (var i = 0; i < 4; i++)
+                                            CheckboxListTile(
+                                              value: ((_msqMask >> i) & 1) == 1,
+                                              title: Text(_optionLabel(q, i)),
+                                              onChanged: _submitting
+                                                  ? null
+                                                  : (_) => setState(() {
+                                                      _msqMask ^= (1 << i);
+                                                      _error = null;
+                                                    }),
+                                            ),
+                                      ],
+                                    );
+                                  }
+                                  return RadioGroup<int>(
+                                    groupValue: _mcqSelected,
+                                    onChanged: (v) {
+                                      if (_submitting) return;
+                                      setState(() {
+                                        _mcqSelected = v;
+                                        _error = null;
+                                      });
+                                    },
+                                    child: LayoutBuilder(
+                                      builder: (_, box) {
+                                        const gap = GraterTokens.sm;
+                                        final cellWidth =
+                                            (box.maxWidth - gap) / 2;
+                                        return Wrap(
+                                          spacing: gap,
+                                          runSpacing: gap,
+                                          children: [
+                                            for (var i = 0; i < 4; i++)
+                                              SizedBox(
+                                                width: cellWidth,
+                                                child: GraterCard(
+                                                  padding: const EdgeInsets.all(
+                                                    GraterTokens.md,
+                                                  ),
+                                                  onTap: _submitting
+                                                      ? null
+                                                      : () => setState(() {
+                                                          if (q.qType ==
+                                                              'MCQ') {
+                                                            _mcqSelected = i;
+                                                          } else if (q.qType ==
+                                                              'MSQ') {
+                                                            _msqMask ^=
+                                                                (1 << i);
+                                                          }
+                                                          _error = null;
+                                                        }),
+                                                  surfaceColor:
+                                                      (q.qType == 'MCQ' &&
+                                                              _mcqSelected ==
+                                                                  i) ||
+                                                          (q.qType == 'MSQ' &&
+                                                              ((_msqMask >> i) &
+                                                                      1) ==
+                                                                  1)
+                                                      ? Theme.of(ctx)
+                                                            .colorScheme
+                                                            .secondaryContainer
+                                                      : null,
+                                                  child: Row(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      if (q.qType == 'MCQ')
+                                                        Radio<int>(value: i)
+                                                      else
+                                                        Checkbox(
+                                                          value:
+                                                              ((_msqMask >> i) &
+                                                                  1) ==
+                                                              1,
+                                                          onChanged: _submitting
+                                                              ? null
+                                                              : (_) => setState(
+                                                                  () =>
+                                                                      _msqMask ^=
+                                                                          (1 <<
+                                                                          i),
+                                                                ),
+                                                        ),
+                                                      const SizedBox(
+                                                        width: GraterTokens.sm,
+                                                      ),
+                                                      Expanded(
+                                                        child: Text(
+                                                          _optionLabel(q, i),
+                                                          style: Theme.of(ctx)
+                                                              .textTheme
+                                                              .bodyMedium,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        );
+                                      },
                                     ),
-                                    onChanged: _submitting
-                                        ? null
-                                        : (_) => setState(() {
-                                            _msqMask ^= (1 << i);
-                                            _error = null;
-                                          }),
-                                  ),
+                                  );
+                                },
+                              ),
                               if (q.qType == 'NAT')
                                 TextField(
                                   controller: _natCtrl,
@@ -674,13 +809,83 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                               ),
                                             ),
                                           ),
-                                          TextButton.icon(
-                                            onPressed: _retryCurrent,
-                                            icon: const Icon(
-                                              Icons.refresh,
-                                              size: 16,
-                                            ),
-                                            label: const Text('Retry'),
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              TextButton.icon(
+                                                onPressed: () {
+                                                  final cur = _q;
+                                                  final verdict = _verdict;
+                                                  if (cur == null ||
+                                                      verdict == null) {
+                                                    return;
+                                                  }
+                                                  Navigator.of(
+                                                    context,
+                                                  ).push<void>(
+                                                    MaterialPageRoute<void>(
+                                                      builder: (_) => AnswerReviewScreen(
+                                                        question: cur,
+                                                        verdict: verdict,
+                                                        confidence:
+                                                            _savedAttempts[cur
+                                                                    .id]
+                                                                ?.confidence ??
+                                                            _confidence,
+                                                        elapsedMs:
+                                                            _frozenElapsed
+                                                                .inMilliseconds,
+                                                        taggedError:
+                                                            _savedAttempts[cur
+                                                                    .id]
+                                                                ?.taggedError ??
+                                                            _taggedError,
+                                                        index: _index,
+                                                        total: widget
+                                                            .questionIds
+                                                            .length,
+                                                        topicTitle:
+                                                            titles[cur
+                                                                .topicId] ??
+                                                            cur.topicId,
+                                                        assetLoader: (id) =>
+                                                            bridge
+                                                                .getAssetBytes(
+                                                                  assetId: id,
+                                                                ),
+                                                        assetCache: assetCache,
+                                                        onTag: _tagError,
+                                                        onNext:
+                                                            _index + 1 <
+                                                                widget
+                                                                    .questionIds
+                                                                    .length
+                                                            ? () {
+                                                                Navigator.pop(
+                                                                  context,
+                                                                );
+                                                                _next();
+                                                              }
+                                                            : null,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                                icon: PhosphorIcon(
+                                                  PhosphorIconsFill.notePencil,
+                                                  size: 16,
+                                                ),
+                                                label: const Text('Review'),
+                                              ),
+                                              TextButton.icon(
+                                                onPressed: _retryCurrent,
+                                                icon: const Icon(
+                                                  Icons.refresh,
+                                                  size: 16,
+                                                ),
+                                                label: const Text('Retry'),
+                                              ),
+                                            ],
                                           ),
                                         ],
                                       ),
@@ -767,16 +972,28 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_verdict == null && !readOnly)
-                        SegmentedButton<String>(
-                          segments: const [
-                            ButtonSegment(value: 'GUESS', label: Text('Guess')),
-                            ButtonSegment(value: 'FIFTY', label: Text('50-50')),
-                            ButtonSegment(value: 'SURE', label: Text('Sure')),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: GraterTokens.sm,
+                          children: [
+                            for (final (code, label, icon) in const [
+                              ('GUESS', 'Guess', PhosphorIconsFill.diceFour),
+                              ('FIFTY', '50-50', PhosphorIconsFill.scales),
+                              ('SURE', 'Sure', PhosphorIconsFill.checkCircle),
+                            ])
+                              ActionChip(
+                                avatar: PhosphorIcon(icon, size: 15),
+                                label: Text(label),
+                                backgroundColor: _confidence == code
+                                    ? Theme.of(
+                                        context,
+                                      ).colorScheme.secondaryContainer
+                                    : null,
+                                onPressed: _submitting
+                                    ? null
+                                    : () => _submit(confidence: code),
+                              ),
                           ],
-                          selected: {_confidence},
-                          onSelectionChanged: _submitting
-                              ? null
-                              : (s) => setState(() => _confidence = s.first),
                         ),
                       const SizedBox(height: 8),
                       Row(
@@ -989,9 +1206,19 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   void _finishSprint(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final verdicts = [
+    final savedList = [
       for (final id in widget.questionIds)
-        if (_savedAttempts.containsKey(id)) _savedAttempts[id]!.verdict,
+        if (_savedAttempts.containsKey(id)) _savedAttempts[id]!,
+    ];
+    final verdicts = [for (final a in savedList) a.verdict];
+    final reviews = [
+      for (final a in savedList)
+        SprintReview(
+          topicTitle: a.topicTitle,
+          qType: a.qType,
+          confidence: a.confidence,
+          verdict: a.verdict,
+        ),
     ];
     ref.read(sprintVerdictsProvider.notifier).clear();
     for (final v in verdicts) {
@@ -1011,9 +1238,45 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         maxChildSize: 0.95,
         builder: (_, controller) => SprintSummarySheet(
           verdicts: verdicts,
+          reviews: reviews,
           elapsedMs: elapsed,
-          titles: ref.watch(topicTitlesProvider).value ?? const {},
           scrollController: controller,
+          onReviewAnswers: savedList.isEmpty
+              ? null
+              : () async {
+                  final first = savedList.firstWhere(
+                    (a) => !a.verdict.isCorrect && !a.verdict.isSkipped,
+                    orElse: () => savedList.first,
+                  );
+                  final idx = widget.questionIds.indexOf(first.itemId);
+                  final bridgeRef = ref.read(bridgeProvider);
+                  final q = _q?.id == first.itemId
+                      ? _q!
+                      : await bridgeRef.getQuestionDetail(
+                          questionId: first.itemId,
+                        );
+                  if (!context.mounted) return;
+                  Navigator.pop(ctx);
+                  if (!context.mounted) return;
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AnswerReviewScreen(
+                        question: q,
+                        verdict: first.verdict,
+                        confidence: first.confidence,
+                        taggedError: first.taggedError,
+                        elapsedMs: first.elapsed.inMilliseconds,
+                        index: idx < 0 ? 0 : idx,
+                        total: widget.questionIds.length,
+                        topicTitle: first.topicTitle,
+                        assetLoader: (id) =>
+                            bridgeRef.getAssetBytes(assetId: id),
+                        assetCache: ref.read(astAssetCacheProvider),
+                        onTag: _tagError,
+                      ),
+                    ),
+                  );
+                },
           onClose: () {
             Navigator.pop(ctx);
             ref

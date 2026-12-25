@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../bridge/api.dart' as rust_api;
 import '../state/providers.dart';
 import '../theme/grater_theme.dart';
 import '../widgets/grater_widgets.dart';
@@ -90,21 +91,60 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen>
                   maxWidth: 900,
                   child: ListView(
                     children: [
-                      Row(
+                      const SizedBox(height: GraterTokens.lg),
+                      Text('Mistakes', style: tt.headlineMedium),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(
+                        'Last ${ref.watch(diagnosticsWindowProvider)} days · '
+                        '${mistakesAsync.value?.length ?? 0} missed · '
+                        '${historyAsync.value?.length ?? 0} sprints',
+                        style: tt.bodySmall,
+                      ),
+                      const SizedBox(height: GraterTokens.lg),
+                      Wrap(
+                        spacing: GraterTokens.sm,
                         children: [
-                          Expanded(
-                            child: Text(
-                              'Re-drill missed PYQs',
-                              style: tt.titleMedium,
-                            ),
+                          StatusBadge(
+                            label:
+                                'Mistakes (${mistakesAsync.value?.length ?? 0})',
                           ),
-                          FilledButton(
-                            onPressed: () => _redrill(context, ref),
-                            child: const Text('Practice'),
+                          StatusBadge(
+                            label:
+                                'Sprint History (${historyAsync.value?.length ?? 0})',
                           ),
                         ],
                       ),
                       const SizedBox(height: GraterTokens.md),
+                      GraterCard(
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Re-drill missed PYQs',
+                                    style: tt.titleSmall,
+                                  ),
+                                  const SizedBox(height: GraterTokens.xs),
+                                  Text(
+                                    '${mistakesAsync.value?.length ?? 0} due for review · '
+                                    '${mistakesAsync.value?.where((m) => m.falseMastery).length ?? 0} False Mastery traps',
+                                    style: tt.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            FilledButton(
+                              onPressed: () => _redrill(context, ref),
+                              child: const Text('Practice'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: GraterTokens.sm),
+                      Text('Filter by root cause', style: tt.titleSmall),
+                      const SizedBox(height: GraterTokens.sm),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
@@ -214,6 +254,39 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen>
                   maxWidth: 900,
                   child: ListView(
                     children: [
+                      const SizedBox(height: GraterTokens.lg),
+                      GraterCard(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            Expanded(
+                              child: _stat(
+                                'Sprints',
+                                '${historyAsync.value?.length ?? 0}',
+                                tt,
+                                cs,
+                              ),
+                            ),
+                            Expanded(
+                              child: _stat(
+                                'Avg accuracy',
+                                '${_avgAccuracy(historyAsync.value ?? const [])}%',
+                                tt,
+                                cs,
+                              ),
+                            ),
+                            Expanded(
+                              child: _stat(
+                                'Net marks',
+                                '+${_netMarks(historyAsync.value ?? const []).toStringAsFixed(1)}',
+                                tt,
+                                cs,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: GraterTokens.md),
                       historyAsync.when(
                         loading: () =>
                             const Center(child: CircularProgressIndicator()),
@@ -273,4 +346,31 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen>
       ),
     );
   }
+
+  static Widget _stat(
+    String label,
+    String value,
+    TextTheme tt,
+    ColorScheme cs,
+  ) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        value,
+        style: GraterTokens.mono(size: 16).copyWith(color: cs.primary),
+      ),
+      const SizedBox(height: GraterTokens.xs),
+      Text(label, style: tt.bodySmall),
+    ],
+  );
+
+  static int _avgAccuracy(List<rust_api.SprintHistoryRowDto> rows) {
+    if (rows.isEmpty) return 0;
+    final total = rows.fold<int>(0, (s, r) => s + r.totalQuestions);
+    if (total == 0) return 0;
+    return ((rows.fold<int>(0, (s, r) => s + r.correct) / total) * 100).round();
+  }
+
+  static double _netMarks(List<rust_api.SprintHistoryRowDto> rows) =>
+      rows.fold<double>(0, (s, r) => s + r.totalScore);
 }
