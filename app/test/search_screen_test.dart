@@ -60,7 +60,11 @@ void main() {
         findsOneWidget,
       );
 
+      expect(find.byTooltip('Clear search'), findsNothing);
       await tester.enterText(find.byType(TextField), 'old');
+      await tester.pump();
+      // Clear icon updates synchronously without waiting for the 200ms debounce.
+      expect(find.byTooltip('Clear search'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 220));
       await tester.enterText(find.byType(TextField), 'paging');
       await tester.pump(const Duration(milliseconds: 220));
@@ -94,6 +98,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Legacy paging hit'), findsOneWidget);
       expect(find.text('No verified official key — read-only'), findsOneWidget);
+
+      // Done returns to the originating Search tab instead of Today.
+      await tester.tap(find.widgetWithText(FilledButton, 'Done'));
+      await tester.pumpAndSettle();
+      expect(container.read(tabIndexProvider), 2);
+      expect(find.text('Demand Paging'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pump();
+      expect(find.byTooltip('Clear search'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

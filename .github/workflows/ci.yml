@@ -25,10 +25,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - uses: extractions/setup-crate@v1
+      - uses: extractions/setup-crate@v2
         with:
-          owner: tamasfe
-          name: taplo
+          repo: tamasfe/taplo
       - run: taplo fmt --check Cargo.toml crates/*/Cargo.toml
       - name: Show sccache stats
         if: always()
@@ -42,7 +41,7 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: pip install -r tools/requirements.txt ruff yamllint

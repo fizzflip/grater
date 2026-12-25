@@ -7,6 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';
 
+class _QuadrantSpot extends ScatterSpot {
+  final rust_api.QuadrantRowDto row;
+
+  _QuadrantSpot(super.x, super.y, {required this.row, super.dotPainter});
+}
+
 class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
 
@@ -26,7 +32,7 @@ class AnalyticsScreen extends ConsumerWidget {
 
   Color _quadrantColor(String quadrant) => switch (quadrant) {
     'FAST_RIGHT' => Colors.green,
-    'SLOW_RIGHT' => Colors.amber,
+    'SLOW_RIGHT' => Colors.amber.shade700,
     'FAST_WRONG' => Colors.deepOrange,
     _ => Colors.red,
   };
@@ -49,6 +55,7 @@ class AnalyticsScreen extends ConsumerWidget {
         );
         return;
       }
+      ref.read(sprintOriginTabProvider.notifier).set(3);
       ref.read(sprintStartIndexProvider.notifier).set(0);
       ref.read(sprintQueueProvider.notifier).set(ids);
       ref.read(tabIndexProvider.notifier).set(1);
@@ -130,16 +137,21 @@ class AnalyticsScreen extends ConsumerWidget {
                                 );
                                 final spots = [
                                   for (final q in dash.quadrants)
-                                    ScatterSpot(
+                                    _QuadrantSpot(
                                       q.speedRatio.clamp(0.05, maxX - 0.05),
                                       q.accuracyPct.clamp(0, 100),
+                                      row: q,
                                       dotPainter: FlDotCirclePainter(
                                         radius: 7,
                                         color: _quadrantColor(q.quadrant),
                                       ),
                                     ),
                                 ];
+                                final colorScheme = Theme.of(
+                                  context,
+                                ).colorScheme;
                                 return ScatterChart(
+                                  duration: Duration.zero,
                                   ScatterChartData(
                                     minX: 0,
                                     maxX: maxX,
@@ -191,24 +203,22 @@ class AnalyticsScreen extends ConsumerWidget {
                                     ),
                                     scatterTouchData: ScatterTouchData(
                                       touchTooltipData: ScatterTouchTooltipData(
+                                        getTooltipColor: (_) =>
+                                            colorScheme.inverseSurface,
                                         getTooltipItems: (spot) {
-                                          final idx = spots.indexWhere(
-                                            (s) =>
-                                                s.x == spot.x && s.y == spot.y,
-                                          );
-                                          if (idx < 0 ||
-                                              idx >= dash.quadrants.length) {
+                                          if (spot is! _QuadrantSpot) {
                                             return null;
                                           }
-                                          final q = dash.quadrants[idx];
+                                          final q = spot.row;
                                           final label =
                                               titles[q.topicId] ?? q.topicId;
                                           return ScatterTooltipItem(
                                             '$label\nn=${q.attemptsN} · '
                                             '${q.accuracyPct.toStringAsFixed(0)}% · '
                                             '${q.speedRatio.toStringAsFixed(2)}x',
-                                            textStyle: const TextStyle(
-                                              color: Colors.white,
+                                            textStyle: TextStyle(
+                                              color:
+                                                  colorScheme.onInverseSurface,
                                               fontSize: 12,
                                             ),
                                           );
@@ -255,9 +265,9 @@ class AnalyticsScreen extends ConsumerWidget {
                     spacing: 12,
                     runSpacing: 4,
                     children: [
-                      for (final (color, label) in const [
+                      for (final (color, label) in [
                         (Colors.green, 'Fast & right'),
-                        (Colors.amber, 'Slow & right'),
+                        (Colors.amber.shade700, 'Slow & right'),
                         (Colors.deepOrange, 'Fast & wrong'),
                         (Colors.red, 'Slow & wrong'),
                       ])

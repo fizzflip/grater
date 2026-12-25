@@ -191,7 +191,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
         deviceId =
             'dev_${Platform.operatingSystem}_'
             '${DateTime.now().microsecondsSinceEpoch}_'
-            '${Random().nextInt(1 << 30)}';
+            '${Random.secure().nextInt(1 << 30)}';
         await prefs.setString('device_id', deviceId);
       }
 

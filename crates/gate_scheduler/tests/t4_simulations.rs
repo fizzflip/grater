@@ -394,7 +394,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             .items
             .iter()
             .filter(|i| i.bucket == PlanBucket::Detox)
-            .all(|i| i.rationale.contains("Skip-discipline"))
+            .all(|i| i.rationale.contains("Speed-ladder"))
     );
 
     // 5. Add 5 wrong attempts with 3 SILLY_CALC (3/6 total wrong = 50% >= 25%) -> Detox switches to NAT precision.

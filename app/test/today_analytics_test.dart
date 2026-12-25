@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
@@ -514,4 +515,68 @@ void main() {
     expect(find.textContaining('target 01:30'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'ScatterChart tooltips stay distinct when two topics tie on coordinates',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        examDate: _isoOffsetDays(45),
+        topicTitles: const [
+          rust_api.TopicTitleDto(id: 'os.sched', title: 'CPU Scheduling'),
+          rust_api.TopicTitleDto(id: 'db.norm', title: 'Normalization'),
+        ],
+        dashboard: const rust_api.DiagnosticDashboardDto(
+          bleed: [],
+          quadrants: [
+            rust_api.QuadrantRowDto(
+              topicId: 'os.sched',
+              attemptsN: 4,
+              accuracyPct: 75.0,
+              speedRatio: 1.25,
+              quadrant: 'SLOW_RIGHT',
+            ),
+            rust_api.QuadrantRowDto(
+              topicId: 'db.norm',
+              attemptsN: 3,
+              accuracyPct: 75.0,
+              speedRatio: 1.25,
+              quadrant: 'SLOW_RIGHT',
+            ),
+          ],
+          calibration: [],
+          topRoi: [],
+          recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
+          detoxReason: 'No acute bleed.',
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.insights));
+      await tester.pumpAndSettle();
+
+      final chart = tester.widget<ScatterChart>(find.byType(ScatterChart));
+      final spots = chart.data.scatterSpots;
+      expect(spots.length, 2);
+      final tooltipData = chart.data.scatterTouchData.touchTooltipData;
+      final t0 = tooltipData.getTooltipItems(spots[0]);
+      final t1 = tooltipData.getTooltipItems(spots[1]);
+      expect(t0?.text, contains('CPU Scheduling'));
+      expect(t1?.text, contains('Normalization'));
+
+      final ctx = tester.element(find.byType(ScatterChart));
+      final scheme = Theme.of(ctx).colorScheme;
+      expect(tooltipData.getTooltipColor(spots[0]), scheme.inverseSurface);
+      expect(t0?.textStyle?.color, scheme.onInverseSurface);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

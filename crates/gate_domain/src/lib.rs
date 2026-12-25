@@ -8,6 +8,81 @@ use serde::{Deserialize, Serialize};
 /// Milliseconds in one UTC day; shared by scheduler, analytics and simulations.
 pub const MS_PER_DAY_MS: i64 = 86_400_000;
 
+/// Detox prescription thresholds shared by `gate_analytics` and `gate_scheduler`.
+pub const DETOX_MIN_BLEED: f64 = 3.0;
+pub const DETOX_MSQ_MIN_N: i64 = 4;
+pub const DETOX_MSQ_MAX_ACC: f64 = 0.55;
+pub const DETOX_CALC_MIN_WRONG: i64 = 5;
+
+/// Shared unrounded ROI expression (recoverable marks per study hour) over
+/// `content.topics t` left-joined with a `topic_mastery m` CTE (`recent_acc`).
+pub const ROI_SCORE_SQL: &str = "COALESCE((t.cs_weight * (1.0 - COALESCE(m.recent_acc, 0.0))) / (NULLIF(t.est_study_mins, 0) / 60.0), 0.0)";
+
+/// Shared 7-day aggregate metrics query consumed by [`classify_detox`].
+/// Parameter `?1` is `since_7d_ms`.
+pub const DETOX_METRICS_SQL: &str = "SELECT
+    COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0),
+    COALESCE(SUM(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
+    COALESCE(AVG(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN is_correct END), 1.0),
+    COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 AND error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0)
+ FROM attempts
+ WHERE attempted_at_ms >= ?1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum DetoxPrescription {
+    SkipDiscipline,
+    MsqDeconstructor,
+    CalcSprint,
+    SpeedLadder,
+}
+
+impl DetoxPrescription {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SkipDiscipline => "SKIP_DISCIPLINE",
+            Self::MsqDeconstructor => "MSQ_DECONSTRUCTOR",
+            Self::CalcSprint => "CALC_SPRINT",
+            Self::SpeedLadder => "SPEED_LADDER",
+        }
+    }
+
+    /// Question type served by the daily planner's Detox bucket for this prescription.
+    #[must_use]
+    pub fn target_q_type(&self) -> &'static str {
+        match self {
+            Self::MsqDeconstructor => "MSQ",
+            Self::CalcSprint => "NAT",
+            Self::SkipDiscipline | Self::SpeedLadder => "MCQ",
+        }
+    }
+}
+
+/// Pure 4-branch detox classifier shared by `gate_analytics` and `gate_scheduler`.
+///
+/// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
+/// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder`.
+#[must_use]
+pub fn classify_detox(
+    total_bleed: f64,
+    msq_n: i64,
+    msq_acc: f64,
+    wrong_n: i64,
+    calc_errs: i64,
+) -> DetoxPrescription {
+    if total_bleed >= DETOX_MIN_BLEED {
+        DetoxPrescription::SkipDiscipline
+    } else if msq_n >= DETOX_MSQ_MIN_N && msq_acc < DETOX_MSQ_MAX_ACC {
+        DetoxPrescription::MsqDeconstructor
+    } else if wrong_n >= DETOX_CALC_MIN_WRONG && calc_errs.saturating_mul(4) >= wrong_n {
+        DetoxPrescription::CalcSprint
+    } else {
+        DetoxPrescription::SpeedLadder
+    }
+}
+
 /// Current Unix timestamp in milliseconds, clamped to `0..=i64::MAX`.
 #[must_use]
 pub fn now_ms() -> i64 {
@@ -251,12 +326,6 @@ pub fn parse_official_answer(q_type: QuestionType, raw: &str) -> Result<AnswerSp
             Ok(AnswerSpec::Nat { ranges })
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CompiledOption {
-    pub key: String, // "A".."D"
-    pub ast: Vec<AstBlock>,
 }
 
 // ---------- Pre-compiled render AST ----------
@@ -602,15 +671,6 @@ mod tests {
         let blocks_back: Vec<AstBlock> = serde_json::from_str(&blocks_json).unwrap();
         assert_eq!(blocks_back.len(), 8);
 
-        let opt = CompiledOption {
-            key: "A".into(),
-            ast: blocks_back,
-        };
-        let opt_json = serde_json::to_string(&opt).unwrap();
-        let opt_back: CompiledOption = serde_json::from_str(&opt_json).unwrap();
-        assert_eq!(opt_back.key, "A");
-        assert_eq!(opt_back.ast.len(), 8);
-
         let syl_json = r#"{
             "version": "2027.1",
             "paper": "CS",
@@ -747,5 +807,43 @@ mod tests {
                 format!("\"{expected}\"")
             );
         }
+    }
+
+    #[test]
+    fn classify_detox_priority_and_target_q_type() {
+        assert_eq!(
+            classify_detox(3.0, 10, 0.0, 10, 10),
+            DetoxPrescription::SkipDiscipline
+        );
+        assert_eq!(DetoxPrescription::SkipDiscipline.target_q_type(), "MCQ");
+
+        assert_eq!(
+            classify_detox(2.99, 4, 0.54, 10, 10),
+            DetoxPrescription::MsqDeconstructor
+        );
+        assert_eq!(DetoxPrescription::MsqDeconstructor.target_q_type(), "MSQ");
+        assert_eq!(
+            classify_detox(0.0, 3, 0.0, 0, 0),
+            DetoxPrescription::SpeedLadder
+        );
+        assert_eq!(
+            classify_detox(0.0, 4, 0.55, 0, 0),
+            DetoxPrescription::SpeedLadder
+        );
+
+        assert_eq!(
+            classify_detox(0.0, 4, 0.55, 5, 2),
+            DetoxPrescription::CalcSprint
+        );
+        assert_eq!(
+            classify_detox(0.0, 0, 1.0, 8, 2),
+            DetoxPrescription::CalcSprint
+        );
+        assert_eq!(
+            classify_detox(0.0, 0, 1.0, 9, 2),
+            DetoxPrescription::SpeedLadder
+        );
+        assert_eq!(DetoxPrescription::CalcSprint.target_q_type(), "NAT");
+        assert_eq!(DetoxPrescription::SpeedLadder.target_q_type(), "MCQ");
     }
 }

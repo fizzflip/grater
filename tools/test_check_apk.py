@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import struct
 import sys
@@ -11,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_apk
@@ -120,6 +123,39 @@ class TestCheckApk(unittest.TestCase):
             errs = check_apk.verify_apk(apk, skip_sdk_tools=True)
             self.assertTrue(any("p_align=0x1000" in e for e in errs), errs)
             self.assertTrue(any("Missing DEX contract string" in e for e in errs), errs)
+
+    def test_warns_when_sdk_and_elf_tools_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apk = root / "app.apk"
+            so = root / "libgate_ffi.so"
+            so.write_bytes(_make_elf64_so())
+            frb = root / "frb_generated.dart"
+            frb.write_text("int get rustContentHash => 1234;\n", encoding="utf-8")
+            _build_fixture_apk(apk)
+
+            stdout = io.StringIO()
+            with (
+                mock.patch.object(check_apk, "ROOT", root),
+                mock.patch.object(
+                    check_apk, "_find_latest_build_tool", return_value=None
+                ),
+                mock.patch.object(check_apk.shutil, "which", return_value=None),
+                mock.patch.dict(
+                    check_apk.os.environ, {"ANDROID_HOME": str(root / "no-sdk")}
+                ),
+                contextlib.redirect_stdout(stdout),
+            ):
+                errs: list[str] = []
+                check_apk._check_sdk_tools(apk, {"arm64-v8a"}, errs)
+                check_apk._check_elf_needed_and_frb_hash(so, frb, errs)
+            out = stdout.getvalue()
+            self.assertEqual(errs, [])
+            self.assertIn("WARN: aapt2 not found", out)
+            self.assertIn("WARN: zipalign not found", out)
+            self.assertIn("WARN: apksigner or java not found", out)
+            self.assertIn("WARN: readelf not found", out)
+            self.assertIn("WARN: llvm-objdump not found", out)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,9 @@
+# Configuration for `flutter_rust_bridge_codegen` (v2).
+# FRB v2 derives `io_directory` from `rust_root` (no YAML override key);
+# runtime loading uses CMake install(FILES ...) on Linux, jniLibs on Android,
+# and FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR during `flutter run`.
 rust_input: crate::api
 rust_root: ../crates/gate_ffi
 dart_output: lib/bridge
 c_output: ios/Runner/frb_generated.h
 full_dep: false
-default_external_library_loader_config:
-  stem: gate_ffi
-  io_directory: ../target/release/
-  web_prefix: pkg/
-  wasm_bindgen_name: wasm_bindgen

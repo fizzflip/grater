@@ -7,10 +7,28 @@ import '../bridge/api.dart' as rust_api;
 
 typedef AstAssetLoader = Future<(String, Uint8List)> Function(String assetId);
 
+/// Decodes a JSON-encoded list of AST block maps, returning `null` if invalid.
+List<Map<String, dynamic>>? decodeAstBlocks(String astJson) {
+  try {
+    final dynamic decoded = jsonDecode(astJson);
+    if (decoded is! List) return null;
+    return [
+      for (final raw in decoded)
+        if (raw is Map<String, dynamic>) raw,
+    ];
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('AstView JSON decode failed: $e');
+    }
+    return null;
+  }
+}
+
 /// Renders pre-compiled AST JSON blocks emitted by gate_pack.
 /// Upstream corpus has zero LaTeX, so math blocks are shown as monospace text.
 class AstView extends StatelessWidget {
   final String astJson;
+  final List<Map<String, dynamic>>? predecodedBlocks;
   final TextStyle? baseStyle;
   final AstAssetLoader? assetLoader;
   final AstAssetCache? assetCache;
@@ -19,6 +37,7 @@ class AstView extends StatelessWidget {
   const AstView({
     super.key,
     required this.astJson,
+    this.predecodedBlocks,
     this.baseStyle,
     this.assetLoader,
     this.assetCache,
@@ -27,20 +46,8 @@ class AstView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    List<dynamic> blocks;
-    try {
-      final dynamic decoded = jsonDecode(astJson);
-      if (decoded is! List) {
-        return SelectableText(
-          astJson,
-          style: const TextStyle(fontFamily: 'monospace', color: Colors.orange),
-        );
-      }
-      blocks = decoded;
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('AstView JSON decode failed: $e');
-      }
+    final blocks = predecodedBlocks ?? decodeAstBlocks(astJson);
+    if (blocks == null) {
       return SelectableText(
         astJson,
         style: const TextStyle(fontFamily: 'monospace', color: Colors.orange),
@@ -53,15 +60,14 @@ class AstView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final raw in blocks)
-          if (raw is Map<String, dynamic>)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _buildBlock(
-                context,
-                raw,
-                style ?? const TextStyle(height: 1.55),
-              ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _buildBlock(
+              context,
+              raw,
+              style ?? const TextStyle(height: 1.55),
             ),
+          ),
       ],
     );
   }

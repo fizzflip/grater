@@ -7,7 +7,8 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use gate_domain::MS_PER_DAY_MS;
+pub use gate_domain::DetoxPrescription;
+use gate_domain::{DETOX_METRICS_SQL, MS_PER_DAY_MS, ROI_SCORE_SQL, classify_detox};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BleedRow {
@@ -41,27 +42,6 @@ pub struct RoiRow {
     pub cs_weight: f64,
     pub mastery: f64,
     pub roi_marks_per_hr: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum DetoxPrescription {
-    SkipDiscipline,
-    MsqDeconstructor,
-    CalcSprint,
-    SpeedLadder,
-}
-
-impl DetoxPrescription {
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::SkipDiscipline => "SKIP_DISCIPLINE",
-            Self::MsqDeconstructor => "MSQ_DECONSTRUCTOR",
-            Self::CalcSprint => "CALC_SPRINT",
-            Self::SpeedLadder => "SPEED_LADDER",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,7 +153,7 @@ pub fn query_calibration(conn: &Connection, since_ms: i64) -> Result<Vec<Calibra
 /// Lucky guesses (`fsrs_rating = 1`) count as `0.0` mastery. Ordering uses the
 /// unrounded ROI expression so rankings match `gate_scheduler::build_daily_plan`.
 pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec<RoiRow>> {
-    let mut stmt = conn.prepare(
+    let sql = format!(
         "WITH topic_mastery AS (
             SELECT topic_id,
                    AVG(CASE WHEN fsrs_rating = 1 THEN 0.0 ELSE is_correct END) AS recent_acc
@@ -182,24 +162,17 @@ pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec
             GROUP BY topic_id
          )
          SELECT t.id, t.domain, t.cs_weight, COALESCE(m.recent_acc, 0.0) AS mastery,
-                COALESCE(
-                    ROUND((t.cs_weight * (1.0 - COALESCE(m.recent_acc, 0.0)))
-                          / (NULLIF(t.est_study_mins, 0) / 60.0), 3),
-                    0.0
-                ) AS roi
+                ROUND({ROI_SCORE_SQL}, 3) AS roi
          FROM content.topics t
          LEFT JOIN topic_mastery m ON m.topic_id = t.id
          WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
-         ORDER BY COALESCE(
-                    (t.cs_weight * (1.0 - COALESCE(m.recent_acc, 0.0)))
-                    / (NULLIF(t.est_study_mins, 0) / 60.0),
-                    0.0
-                  ) DESC,
+         ORDER BY {ROI_SCORE_SQL} DESC,
                   t.id ASC
-         LIMIT ?2",
-    )?;
+         LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map(params![since_30d_ms, limit as i64], |r| {
+        .query_map(params![since_30d_ms, i64::from(limit)], |r| {
             Ok(RoiRow {
                 topic_id: r.get(0)?,
                 domain: r.get(1)?,
@@ -217,49 +190,31 @@ pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec
 /// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
 /// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder` fallback.
 pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPrescription, String)> {
-    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) =
-        conn.query_row(
-            "SELECT
-                COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0),
-                COALESCE(SUM(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
-                COALESCE(AVG(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN is_correct END), 1.0),
-                COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 AND error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0)
-             FROM attempts
-             WHERE attempted_at_ms >= ?1",
-            params![since_7d_ms],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
-    if total_bleed >= 3.0 {
-        return Ok((
-            DetoxPrescription::SkipDiscipline,
-            format!("Lost {total_bleed:.2} marks to negative marking in the last 7 days."),
-        ));
-    }
-
-    if msq_n >= 4 && msq_acc < 0.55 {
-        return Ok((
-            DetoxPrescription::MsqDeconstructor,
+    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) = conn
+        .query_row(DETOX_METRICS_SQL, params![since_7d_ms], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+    let prescription = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
+    let reason = match prescription {
+        DetoxPrescription::SkipDiscipline => {
+            format!("Lost {total_bleed:.2} marks to negative marking in the last 7 days.")
+        }
+        DetoxPrescription::MsqDeconstructor => {
             format!(
                 "MSQ accuracy is {:.0}% ({msq_n} attempts). Drilling statement decomposition.",
                 msq_acc * 100.0
-            ),
-        ));
-    }
-
-    if wrong_n >= 5 && calc_errs * 4 >= wrong_n {
-        return Ok((
-            DetoxPrescription::CalcSprint,
+            )
+        }
+        DetoxPrescription::CalcSprint => {
             format!(
                 "{calc_errs}/{wrong_n} recent mistakes were calculation slips. Drilling NAT precision."
-            ),
-        ));
-    }
-
-    Ok((
-        DetoxPrescription::SpeedLadder,
-        "No acute bleed or trap alert; optimizing solve speed on familiar topics.".into(),
-    ))
+            )
+        }
+        DetoxPrescription::SpeedLadder => {
+            "No acute bleed or trap alert; optimizing solve speed on familiar topics.".into()
+        }
+    };
+    Ok((prescription, reason))
 }
 
 pub fn build_dashboard(

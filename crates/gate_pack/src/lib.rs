@@ -509,7 +509,7 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
                     t.domain,
                     t.title.as_deref().unwrap_or(&t.id),
                     t.weight,
-                    t.mins as i64,
+                    i64::from(t.mins),
                     i64::from(t.deprecated_2027)
                 ],
             )?;

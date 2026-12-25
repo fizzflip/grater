@@ -172,6 +172,7 @@ class TodayScreen extends ConsumerWidget {
                 onPressed: questionIds.isEmpty
                     ? null
                     : () {
+                        ref.read(sprintOriginTabProvider.notifier).set(0);
                         ref.read(sprintStartIndexProvider.notifier).set(0);
                         ref.read(sprintQueueProvider.notifier).set(questionIds);
                         ref.read(tabIndexProvider.notifier).set(1);
@@ -199,6 +200,7 @@ class TodayScreen extends ConsumerWidget {
                   subtitle: Text(plan.items[idx].rationale),
                   trailing: Text('${(plan.items[idx].estSecs / 60).ceil()}m'),
                   onTap: () {
+                    ref.read(sprintOriginTabProvider.notifier).set(0);
                     ref.read(sprintStartIndexProvider.notifier).set(idx);
                     ref.read(sprintQueueProvider.notifier).set(questionIds);
                     ref.read(tabIndexProvider.notifier).set(1);

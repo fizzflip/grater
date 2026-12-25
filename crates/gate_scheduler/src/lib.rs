@@ -4,14 +4,15 @@
 
 use anyhow::{Context, Result, bail};
 use fsrs::{FSRS, MemoryState};
-use gate_domain::{AnswerSpec, ConfidenceLevel, QuestionType, SyncEventPayload};
+use gate_domain::{
+    AnswerSpec, ConfidenceLevel, DETOX_METRICS_SQL, DetoxPrescription, MS_PER_DAY_MS, QuestionType,
+    ROI_SCORE_SQL, SyncEventPayload, classify_detox,
+};
 use petgraph::Direction;
 use petgraph::graph::DiGraph;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-
-use gate_domain::MS_PER_DAY_MS;
 
 // ---------- Public API types ----------
 
@@ -258,7 +259,7 @@ pub fn evaluate_and_schedule(
                 stability_fast: sf as f32,
                 difficulty: d as f32,
             }),
-            ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY_MS as f32),
+            (now_ms.saturating_sub(last_ms) as f32) / (MS_PER_DAY_MS as f32),
         ),
         None => (None, 0.0),
     };
@@ -390,7 +391,7 @@ pub fn build_daily_plan(
         let mut candidates: Vec<(f32, PlannedItem)> = Vec::new();
         for row in rows {
             let (id, topic_id, est, weight, s, sf, d, last_ms, fm) = row?;
-            let elapsed = ((now_ms - last_ms).max(0) as f32) / (MS_PER_DAY_MS as f32);
+            let elapsed = (now_ms.saturating_sub(last_ms) as f32) / (MS_PER_DAY_MS as f32);
             let retr = fsrs.current_retrievability(
                 MemoryState {
                     stability: s,
@@ -448,15 +449,14 @@ pub fn build_daily_plan(
     {
         let mut ts =
             conn.prepare("SELECT id FROM content.topics WHERE deprecated_2027 = 0 ORDER BY id")?;
-        for id in ts.query_map([], |r| r.get::<_, String>(0))?.flatten() {
+        for row in ts.query_map([], |r| r.get::<_, String>(0))? {
+            let id = row?;
             let n = graph.add_node(id.clone());
             node_map.insert(id, n);
         }
         let mut es = conn.prepare("SELECT prereq_id, topic_id FROM content.topic_prereqs")?;
-        for pair in es
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .flatten()
-        {
+        for row in es.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let pair = row?;
             if let (Some(&u), Some(&v)) = (node_map.get(&pair.0), node_map.get(&pair.1)) {
                 graph.add_edge(u, v, ());
             }
@@ -474,8 +474,7 @@ pub fn build_daily_plan(
         )?;
         let gap_topics: Vec<String> = gap_stmt
             .query_map(params![since_7d], |r| r.get(0))?
-            .flatten()
-            .collect();
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         for failed_topic in gap_topics {
             if used.b2 >= b2_cap {
                 break;
@@ -507,15 +506,13 @@ pub fn build_daily_plan(
                      WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
                      ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 2",
                 )?;
-                for row in q_stmt
-                    .query_map(params![prereq_id], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
-                        ))
-                    })?
-                    .flatten()
-                {
+                for row in q_stmt.query_map(params![prereq_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
+                    ))
+                })? {
+                    let row = row?;
                     if used.b2 + row.1 > b2_cap && used.b2 > 0 {
                         break;
                     }
@@ -539,23 +536,23 @@ pub fn build_daily_plan(
         }
     }
 
-    // Bucket 4 (15%): deterministic detox tail based on recent error mix (no RANDOM()).
+    // Bucket 4 (15%): deterministic detox tail aligned with gate_analytics::recommend_detox.
     let b4_cap = (f64::from(budget_secs) * 0.15) as u32;
-    let (wrong_n, calc_errs): (i64, i64) = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0)
-         FROM attempts WHERE is_correct = 0 AND is_skipped = 0 AND attempted_at_ms >= ?1",
-        params![since_7d],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let detox_qtype = if wrong_n >= 5 && calc_errs * 4 >= wrong_n {
-        "NAT"
-    } else {
-        "MCQ"
-    };
-    let detox_reason = if detox_qtype == "NAT" {
-        "NAT precision detox (recent calculation slips)".to_string()
-    } else {
-        "Skip-discipline / accuracy detox".to_string()
+    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) = conn
+        .query_row(DETOX_METRICS_SQL, params![since_7d], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+    let detox = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
+    let detox_qtype = detox.target_q_type();
+    let detox_reason = match detox {
+        DetoxPrescription::SkipDiscipline => "Skip-discipline / accuracy detox".to_string(),
+        DetoxPrescription::MsqDeconstructor => {
+            "MSQ decomposition detox (low recent MSQ accuracy)".to_string()
+        }
+        DetoxPrescription::CalcSprint => {
+            "NAT precision detox (recent calculation slips)".to_string()
+        }
+        DetoxPrescription::SpeedLadder => "Speed-ladder / accuracy detox".to_string(),
     };
     let mut b4_items = Vec::new();
     {
@@ -565,16 +562,14 @@ pub fn build_daily_plan(
              WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND q.q_type = ?1
              ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 8",
         )?;
-        for row in stmt
-            .query_map(params![detox_qtype], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)? as u32,
-                ))
-            })?
-            .flatten()
-        {
+        for row in stmt.query_map(params![detox_qtype], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                sql_i64_to_u32(2, r.get::<_, i64>(2)?)?,
+            ))
+        })? {
+            let row = row?;
             if used.b4 + row.2 > b4_cap && used.b4 > 0 {
                 break;
             }
@@ -606,16 +601,21 @@ pub fn build_daily_plan(
              WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
              ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 3",
         )?;
-        let mut roi_stmt = conn.prepare(
-            "SELECT t.id, t.cs_weight, t.est_study_mins,
-                    COALESCE(AVG(CASE WHEN a.fsrs_rating = 1 THEN 0.0 ELSE a.is_correct END), 0.0) AS mastery
+        let roi_sql = format!(
+            "WITH topic_mastery AS (
+                SELECT topic_id,
+                       AVG(CASE WHEN fsrs_rating = 1 THEN 0.0 ELSE is_correct END) AS recent_acc
+                FROM attempts
+                WHERE attempted_at_ms >= ?1 AND is_skipped = 0
+                GROUP BY topic_id
+             )
+             SELECT t.id, t.cs_weight, t.est_study_mins, COALESCE(m.recent_acc, 0.0) AS mastery
              FROM content.topics t
-             LEFT JOIN attempts a ON a.topic_id = t.id AND a.attempted_at_ms >= ?1 AND a.is_skipped = 0
+             LEFT JOIN topic_mastery m ON m.topic_id = t.id
              WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
-             GROUP BY t.id
-             ORDER BY (t.cs_weight * (1.0 - COALESCE(AVG(CASE WHEN a.fsrs_rating = 1 THEN 0.0 ELSE a.is_correct END), 0.0)))
-                      / (NULLIF(t.est_study_mins, 0) / 60.0) DESC, t.id ASC",
-        )?;
+             ORDER BY {ROI_SCORE_SQL} DESC, t.id ASC"
+        );
+        let mut roi_stmt = conn.prepare(&roi_sql)?;
         let roi_topics: Vec<(String, f64, f64, f64)> = roi_stmt
             .query_map(params![since_30d], |r| {
                 Ok((
@@ -625,8 +625,7 @@ pub fn build_daily_plan(
                     r.get::<_, f64>(2)?,
                 ))
             })?
-            .flatten()
-            .collect();
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         for (topic_id, mastery, weight, est_mins) in roi_topics {
             if used.b3 >= b3_cap {
                 break;
@@ -636,12 +635,13 @@ pub fn build_daily_plan(
             } else {
                 0.0
             };
-            for row in q_stmt
-                .query_map(params![topic_id], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32))
-                })?
-                .flatten()
-            {
+            for row in q_stmt.query_map(params![topic_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
+                ))
+            })? {
+                let row = row?;
                 if used.b3 + row.1 > b3_cap || total_used + row.1 > budget_secs {
                     continue;
                 }
@@ -965,5 +965,121 @@ mod tests {
         assert_eq!(ids.len(), p1.items.len(), "duplicate planned items");
         assert!(p1.items.iter().any(|i| i.bucket == PlanBucket::DecayRescue));
         assert!(p1.items.iter().any(|i| i.bucket == PlanBucket::RoiFrontier));
+    }
+
+    #[test]
+    fn daily_plan_serves_msq_detox_for_msq_deconstructor() {
+        let dir = TempDirGuard::new("msq_detox_parity");
+        let content_path = dir.path().join("content.db");
+        let user_path = dir.path().join("user.db");
+        let cconn = StorageEngine::create_content_db(&content_path, "detox_test", "1", 0).unwrap();
+        cconn
+            .execute(
+                "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+                 VALUES ('os.sync', 'os', 'Sync', 3.0, 60, 0)",
+                [],
+            )
+            .unwrap();
+        for (id, q_type, ans) in [
+            ("MSQ-1", "MSQ", r#"{"mode":"msq","alternatives":[1]}"#),
+            ("MSQ-2", "MSQ", r#"{"mode":"msq","alternatives":[1]}"#),
+            ("MSQ-3", "MSQ", r#"{"mode":"msq","alternatives":[1]}"#),
+            ("MSQ-4", "MSQ", r#"{"mode":"msq","alternatives":[1]}"#),
+            ("MSQ-5", "MSQ", r#"{"mode":"msq","alternatives":[1]}"#),
+            ("MCQ-1", "MCQ", r#"{"mode":"mcq","alternatives":[0]}"#),
+        ] {
+            cconn
+                .execute(
+                    "INSERT INTO questions
+                        (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
+                         answer_json, answer_source, gradeable, deprecated_2027,
+                         prompt_ast, solution_ast, source_label, search_text)
+                     VALUES (?1, 'os.sync', ?2, 2, 0.0, 120, 3, 2026,
+                             ?3, 'OFFICIAL', 1, 0, '[]', '[]', ?1, ?1)",
+                    params![id, q_type, ans],
+                )
+                .unwrap();
+        }
+        drop(cconn);
+
+        let mut engine = StorageEngine::open(&user_path, &content_path, "dev_test".into()).unwrap();
+        let fsrs = FSRS::default();
+        let now = 1_766_000_000_000;
+        let exam = now + 45 * MS_PER_DAY_MS;
+        // 4 zero-penalty wrong MSQ attempts -> total_bleed = 0, msq_n = 4, msq_acc = 0.0.
+        for (i, id) in ["MSQ-1", "MSQ-2", "MSQ-3", "MSQ-4"].iter().enumerate() {
+            let (_, payload) = evaluate_and_schedule(
+                &engine.conn,
+                &fsrs,
+                &AttemptRequest {
+                    session_id: None,
+                    item_id: id,
+                    response: &UserResponse::Msq { mask: 2 },
+                    confidence: ConfidenceLevel::Fifty,
+                    elapsed_ms: 90_000,
+                    now_ms: now + i as i64 * 1000,
+                    exam_ms: exam,
+                },
+            )
+            .unwrap();
+            engine
+                .record_event(now + i as i64 * 1000, &payload)
+                .unwrap();
+        }
+
+        let plan = build_daily_plan(&engine.conn, &fsrs, 60, now + 10_000, exam).unwrap();
+        let detox_items: Vec<_> = plan
+            .items
+            .iter()
+            .filter(|i| i.bucket == PlanBucket::Detox)
+            .collect();
+        assert!(!detox_items.is_empty(), "expected at least one Detox item");
+        for item in detox_items {
+            assert!(
+                item.item_id.starts_with("MSQ-"),
+                "expected MSQ detox item, got {}",
+                item.item_id
+            );
+            assert!(item.rationale.contains("MSQ"), "{}", item.rationale);
+        }
+    }
+
+    #[test]
+    fn daily_plan_propagates_negative_expected_secs_error() {
+        let dir = TempDirGuard::new("neg_expected_secs");
+        let content_path = dir.path().join("content.db");
+        let user_path = dir.path().join("user.db");
+        let cconn = StorageEngine::create_content_db(&content_path, "corrupt", "1", 0).unwrap();
+        cconn
+            .execute(
+                "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+                 VALUES ('ga.quant', 'ga', 'Quant', 5.0, 60, 0)",
+                [],
+            )
+            .unwrap();
+        cconn
+            .execute(
+                "INSERT INTO questions
+                    (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
+                     answer_json, answer_source, gradeable, deprecated_2027,
+                     prompt_ast, solution_ast, source_label, search_text)
+                 VALUES ('BAD-1', 'ga.quant', 'MCQ', 1, -0.33, -10, 3, 2026,
+                         '{\"mode\":\"mcq\",\"alternatives\":[0]}', 'OFFICIAL', 1, 0,
+                         '[]', '[]', 'BAD-1', 'BAD-1')",
+                [],
+            )
+            .unwrap();
+        drop(cconn);
+
+        let engine = StorageEngine::open(&user_path, &content_path, "dev_test".into()).unwrap();
+        let fsrs = FSRS::default();
+        let now = 1_766_000_000_000;
+        let err = build_daily_plan(&engine.conn, &fsrs, 30, now, now + 30 * MS_PER_DAY_MS)
+            .expect_err("negative expected_secs must not be silently dropped");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("Conversion error") && msg.contains("number too small"),
+            "unexpected error: {msg}"
+        );
     }
 }

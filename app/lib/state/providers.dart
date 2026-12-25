@@ -153,8 +153,11 @@ final tabIndexProvider = NotifierProvider<IntSettingNotifier, int>(
 final sprintStartIndexProvider = NotifierProvider<IntSettingNotifier, int>(
   () => IntSettingNotifier(0),
 );
+final sprintOriginTabProvider = NotifierProvider<IntSettingNotifier, int>(
+  () => IntSettingNotifier(0),
+);
 
-/// Question IDs for the active sprint (populated by Today / Analytics / Sprint tab).
+/// Question IDs for the active sprint (populated by Today / Search / Analytics).
 final sprintQueueProvider = NotifierProvider<SprintQueueNotifier, List<String>>(
   SprintQueueNotifier.new,
 );

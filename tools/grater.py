@@ -8,6 +8,8 @@ all targets here; heavier commands shell out to cargo/flutter when available.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -218,40 +220,59 @@ def docs_check() -> int:
     return 0
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _copy_file_atomic(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(f".{dst.name}.tmp")
-    shutil.copyfile(src, tmp)
+    with src.open("rb") as sf, tmp.open("wb") as df:
+        shutil.copyfileobj(sf, df, length=1 << 20)
+        df.flush()
+        os.fsync(df.fileno())
     os.chmod(tmp, 0o644)
     os.replace(tmp, dst)
 
 
-def _sync_app_assets() -> int:
-    """Keep app/assets/{content.db,pack_manifest.json} synced with out/."""
+def _sync_app_assets() -> None:
+    """Keep app/assets/{content.db,pack_manifest.json} synced with out/ using SHA-256."""
     out_db = ROOT / "out" / "content.db"
     out_manifest = ROOT / "out" / "pack_manifest.json"
     app_assets = ROOT / "app" / "assets"
-    if not app_assets.is_dir():
-        return 0
-    if not out_db.is_file() or not out_manifest.is_file():
-        return 0
+    if not app_assets.is_dir() or not out_db.is_file() or not out_manifest.is_file():
+        return
 
     dst_db = app_assets / "content.db"
     dst_manifest = app_assets / "pack_manifest.json"
     manifest_bytes = out_manifest.read_bytes()
+    expected_sha = None
+    expected_bytes = None
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        expected_sha = manifest.get("db_sha256")
+        expected_bytes = manifest.get("db_bytes")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+
     already_synced = (
         dst_manifest.is_file()
         and dst_manifest.read_bytes() == manifest_bytes
         and dst_db.is_file()
-        and dst_db.stat().st_size == out_db.stat().st_size
+        and (expected_bytes is None or dst_db.stat().st_size == expected_bytes)
+        and isinstance(expected_sha, str)
+        and _sha256_file(dst_db) == expected_sha
     )
     if already_synced:
-        return 0
+        return
 
     _copy_file_atomic(out_db, dst_db)
     _copy_file_atomic(out_manifest, dst_manifest)
     print("OK: synced out/{content.db,pack_manifest.json} -> app/assets/")
-    return 0
 
 
 def run(
@@ -271,6 +292,10 @@ def run(
     env.setdefault("SCCACHE_BASEDIRS", str(ROOT))
     if shutil.which("sccache") is not None:
         env.setdefault("RUSTC_WRAPPER", "sccache")
+    if "PYTHONPATH" not in env:
+        site_dirs = sorted((ROOT / ".devenv/profile/lib").glob("python*/site-packages"))
+        if site_dirs:
+            env["PYTHONPATH"] = os.pathsep.join(str(p) for p in site_dirs)
     if env_overrides:
         env.update(env_overrides)
     print("$", " ".join(cmd))
@@ -381,7 +406,8 @@ def main() -> int:
         )
         if rc != 0:
             return rc
-        return _sync_app_assets()
+        _sync_app_assets()
+        return 0
     if args.command == "test":
         rc = run(["cargo", "test", "--workspace"])
         if rc != 0 or args.rust_only:
@@ -454,6 +480,7 @@ def main() -> int:
         return run(
             flutter_cmd,
             cwd=ROOT / "app",
+            # Needed when launching directly via `flutter run` before CMake install bundling.
             env_overrides={
                 "FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR": str(
                     ROOT / "target" / ffi_profile

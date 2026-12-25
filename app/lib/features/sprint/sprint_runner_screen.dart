@@ -72,6 +72,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   int _index = 0;
   int _loadSeq = 0;
   rust_api.QuestionDetailDto? _q;
+  List<Map<String, dynamic>>? _promptImages;
+  List<Map<String, dynamic>>? _promptText;
+  List<Map<String, dynamic>>? _solutionBlocks;
   final Stopwatch _watch = Stopwatch();
   Duration _frozenElapsed = Duration.zero;
   Timer? _tickTimer;
@@ -174,8 +177,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         q != null &&
         !_isReadOnly(q) &&
         _verdict == null &&
-        !_submitting &&
-        _error == null) {
+        !_submitting) {
       _watch.start();
       _startTickTimer();
     }
@@ -204,24 +206,30 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     _ => raw,
   };
 
-  (String?, String?) _splitPromptAst(String astJson) {
-    try {
-      final decoded = jsonDecode(astJson);
-      if (decoded is! List) return (null, astJson);
-      final images = <dynamic>[];
-      final rest = <dynamic>[];
-      for (final block in decoded) {
-        if (block is Map<String, dynamic> && block['t'] == 'asset_image') {
+  void _cacheQuestionAst(rust_api.QuestionDetailDto q) {
+    final prompt = decodeAstBlocks(q.promptAst);
+    if (prompt == null) {
+      _promptImages = null;
+      _promptText = null;
+    } else {
+      final images = <Map<String, dynamic>>[];
+      final rest = <Map<String, dynamic>>[];
+      for (final block in prompt) {
+        if (block['t'] == 'asset_image') {
           images.add(block);
         } else {
           rest.add(block);
         }
       }
-      if (images.isEmpty) return (null, astJson);
-      return (jsonEncode(images), rest.isEmpty ? null : jsonEncode(rest));
-    } catch (_) {
-      return (null, astJson);
+      if (images.isEmpty) {
+        _promptImages = null;
+        _promptText = prompt;
+      } else {
+        _promptImages = images;
+        _promptText = rest.isEmpty ? null : rest;
+      }
     }
+    _solutionBlocks = decodeAstBlocks(q.solutionAst);
   }
 
   Future<void> _loadCurrent({bool forceFresh = false}) async {
@@ -229,6 +237,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     _stopTimer();
     setState(() {
       _q = null;
+      _promptImages = null;
+      _promptText = null;
+      _solutionBlocks = null;
       _verdict = null;
       _error = null;
       _taggedError = null;
@@ -250,6 +261,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           .read(bridgeProvider)
           .getQuestionDetail(questionId: targetId);
       if (!mounted || seq != _loadSeq) return;
+      _cacheQuestionAst(q);
       final saved = _savedAttempts[q.id];
       if (saved != null) {
         _natCtrl.text = saved.natText;
@@ -363,6 +375,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         _error = '$e';
         _submitting = false;
       });
+      _resumeTimer();
     }
   }
 
@@ -522,34 +535,33 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                               ),
                             ],
                             const Divider(height: 20),
-                            () {
-                              final (imagesAst, textAst) = _splitPromptAst(
-                                q.promptAst,
-                              );
-                              if (imagesAst == null) {
-                                return AstView(
-                                  astJson: q.promptAst,
-                                  assetLoader: (id) =>
-                                      bridge.getAssetBytes(assetId: id),
-                                  assetCache: assetCache,
-                                );
-                              }
-                              return Column(
+                            if (_promptImages == null)
+                              AstView(
+                                astJson: q.promptAst,
+                                predecodedBlocks: _promptText,
+                                assetLoader: (id) =>
+                                    bridge.getAssetBytes(assetId: id),
+                                assetCache: assetCache,
+                              )
+                            else
+                              Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   AstView(
-                                    astJson: imagesAst,
+                                    astJson: '',
+                                    predecodedBlocks: _promptImages,
                                     assetLoader: (id) =>
                                         bridge.getAssetBytes(assetId: id),
                                     assetCache: assetCache,
                                   ),
-                                  if (textAst != null)
+                                  if (_promptText != null)
                                     ExpansionTile(
                                       tilePadding: EdgeInsets.zero,
                                       title: const Text('Show question text'),
                                       children: [
                                         AstView(
-                                          astJson: textAst,
+                                          astJson: '',
+                                          predecodedBlocks: _promptText,
                                           assetLoader: (id) =>
                                               bridge.getAssetBytes(assetId: id),
                                           assetCache: assetCache,
@@ -557,8 +569,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                       ],
                                     ),
                                 ],
-                              );
-                            }(),
+                              ),
                             if (_verdict == null && !readOnly) ...[
                               const SizedBox(height: 12),
                               if (q.qType == 'MCQ')
@@ -707,6 +718,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                               if (_showSolution)
                                 AstView(
                                   astJson: q.solutionAst,
+                                  predecodedBlocks: _solutionBlocks,
                                   assetLoader: (id) =>
                                       bridge.getAssetBytes(assetId: id),
                                   assetCache: assetCache,
@@ -775,7 +787,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                   ? _next
                                   : () => ref
                                         .read(tabIndexProvider.notifier)
-                                        .set(0),
+                                        .set(ref.read(sprintOriginTabProvider)),
                               icon: Icon(
                                 _index + 1 < widget.questionIds.length
                                     ? Icons.arrow_forward

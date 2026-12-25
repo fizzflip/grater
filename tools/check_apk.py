@@ -125,24 +125,36 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
                 errors.append(f"AndroidManifest.xml missing {attr}={expected}")
 
     zipalign = _find_latest_build_tool("zipalign")
-    if zipalign is not None:
-        rc = subprocess.call(
+    if zipalign is None:
+        print("WARN: zipalign not found; skipping 16KB page-alignment verification")
+    else:
+        proc = subprocess.run(
             [str(zipalign), "-c", "-P", "16", "4", str(apk)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        if rc != 0:
-            errors.append("zipalign -c -P 16 4 verification failed")
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [
+                "unknown"
+            ]
+            errors.append(f"zipalign -c -P 16 4 verification failed: {detail[0]}")
 
     apksigner = _find_latest_build_tool("apksigner")
-    if apksigner is not None and shutil.which("java") is not None:
-        rc = subprocess.call(
+    if apksigner is None or shutil.which("java") is None:
+        print("WARN: apksigner or java not found; skipping APK signature verification")
+    else:
+        proc = subprocess.run(
             ["bash", str(apksigner), "verify", str(apk)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        if rc != 0:
-            errors.append("apksigner verify failed")
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [
+                "unknown"
+            ]
+            errors.append(f"apksigner verify failed: {detail[0]}")
 
 
 def _check_elf_needed_and_frb_hash(
@@ -151,7 +163,9 @@ def _check_elf_needed_and_frb_hash(
     if so_path is None or not so_path.is_file():
         return
     readelf = shutil.which("readelf") or str(ROOT / ".devenv/profile/bin/readelf")
-    if Path(readelf).is_file():
+    if not Path(readelf).is_file():
+        print("WARN: readelf not found; skipping DT_NEEDED library check")
+    else:
         dyn = subprocess.check_output([readelf, "-d", str(so_path)], text=True)
         needed = set(re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn))
         unexpected = sorted(needed - ALLOWED_NEEDED_LIBS)
@@ -174,7 +188,9 @@ def _check_elf_needed_and_frb_hash(
     objdumps = sorted(
         sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-objdump")
     )
-    if objdumps:
+    if not objdumps:
+        print("WARN: llvm-objdump not found; skipping FRB content hash verification")
+    else:
         dis = subprocess.check_output(
             [
                 str(objdumps[-1]),
@@ -189,14 +205,23 @@ def _check_elf_needed_and_frb_hash(
             r"movk\s+w0,\s*#(0x[0-9a-fA-F]+|\d+),\s*lsl\s*#16",
             dis,
         )
+        neg_m = re.search(r"movn\s+w0,\s*#(0x[0-9a-fA-F]+|\d+)", dis)
         if lo_m and hi_m:
             actual_u32 = (int(hi_m.group(1), 0) << 16) | int(lo_m.group(1), 0)
-            if actual_u32 != expected_u32:
-                errors.append(
-                    f"FRB content hash mismatch: so=0x{actual_u32:08x}, dart=0x{expected_u32:08x}"
-                )
+        elif lo_m:
+            actual_u32 = int(lo_m.group(1), 0) & 0xFFFFFFFF
+        elif neg_m:
+            actual_u32 = (~int(neg_m.group(1), 0)) & 0xFFFFFFFF
         else:
-            errors.append("Could not decode frb_get_rust_content_hash instructions")
+            snippet = " | ".join(ln.strip() for ln in dis.strip().splitlines()[-4:])
+            errors.append(
+                f"Could not decode frb_get_rust_content_hash instructions: {snippet}"
+            )
+            return
+        if actual_u32 != expected_u32:
+            errors.append(
+                f"FRB content hash mismatch: so=0x{actual_u32:08x}, dart=0x{expected_u32:08x}"
+            )
 
 
 def verify_apk(

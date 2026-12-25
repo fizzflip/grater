@@ -469,4 +469,58 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('failed submitAttempt resumes stopwatch tick timer', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+    bridge.onSubmit = (_, _, _) =>
+        Future.error(StateError('transient failure'));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Option A'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('transient failure'), findsOneWidget);
+
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 1100)),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:00'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Done button navigates back to sprintOriginTabProvider', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    container.read(sprintOriginTabProvider.notifier).set(3);
+    container.read(tabIndexProvider.notifier).set(1);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Done'));
+    await tester.pumpAndSettle();
+
+    expect(container.read(tabIndexProvider), 3);
+    expect(tester.takeException(), isNull);
+  });
 }

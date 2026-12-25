@@ -74,6 +74,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _openHit(String questionId) {
+    ref.read(sprintOriginTabProvider.notifier).set(2);
     ref.read(sprintStartIndexProvider.notifier).set(0);
     ref.read(sprintQueueProvider.notifier).set([questionId]);
     ref.read(tabIndexProvider.notifier).set(1);
@@ -88,29 +89,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _ctrl,
-              onChanged: _onQueryChanged,
-              onSubmitted: (v) {
-                _debounce?.cancel();
-                final trimmed = v.trim();
-                if (trimmed.isNotEmpty) _runSearch(trimmed);
-              },
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: 'Search topics, algorithms, keywords…',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _ctrl.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _ctrl.clear();
-                          _onQueryChanged('');
-                        },
-                      ),
-                border: const OutlineInputBorder(),
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _ctrl,
+              builder: (_, value, _) => TextField(
+                controller: _ctrl,
+                onChanged: _onQueryChanged,
+                onSubmitted: (v) {
+                  _debounce?.cancel();
+                  final trimmed = v.trim();
+                  if (trimmed.isNotEmpty) _runSearch(trimmed);
+                },
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search topics, algorithms, keywords…',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: value.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _ctrl.clear();
+                            _onQueryChanged('');
+                          },
+                        ),
+                  border: const OutlineInputBorder(),
+                ),
               ),
             ),
           ),

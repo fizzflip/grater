@@ -115,11 +115,20 @@ impl StorageEngine {
     }
 
     /// Atomically replaces `final_path` with a fully written `tmp_path` (after closing its connection).
+    /// Calls `sync_all()` before renaming because `create_content_db` uses `synchronous = OFF`.
     pub fn finalize_content_db_atomic(tmp_path: &Path, final_path: &Path) -> Result<()> {
         if let Some(parent) = final_path.parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent)?;
+        }
+        {
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .open(tmp_path)
+                .with_context(|| format!("opening {} for fsync", tmp_path.display()))?;
+            file.sync_all()
+                .with_context(|| format!("fsyncing {}", tmp_path.display()))?;
         }
         std::fs::rename(tmp_path, final_path).with_context(|| {
             format!(
