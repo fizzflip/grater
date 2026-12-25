@@ -6,19 +6,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bridge/api.dart' as rust_api;
 import 'bridge/frb_generated.dart';
 import 'features/analytics/analytics_screen.dart';
+import 'features/onboarding/onboarding_flow.dart';
 import 'features/search/search_screen.dart';
 import 'features/sprint/sprint_runner_screen.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
+import 'theme/grater_theme.dart';
+import 'widgets/grater_widgets.dart';
 
 const _contentShaPrefKey = 'content_db_sha256';
 const _contentLenPrefKey = 'content_db_bytes';
 const _contentChannel = MethodChannel('com.grater.grater/content_asset');
+const _audioChannel = MethodChannel('com.grater.grater/audio');
 
 void _tryDelete(File? file) {
   if (file == null) return;
@@ -144,14 +149,22 @@ Future<void> ensureContentDbExtracted(
   }
 }
 
-ThemeData _graterTheme(Brightness brightness) => ThemeData(
-  colorSchemeSeed: Colors.indigo,
-  useMaterial3: true,
-  brightness: brightness,
-);
+void _wireFeedback() {
+  Haptics.overrideTap = HapticFeedback.selectionClick;
+  Haptics.overrideSuccess = HapticFeedback.mediumImpact;
+  Sounds.overridePlay = (name) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _audioChannel.invokeMethod<void>('play', {'name': name});
+    } catch (_) {
+      // Silent no-op when the audio backend is unavailable.
+    }
+  };
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  _wireFeedback();
   runApp(const GraterBootstrapApp());
 }
 
@@ -166,6 +179,7 @@ class GraterBootstrapApp extends StatefulWidget {
 
 class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   bool _ready = false;
+  bool _showOnboarding = false;
   String? _error;
 
   @override
@@ -203,8 +217,12 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
         examDateIso: '',
       );
 
+      final onboardingDone = prefs.getBool('onboarding_done') ?? false;
       if (!mounted) return;
-      setState(() => _ready = true);
+      setState(() {
+        _showOnboarding = !onboardingDone;
+        _ready = true;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
@@ -214,25 +232,116 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   @override
   Widget build(BuildContext context) {
     if (_ready) {
-      return const ProviderScope(child: GraterApp());
+      return ProviderScope(child: GraterApp(showOnboarding: _showOnboarding));
     }
     if (_error != null) {
-      return _StartupErrorApp(error: _error!);
+      return StartupErrorScreen(error: _error!);
     }
     return MaterialApp(
-      title: 'grater · GATE CS 2027',
+      title: 'grater · Starting',
       debugShowCheckedModeBanner: false,
-      theme: _graterTheme(Brightness.light),
-      darkTheme: _graterTheme(Brightness.dark),
+      theme: graterTheme(Brightness.light),
+      darkTheme: graterTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: const Scaffold(
-        body: Center(
+      home: const BootstrapLoadingScreen(),
+    );
+  }
+}
+
+/// First frame while the bundled offline corpus is copied into the app support dir.
+class BootstrapLoadingScreen extends StatelessWidget {
+  const BootstrapLoadingScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'grater',
+              style: tt.displayMedium?.copyWith(color: cs.primary),
+            ),
+            const SizedBox(height: GraterTokens.xl),
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(height: GraterTokens.lg),
+            Text('Loading grater', style: tt.titleSmall),
+            const SizedBox(height: GraterTokens.xs),
+            Text('Preparing offline question bank…', style: tt.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class StartupErrorScreen extends StatelessWidget {
+  final String error;
+  final VoidCallback? onRetry;
+  const StartupErrorScreen({super.key, required this.error, this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return MaterialApp(
+      title: 'grater · Startup Error',
+      debugShowCheckedModeBanner: false,
+      theme: graterTheme(Brightness.light),
+      darkTheme: graterTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      home: Scaffold(
+        appBar: AppBar(title: const Text('Startup Error')),
+        body: ResponsiveColumn(
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Preparing offline question bank…'),
+              const SizedBox(height: GraterTokens.xl),
+              PhosphorIcon(
+                PhosphorIconsFill.warningCircle,
+                size: 40,
+                color: cs.error,
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              Text(
+                'Could not open local study store',
+                style: tt.headlineMedium,
+              ),
+              const SizedBox(height: GraterTokens.sm),
+              Text(
+                'The offline SQLite database or GATE CS question corpus failed to '
+                'initialize on this device. Your existing revision history has not '
+                'been modified.',
+                style: tt.bodyMedium,
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              GraterCard(
+                surfaceColor: cs.surfaceContainerHighest,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Diagnostic log', style: tt.titleSmall),
+                    const SizedBox(height: GraterTokens.sm),
+                    SelectableText(
+                      'ERR_CORPUS_INIT\n$error\nstore: local://grater_v1.db',
+                      style: GraterTokens.captionMono,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: PhosphorIcon(PhosphorIconsFill.arrowClockwise, size: 18),
+                label: const Text('Retry initialization'),
+              ),
             ],
           ),
         ),
@@ -241,43 +350,20 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   }
 }
 
-class _StartupErrorApp extends StatelessWidget {
-  final String error;
-  const _StartupErrorApp({required this.error});
+class GraterApp extends ConsumerWidget {
+  final bool showOnboarding;
+  const GraterApp({super.key, this.showOnboarding = false});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'grater · Startup Error',
-      debugShowCheckedModeBanner: false,
-      theme: _graterTheme(Brightness.light),
-      darkTheme: _graterTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: Scaffold(
-        appBar: AppBar(title: const Text('grater · Startup Error')),
-        body: Padding(
-          padding: const EdgeInsets.all(24),
-          child: SelectableText(
-            'Could not initialize grater offline engine:\n\n$error',
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class GraterApp extends StatelessWidget {
-  const GraterApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
     return MaterialApp(
       title: 'grater · GATE CS 2027',
       debugShowCheckedModeBanner: false,
-      theme: _graterTheme(Brightness.light),
-      darkTheme: _graterTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: const AppShell(),
+      theme: graterTheme(Brightness.light),
+      darkTheme: graterTheme(Brightness.dark),
+      themeMode: themeMode,
+      home: showOnboarding ? const OnboardingFlow() : const AppShell(),
     );
   }
 }
@@ -291,10 +377,10 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
-    (Icons.today, 'Today'),
-    (Icons.quiz_outlined, 'Sprint'),
-    (Icons.search, 'Search'),
-    (Icons.insights, 'Analytics'),
+    (PhosphorIconsFill.calendarBlank, 'Today'),
+    (PhosphorIconsFill.listChecks, 'Sprint'),
+    (PhosphorIconsFill.magnifyingGlass, 'Search'),
+    (PhosphorIconsFill.chartBar, 'Progress'),
   ];
 
   // Preserves tab state (stopwatch, selected answers, sprint index, scroll)
@@ -303,7 +389,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final isWide =
+        MediaQuery.sizeOf(context).width >= GraterTokens.wideBreakpoint;
     final tab = ref.watch(tabIndexProvider);
     final queue = ref.watch(sprintQueueProvider);
     final startIdx = ref.watch(sprintStartIndexProvider);
@@ -328,10 +415,11 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onDestinationSelected: (i) =>
                       ref.read(tabIndexProvider.notifier).set(i),
                   labelType: NavigationRailLabelType.all,
+                  minWidth: 96,
                   destinations: [
                     for (final (icon, label) in _destinations)
                       NavigationRailDestination(
-                        icon: Icon(icon),
+                        icon: PhosphorIcon(icon, size: 22),
                         label: Text(label),
                       ),
                   ],
@@ -349,7 +437,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ref.read(tabIndexProvider.notifier).set(i),
               destinations: [
                 for (final (icon, label) in _destinations)
-                  NavigationDestination(icon: Icon(icon), label: label),
+                  NavigationDestination(
+                    icon: PhosphorIcon(icon, size: 22),
+                    label: label,
+                  ),
               ],
             ),
     );

@@ -6,9 +6,9 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `extract_snippet`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `read_exam_date_pref`, `runtime`, `sanitize_fts5_query`
+// These functions are ignored because they are not marked as `pub`: `days_from_civil`, `days_in_month`, `extract_snippet`, `is_leap_year`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `read_exam_date_pref`, `runtime_arc`, `sanitize_fts5_query`, `with_runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Opens user_state.db, attaches read-only content.db and loads the exam date.
 /// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
@@ -85,6 +85,37 @@ Future<List<SearchHitDto>> searchOffline({
   required String query,
   required int limit,
 }) => RustLib.instance.api.crateApiSearchOffline(query: query, limit: limit);
+
+/// Recent tagged or wrong attempts for the Mistakes & History screen.
+Future<List<MistakeRowDto>> getMistakes({
+  required int windowDays,
+  String? errorTag,
+  required int limit,
+}) => RustLib.instance.api.crateApiGetMistakes(
+  windowDays: windowDays,
+  errorTag: errorTag,
+  limit: limit,
+);
+
+/// Completed sprint sessions with per-session attempt aggregates.
+Future<List<SprintHistoryRowDto>> getSprintHistory({required int limit}) =>
+    RustLib.instance.api.crateApiGetSprintHistory(limit: limit);
+
+/// All local user preferences from `user_prefs`.
+Future<List<UserPrefDto>> getUserPrefs() =>
+    RustLib.instance.api.crateApiGetUserPrefs();
+
+/// Persists a local user preference via the deterministic event log.
+Future<void> setUserPref({required String key, required String valJson}) =>
+    RustLib.instance.api.crateApiSetUserPref(key: key, valJson: valJson);
+
+/// Local JSON snapshot of FSRS state, attempts, sessions and preferences (offline export).
+Future<String> exportUserData() =>
+    RustLib.instance.api.crateApiExportUserData();
+
+/// Clears local review history and mistake tags while preserving the offline corpus
+/// and exam date. Removes the corresponding events so replay stays deterministic.
+Future<void> resetProgress() => RustLib.instance.api.crateApiResetProgress();
 
 class AttemptVerdictDto {
   final String attemptId;
@@ -274,6 +305,69 @@ class DiagnosticDashboardDto {
           topRoi == other.topRoi &&
           recommendedDetox == other.recommendedDetox &&
           detoxReason == other.detoxReason;
+}
+
+class MistakeRowDto {
+  final String attemptId;
+  final String itemId;
+  final String topicId;
+  final String topicTitle;
+  final String sourceLabel;
+  final String qType;
+  final double scoreDelta;
+  final String confidence;
+  final String? errorTag;
+  final PlatformInt64 elapsedMs;
+  final PlatformInt64 attemptedAtMs;
+  final bool falseMastery;
+
+  const MistakeRowDto({
+    required this.attemptId,
+    required this.itemId,
+    required this.topicId,
+    required this.topicTitle,
+    required this.sourceLabel,
+    required this.qType,
+    required this.scoreDelta,
+    required this.confidence,
+    this.errorTag,
+    required this.elapsedMs,
+    required this.attemptedAtMs,
+    required this.falseMastery,
+  });
+
+  @override
+  int get hashCode =>
+      attemptId.hashCode ^
+      itemId.hashCode ^
+      topicId.hashCode ^
+      topicTitle.hashCode ^
+      sourceLabel.hashCode ^
+      qType.hashCode ^
+      scoreDelta.hashCode ^
+      confidence.hashCode ^
+      errorTag.hashCode ^
+      elapsedMs.hashCode ^
+      attemptedAtMs.hashCode ^
+      falseMastery.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MistakeRowDto &&
+          runtimeType == other.runtimeType &&
+          attemptId == other.attemptId &&
+          itemId == other.itemId &&
+          topicId == other.topicId &&
+          topicTitle == other.topicTitle &&
+          sourceLabel == other.sourceLabel &&
+          qType == other.qType &&
+          scoreDelta == other.scoreDelta &&
+          confidence == other.confidence &&
+          errorTag == other.errorTag &&
+          elapsedMs == other.elapsedMs &&
+          attemptedAtMs == other.attemptedAtMs &&
+          falseMastery == other.falseMastery;
 }
 
 enum PlanBucketDto { decayRescue, prereqRemediation, roiFrontier, detox }
@@ -499,6 +593,61 @@ class SearchHitDto {
           snippet == other.snippet;
 }
 
+class SprintHistoryRowDto {
+  final String sessionId;
+  final PlatformInt64 startedAtMs;
+  final PlatformInt64? finishedAtMs;
+  final double totalScore;
+  final double negBleed;
+  final PlatformInt64 totalQuestions;
+  final PlatformInt64 correct;
+  final PlatformInt64 skipped;
+  final PlatformInt64 wrong;
+  final PlatformInt64 elapsedMs;
+
+  const SprintHistoryRowDto({
+    required this.sessionId,
+    required this.startedAtMs,
+    this.finishedAtMs,
+    required this.totalScore,
+    required this.negBleed,
+    required this.totalQuestions,
+    required this.correct,
+    required this.skipped,
+    required this.wrong,
+    required this.elapsedMs,
+  });
+
+  @override
+  int get hashCode =>
+      sessionId.hashCode ^
+      startedAtMs.hashCode ^
+      finishedAtMs.hashCode ^
+      totalScore.hashCode ^
+      negBleed.hashCode ^
+      totalQuestions.hashCode ^
+      correct.hashCode ^
+      skipped.hashCode ^
+      wrong.hashCode ^
+      elapsedMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SprintHistoryRowDto &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId &&
+          startedAtMs == other.startedAtMs &&
+          finishedAtMs == other.finishedAtMs &&
+          totalScore == other.totalScore &&
+          negBleed == other.negBleed &&
+          totalQuestions == other.totalQuestions &&
+          correct == other.correct &&
+          skipped == other.skipped &&
+          wrong == other.wrong &&
+          elapsedMs == other.elapsedMs;
+}
+
 class TopicTitleDto {
   final String id;
   final String title;
@@ -515,4 +664,22 @@ class TopicTitleDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           title == other.title;
+}
+
+class UserPrefDto {
+  final String key;
+  final String valJson;
+
+  const UserPrefDto({required this.key, required this.valJson});
+
+  @override
+  int get hashCode => key.hashCode ^ valJson.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UserPrefDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          valJson == other.valJson;
 }

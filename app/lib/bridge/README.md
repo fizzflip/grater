@@ -5,8 +5,7 @@
 Regenerate from `app/` (uses `app/flutter_rust_bridge.yaml`):
 
 ```sh
-cd app && nix-shell -p cargo rustc cargo-expand flutter_rust_bridge_codegen flutter --run \
-  'flutter_rust_bridge_codegen generate'
+./tools/with-flutter.sh 'nix-shell -p cargo rustc cargo-expand flutter_rust_bridge_codegen --run "cd app && flutter_rust_bridge_codegen generate"'
 ```
 
 Note: FRB v2 derives `ioDirectory` from `rust_root` (no YAML override key); `frb_generated.dart` line 74 carries `../crates/gate_ffi/target/release/`, which is bypassed at runtime by CMake `install(FILES ...)` on Linux, `jniLibs` on Android, and `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` under `flutter run`.

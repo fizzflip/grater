@@ -72,6 +72,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalibrationRowDto> dco_decode_list_calibration_row_dto(dynamic raw);
 
   @protected
+  List<MistakeRowDto> dco_decode_list_mistake_row_dto(dynamic raw);
+
+  @protected
   List<PlannedItemDto> dco_decode_list_planned_item_dto(dynamic raw);
 
   @protected
@@ -87,7 +90,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
 
   @protected
+  List<SprintHistoryRowDto> dco_decode_list_sprint_history_row_dto(dynamic raw);
+
+  @protected
   List<TopicTitleDto> dco_decode_list_topic_title_dto(dynamic raw);
+
+  @protected
+  List<UserPrefDto> dco_decode_list_user_pref_dto(dynamic raw);
+
+  @protected
+  MistakeRowDto dco_decode_mistake_row_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -119,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchHitDto dco_decode_search_hit_dto(dynamic raw);
 
   @protected
+  SprintHistoryRowDto dco_decode_sprint_history_row_dto(dynamic raw);
+
+  @protected
   TopicTitleDto dco_decode_topic_title_dto(dynamic raw);
 
   @protected
@@ -132,6 +147,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UserPrefDto dco_decode_user_pref_dto(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -195,6 +213,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MistakeRowDto> sse_decode_list_mistake_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlannedItemDto> sse_decode_list_planned_item_dto(
     SseDeserializer deserializer,
   );
@@ -216,9 +239,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SprintHistoryRowDto> sse_decode_list_sprint_history_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TopicTitleDto> sse_decode_list_topic_title_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<UserPrefDto> sse_decode_list_user_pref_dto(SseDeserializer deserializer);
+
+  @protected
+  MistakeRowDto sse_decode_mistake_row_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -252,6 +286,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
 
   @protected
+  SprintHistoryRowDto sse_decode_sprint_history_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TopicTitleDto sse_decode_topic_title_dto(SseDeserializer deserializer);
 
   @protected
@@ -265,6 +304,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UserPrefDto sse_decode_user_pref_dto(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -342,6 +384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_mistake_row_dto(
+    List<MistakeRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_planned_item_dto(
     List<PlannedItemDto> self,
     SseSerializer serializer,
@@ -372,10 +420,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sprint_history_row_dto(
+    List<SprintHistoryRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_topic_title_dto(
     List<TopicTitleDto> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_user_pref_dto(
+    List<UserPrefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_mistake_row_dto(MistakeRowDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
@@ -420,6 +483,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_sprint_history_row_dto(
+    SprintHistoryRowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_topic_title_dto(TopicTitleDto self, SseSerializer serializer);
 
   @protected
@@ -433,6 +502,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_user_pref_dto(UserPrefDto self, SseSerializer serializer);
 }
 
 // Section: wire_class

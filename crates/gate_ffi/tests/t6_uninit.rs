@@ -4,9 +4,10 @@
 //! runtime is guaranteed to be `None` regardless of test scheduling order.
 
 use gate_ffi::api::{
-    get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date, get_question_detail,
-    get_topic_question_ids, get_topic_titles, search_offline, set_exam_date, submit_attempt,
-    tag_attempt_error,
+    export_user_data, get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date,
+    get_mistakes, get_question_detail, get_sprint_history, get_topic_question_ids,
+    get_topic_titles, get_user_prefs, reset_progress, search_offline, set_exam_date, set_user_pref,
+    submit_attempt, tag_attempt_error,
 };
 
 #[tokio::test]
@@ -50,8 +51,17 @@ async fn all_commands_reject_before_init_engine() {
             .to_string(),
         get_exam_date().await.unwrap_err().to_string(),
         get_topic_titles().await.unwrap_err().to_string(),
+        get_mistakes(14, None, 20).await.unwrap_err().to_string(),
+        get_sprint_history(20).await.unwrap_err().to_string(),
+        get_user_prefs().await.unwrap_err().to_string(),
+        set_user_pref("k".into(), "1".into())
+            .await
+            .unwrap_err()
+            .to_string(),
+        export_user_data().await.unwrap_err().to_string(),
+        reset_progress().await.unwrap_err().to_string(),
     ];
-    assert_eq!(errors.len(), 11);
+    assert_eq!(errors.len(), 17);
     for (idx, msg) in errors.iter().enumerate() {
         assert!(
             msg.contains("engine not initialized"),

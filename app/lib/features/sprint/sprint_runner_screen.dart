@@ -4,10 +4,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../render/ast_renderer.dart';
 import '../../state/providers.dart';
+import '../../theme/grater_theme.dart';
+import '../../widgets/grater_widgets.dart';
+import 'sprint_summary_screen.dart';
 
 const _errorTags = [
   ('CONCEPT_GAP', 'Concept'),
@@ -440,19 +444,32 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
 
     if (widget.questionIds.isEmpty) {
+      final cs = Theme.of(context).colorScheme;
+      final tt = Theme.of(context).textTheme;
       return Scaffold(
         appBar: AppBar(title: const Text('Sprint')),
-        body: Center(
+        body: ResponsiveColumn(
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('No sprint queued yet.'),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () {
-                  ref.read(tabIndexProvider.notifier).set(0);
-                },
-                child: const Text('Go to Today'),
+              const SizedBox(height: GraterTokens.section),
+              PhosphorIcon(
+                PhosphorIconsFill.listChecks,
+                size: 40,
+                color: cs.primary,
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              Text('No active sprint queue', style: tt.headlineMedium),
+              const SizedBox(height: GraterTokens.sm),
+              Text(
+                'Start a Daily Sprint from Today or drill a topic from Progress.',
+                style: tt.bodyMedium,
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              FilledButton.icon(
+                onPressed: () => ref.read(tabIndexProvider.notifier).set(0),
+                icon: PhosphorIcon(PhosphorIconsFill.play, size: 18),
+                label: const Text('Go to Today'),
               ),
             ],
           ),
@@ -547,12 +564,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  AstView(
-                                    astJson: '',
-                                    predecodedBlocks: _promptImages,
-                                    assetLoader: (id) =>
-                                        bridge.getAssetBytes(assetId: id),
-                                    assetCache: assetCache,
+                                  CropPaperFrame(
+                                    child: AstView(
+                                      astJson: '',
+                                      predecodedBlocks: _promptImages,
+                                      assetLoader: (id) =>
+                                          bridge.getAssetBytes(assetId: id),
+                                      assetCache: assetCache,
+                                    ),
                                   ),
                                   if (_promptText != null)
                                     ExpansionTile(
@@ -670,7 +689,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                         Text(
                                           _verdict!.isSkipped
                                               ? 'Why did you skip?'
-                                              : 'Tag mistake:',
+                                              : 'Tag root cause (1-tap)',
                                           style: Theme.of(
                                             context,
                                           ).textTheme.labelMedium,
@@ -750,9 +769,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                       if (_verdict == null && !readOnly)
                         SegmentedButton<String>(
                           segments: const [
-                            ButtonSegment(value: 'SURE', label: Text('Sure')),
-                            ButtonSegment(value: 'FIFTY', label: Text('50-50')),
                             ButtonSegment(value: 'GUESS', label: Text('Guess')),
+                            ButtonSegment(value: 'FIFTY', label: Text('50-50')),
+                            ButtonSegment(value: 'SURE', label: Text('Sure')),
                           ],
                           selected: {_confidence},
                           onSelectionChanged: _submitting
@@ -785,9 +804,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                             FilledButton.icon(
                               onPressed: _index + 1 < widget.questionIds.length
                                   ? _next
-                                  : () => ref
-                                        .read(tabIndexProvider.notifier)
-                                        .set(ref.read(sprintOriginTabProvider)),
+                                  : () => _finishSprint(context),
                               icon: Icon(
                                 _index + 1 < widget.questionIds.length
                                     ? Icons.arrow_forward
@@ -808,27 +825,209 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
             ],
           );
 
+    final cs = Theme.of(context).colorScheme;
+    final savedCount = _savedAttempts.length;
     return Scaffold(
       appBar: AppBar(
         title: Text('Sprint (${_index + 1}/${widget.questionIds.length})'),
         actions: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: GraterTokens.sm),
             child: Center(
               child: Text(
                 _formatDuration(elapsed),
                 style: overTime
-                    ? TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                        fontWeight: FontWeight.bold,
-                      )
-                    : null,
+                    ? GraterTokens.captionMono.copyWith(color: cs.error)
+                    : GraterTokens.captionMono,
               ),
             ),
+          ),
+          IconButton(
+            tooltip: 'Sprint questions',
+            icon: PhosphorIcon(PhosphorIconsFill.listChecks, size: 20),
+            onPressed: () => _showQuestionJumpSheet(context),
+          ),
+          IconButton(
+            tooltip: 'Exit sprint',
+            icon: PhosphorIcon(PhosphorIconsFill.x, size: 20),
+            onPressed: () => _showExitDialog(context, savedCount),
           ),
         ],
       ),
       body: questionPane,
+    );
+  }
+
+  Future<void> _showQuestionJumpSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return Padding(
+          padding: const EdgeInsets.all(GraterTokens.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Sprint questions',
+                style: Theme.of(ctx).textTheme.titleMedium,
+              ),
+              const SizedBox(height: GraterTokens.xs),
+              Text(
+                'Jump back to any completed or skipped item',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: GraterTokens.md),
+              Wrap(
+                spacing: GraterTokens.sm,
+                runSpacing: GraterTokens.sm,
+                children: [
+                  for (var i = 0; i < widget.questionIds.length; i++)
+                    _jumpCell(ctx, i, cs),
+                ],
+              ),
+              const SizedBox(height: GraterTokens.md),
+              Wrap(
+                spacing: GraterTokens.md,
+                children: [
+                  StatusBadge(label: 'Done'),
+                  StatusBadge(label: 'Skipped'),
+                  StatusBadge(label: 'Current'),
+                  StatusBadge(label: 'Upcoming'),
+                ],
+              ),
+              const SizedBox(height: GraterTokens.sm),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _jumpCell(BuildContext ctx, int i, ColorScheme cs) {
+    final targetId = widget.questionIds[i];
+    final saved = _savedAttempts[targetId];
+    final isCurrent = i == _index;
+    Color bg = cs.surfaceContainerHigh;
+    Color fg = cs.onSurfaceVariant;
+    if (isCurrent) {
+      bg = cs.primaryContainer;
+      fg = cs.onPrimaryContainer;
+    } else if (saved != null) {
+      if (saved.verdict.isSkipped) {
+        bg = GraterTokens.warningContainer(
+          Theme.of(ctx).brightness == Brightness.dark,
+        );
+        fg = GraterTokens.warning(Theme.of(ctx).brightness == Brightness.dark);
+      } else if (saved.verdict.isCorrect) {
+        bg = GraterTokens.successContainer(
+          Theme.of(ctx).brightness == Brightness.dark,
+        );
+        fg = GraterTokens.success(Theme.of(ctx).brightness == Brightness.dark);
+      } else {
+        bg = cs.errorContainer;
+        fg = cs.onErrorContainer;
+      }
+    }
+    return SizedBox(
+      width: 44,
+      child: InkWell(
+        onTap: () {
+          Navigator.pop(ctx);
+          setState(() => _index = i);
+          _loadCurrent();
+        },
+        borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+        child: Container(
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+          ),
+          child: Text(
+            '${i + 1}',
+            style: GraterTokens.mono(size: 13).copyWith(color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showExitDialog(BuildContext context, int savedCount) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pause and exit sprint?'),
+        content: Text(
+          '$savedCount of ${widget.questionIds.length} questions are saved. '
+          'Your FSRS updates are recorded, and you can resume the remaining '
+          '${widget.questionIds.length - savedCount} from Today.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep going'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Exit sprint'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      _stopTimer();
+      ref
+          .read(tabIndexProvider.notifier)
+          .set(ref.read(sprintOriginTabProvider));
+    }
+  }
+
+  void _finishSprint(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final verdicts = [
+      for (final id in widget.questionIds)
+        if (_savedAttempts.containsKey(id)) _savedAttempts[id]!.verdict,
+    ];
+    ref.read(sprintVerdictsProvider.notifier).clear();
+    for (final v in verdicts) {
+      ref.read(sprintVerdictsProvider.notifier).add(v);
+    }
+    final elapsed = _savedAttempts.values.fold<int>(
+      0,
+      (sum, a) => sum + a.elapsed.inMilliseconds,
+    );
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        builder: (_, controller) => SprintSummarySheet(
+          verdicts: verdicts,
+          elapsedMs: elapsed,
+          titles: ref.watch(topicTitlesProvider).value ?? const {},
+          scrollController: controller,
+          onClose: () {
+            Navigator.pop(ctx);
+            ref
+                .read(tabIndexProvider.notifier)
+                .set(ref.read(sprintOriginTabProvider));
+          },
+          onViewProgress: () {
+            Navigator.pop(ctx);
+            ref.read(tabIndexProvider.notifier).set(3);
+          },
+          cs: cs,
+          tt: tt,
+        ),
+      ),
     );
   }
 }

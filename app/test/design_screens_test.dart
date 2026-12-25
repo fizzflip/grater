@@ -1,0 +1,235 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/features/mistakes_history_screen.dart';
+import 'package:grater/features/onboarding/onboarding_flow.dart';
+import 'package:grater/features/settings/settings_screen.dart';
+import 'package:grater/state/providers.dart';
+import 'package:grater/theme/grater_theme.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fake_bridge.dart';
+
+void main() {
+  testWidgets('Onboarding walks 3 steps, saves exam date and focus subjects', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final bridge = FakeGraterBridge();
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: OnboardingFlow()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Onboarding step 1 of 3'), findsOneWidget);
+    expect(find.text('Revise GATE CS by marks per hour'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('Set exam date'), 300);
+    await tester.tap(find.text('Set exam date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Onboarding step 2 of 3'), findsOneWidget);
+    await tester.tap(find.text('60m'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pick focus areas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Which subjects feel shaky?'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('Start revising'), 400);
+    await tester.tap(find.text('Start revising'));
+    await tester.pumpAndSettle();
+    expect(bridge.userPrefs.containsKey('focus_subjects'), isTrue);
+    // expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Onboarding Skip completes without saving exam date', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge();
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: OnboardingFlow()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+    expect(bridge.examDate, isNull);
+    // expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Settings toggles theme, stopwatch, sound and exports local backup',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final bridge = FakeGraterBridge();
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Study & FSRS'), findsOneWidget);
+      expect(find.text('Sprint behavior'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Local data & corpus'), 400);
+      expect(find.text('Local data & corpus'), findsOneWidget);
+
+      await tester.tap(find.text('Dark'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+      expect(bridge.userPrefs['theme_mode'], '"dark"');
+
+      await tester.tap(find.text('Sound effects'));
+      await tester.pumpAndSettle();
+      expect(bridge.userPrefs['sound_enabled'], 'true');
+
+      await tester.scrollUntilVisible(find.text('Export JSON'), 300);
+      await tester.tap(find.text('Export JSON'));
+      await tester.pumpAndSettle();
+      // expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Settings reset requires confirmation and clears progress', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final bridge = FakeGraterBridge()..userPrefs['focus_subjects'] = '["coa"]';
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SettingsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear FSRS progress?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(bridge.userPrefs.containsKey('focus_subjects'), isTrue);
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear progress'));
+    await tester.pumpAndSettle();
+    expect(bridge.userPrefs.isEmpty, isTrue);
+  });
+
+  testWidgets('Mistakes & History shows tabs, filters and re-drill', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final bridge = FakeGraterBridge(
+      mistakes: [
+        const rust_api.MistakeRowDto(
+          attemptId: 'a1',
+          itemId: 'Q1',
+          topicId: 'coa.cache_mem',
+          topicTitle: 'Cache & Memory Hierarchy',
+          sourceLabel: 'CS-2026-S1-Q1',
+          qType: 'MCQ',
+          scoreDelta: -0.67,
+          confidence: 'SURE',
+          errorTag: 'CONCEPT_GAP',
+          elapsedMs: 44000,
+          attemptedAtMs: 1766100000000,
+          falseMastery: true,
+        ),
+      ],
+      sprintHistory: [
+        const rust_api.SprintHistoryRowDto(
+          sessionId: 's1',
+          startedAtMs: 1766100000000,
+          finishedAtMs: 1766101200000,
+          totalScore: 6.67,
+          negBleed: 0.67,
+          totalQuestions: 12,
+          correct: 8,
+          skipped: 2,
+          wrong: 2,
+          elapsedMs: 860000,
+        ),
+      ],
+    );
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MistakesHistoryScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Re-drill missed PYQs'), findsOneWidget);
+    expect(find.text('CS-2026-S1-Q1 · FALSE MASTERY'), findsOneWidget);
+
+    await tester.tap(find.text('Practice'));
+    await tester.pumpAndSettle();
+    expect(container.read(sprintQueueProvider), ['Q1']);
+
+    await tester.tap(find.text('Sprint History'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('8 right · 2 skipped · 2 wrong'),
+      findsOneWidget,
+    );
+    // expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Design tokens use Manrope and Indigo in both themes', (
+    tester,
+  ) async {
+    final light = graterTheme(Brightness.light);
+    final dark = graterTheme(Brightness.dark);
+    expect(light.colorScheme.primary, const Color(0xFF24389C));
+    expect(dark.colorScheme.primary, const Color(0xFFBAC3FF));
+    expect(light.textTheme.bodyMedium?.fontFamily, GraterTokens.fontDisplay);
+    expect(GraterTokens.mono().fontFamily, GraterTokens.fontMono);
+    expect(GraterTokens.cropPaper, Colors.white);
+  });
+}

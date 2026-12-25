@@ -56,7 +56,7 @@ void main() {
       // Initially empty queue inside IndexedStack.
       container.read(tabIndexProvider.notifier).set(1);
       await tester.pumpAndSettle();
-      expect(find.text('No sprint queued yet.'), findsOneWidget);
+      expect(find.text('No active sprint queue'), findsOneWidget);
 
       // Launch sprint queue -> must load Q1 automatically (Bug #1 regression).
       container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
@@ -287,6 +287,9 @@ void main() {
     expect(tester.widget<FilledButton>(doneBtn).onPressed, isNotNull);
     await tester.tap(doneBtn);
     await tester.pumpAndSettle();
+    expect(find.text('Sprint complete'), findsOneWidget);
+    await tester.tap(find.text('Close summary'));
+    await tester.pumpAndSettle();
     expect(container.read(tabIndexProvider), 0);
     expect(tester.takeException(), isNull);
   });
@@ -385,7 +388,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
     await tester.pumpAndSettle();
     expect(bridge.submissions.length, 1);
-    expect(find.text('Tag mistake:'), findsOneWidget);
+    expect(find.text('Tag root cause (1-tap)'), findsOneWidget);
 
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
@@ -518,6 +521,9 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sprint complete'), findsOneWidget);
+    await tester.tap(find.text('Close summary'));
     await tester.pumpAndSettle();
 
     expect(container.read(tabIndexProvider), 3);

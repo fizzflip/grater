@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:grater/bridge/api.dart' as rust_api;
@@ -21,6 +22,9 @@ class FakeGraterBridge implements GraterBridge {
   Map<String, rust_api.QuestionDetailDto> questions;
   Map<String, List<String>> topicQuestionIds;
   Map<String, (String, Uint8List)> assets;
+  List<rust_api.MistakeRowDto> mistakes;
+  List<rust_api.SprintHistoryRowDto> sprintHistory;
+  Map<String, String> userPrefs;
   List<rust_api.TopicTitleDto> topicTitles;
 
   Future<rust_api.QuestionDetailDto> Function(String questionId)? onGetDetail;
@@ -52,6 +56,9 @@ class FakeGraterBridge implements GraterBridge {
     Map<String, List<String>>? topicQuestionIds,
     Map<String, (String, Uint8List)>? assets,
     List<rust_api.TopicTitleDto>? topicTitles,
+    List<rust_api.MistakeRowDto>? mistakes,
+    List<rust_api.SprintHistoryRowDto>? sprintHistory,
+    Map<String, String>? userPrefs,
   }) : dailyPlan =
            dailyPlan ??
            const rust_api.DailyPlanDto(
@@ -74,6 +81,9 @@ class FakeGraterBridge implements GraterBridge {
        questions = questions ?? {},
        topicQuestionIds = topicQuestionIds ?? {},
        assets = assets ?? {},
+       mistakes = mistakes ?? const [],
+       sprintHistory = sprintHistory ?? const [],
+       userPrefs = userPrefs ?? {},
        topicTitles =
            topicTitles ??
            const [
@@ -173,5 +183,41 @@ class FakeGraterBridge implements GraterBridge {
   }) async {
     if (onSearch != null) return onSearch!(query, limit);
     return const [];
+  }
+
+  @override
+  Future<List<rust_api.MistakeRowDto>> getMistakes({
+    required int windowDays,
+    String? errorTag,
+    required int limit,
+  }) async => mistakes
+      .where((m) => errorTag == null || m.errorTag == errorTag)
+      .toList();
+
+  @override
+  Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
+    required int limit,
+  }) async => sprintHistory;
+
+  @override
+  Future<List<rust_api.UserPrefDto>> getUserPrefs() async => userPrefs.entries
+      .map((e) => rust_api.UserPrefDto(key: e.key, valJson: e.value))
+      .toList();
+
+  @override
+  Future<void> setUserPref({
+    required String key,
+    required String valJson,
+  }) async {
+    userPrefs[key] = valJson;
+  }
+
+  @override
+  Future<String> exportUserData() async =>
+      '{"version":1,"prefs":${jsonEncode(userPrefs)}}';
+
+  @override
+  Future<void> resetProgress() async {
+    userPrefs.clear();
   }
 }

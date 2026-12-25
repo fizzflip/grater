@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/api.dart' as rust_api;
+import '../theme/grater_theme.dart';
 
 typedef AstAssetLoader = Future<(String, Uint8List)> Function(String assetId);
 
@@ -50,7 +51,10 @@ class AstView extends StatelessWidget {
     if (blocks == null) {
       return SelectableText(
         astJson,
-        style: const TextStyle(fontFamily: 'monospace', color: Colors.orange),
+        style: const TextStyle(
+          fontFamily: GraterTokens.fontMono,
+          color: Colors.orange,
+        ),
       );
     }
     final style =
@@ -104,7 +108,7 @@ class AstView extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: SelectableText(
               b['tex']?.toString() ?? '',
-              style: style.copyWith(fontFamily: 'monospace'),
+              style: style.copyWith(fontFamily: GraterTokens.fontMono),
             ),
           ),
         );
@@ -123,7 +127,7 @@ class AstView extends StatelessWidget {
             child: SelectableText(
               (b['code']?.toString() ?? '').trimRight(),
               style: const TextStyle(
-                fontFamily: 'monospace',
+                fontFamily: GraterTokens.fontMono,
                 fontSize: 13.5,
                 height: 1.4,
               ),
@@ -297,7 +301,7 @@ class AstView extends StatelessWidget {
                 child: Text(
                   raw['v']?.toString() ?? '',
                   style: TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: GraterTokens.fontMono,
                     fontSize: (style.fontSize ?? 15) * 0.90,
                   ),
                 ),
@@ -308,7 +312,7 @@ class AstView extends StatelessWidget {
           spans.add(
             TextSpan(
               text: raw['tex']?.toString() ?? '',
-              style: style.copyWith(fontFamily: 'monospace'),
+              style: style.copyWith(fontFamily: GraterTokens.fontMono),
             ),
           );
         case 'line_break':
@@ -462,11 +466,13 @@ class _CompressedAssetImage extends StatelessWidget {
         // White rounded framing keeps dark-mode diagrams readable without
         // inverting colored lines or plots.
         return Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(GraterTokens.sm),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Theme.of(ctx).dividerColor),
+            color: GraterTokens.cropPaper,
+            borderRadius: BorderRadius.circular(GraterTokens.radiusLg),
+            border: Border.all(
+              color: GraterTokens.cropInk.withValues(alpha: 0.14),
+            ),
           ),
           child: Image.memory(
             bytes,

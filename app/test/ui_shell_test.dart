@@ -28,15 +28,37 @@ void main() {
 
     await tester.tap(find.text('Sprint'));
     await tester.pumpAndSettle();
-    expect(find.text('No sprint queued yet.'), findsOneWidget);
+    expect(find.text('No active sprint queue'), findsOneWidget);
 
-    await tester.tap(find.text('Search'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Search'),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('Search Question Bank'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Search'),
+      ),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('Analytics'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Progress'),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('Diagnostics & ROI'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Progress'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

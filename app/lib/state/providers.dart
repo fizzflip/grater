@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/api.dart' as rust_api;
@@ -38,6 +39,18 @@ abstract interface class GraterBridge {
     required int limit,
   });
   Future<List<rust_api.TopicTitleDto>> getTopicTitles();
+  Future<List<rust_api.MistakeRowDto>> getMistakes({
+    required int windowDays,
+    String? errorTag,
+    required int limit,
+  });
+  Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
+    required int limit,
+  });
+  Future<List<rust_api.UserPrefDto>> getUserPrefs();
+  Future<void> setUserPref({required String key, required String valJson});
+  Future<String> exportUserData();
+  Future<void> resetProgress();
 }
 
 class RustGraterBridge implements GraterBridge {
@@ -104,6 +117,35 @@ class RustGraterBridge implements GraterBridge {
   @override
   Future<List<rust_api.TopicTitleDto>> getTopicTitles() =>
       rust_api.getTopicTitles();
+
+  @override
+  Future<List<rust_api.MistakeRowDto>> getMistakes({
+    required int windowDays,
+    String? errorTag,
+    required int limit,
+  }) => rust_api.getMistakes(
+    windowDays: windowDays,
+    errorTag: errorTag,
+    limit: limit,
+  );
+
+  @override
+  Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
+    required int limit,
+  }) => rust_api.getSprintHistory(limit: limit);
+
+  @override
+  Future<List<rust_api.UserPrefDto>> getUserPrefs() => rust_api.getUserPrefs();
+
+  @override
+  Future<void> setUserPref({required String key, required String valJson}) =>
+      rust_api.setUserPref(key: key, valJson: valJson);
+
+  @override
+  Future<String> exportUserData() => rust_api.exportUserData();
+
+  @override
+  Future<void> resetProgress() => rust_api.resetProgress();
 }
 
 final bridgeProvider = Provider<GraterBridge>(
@@ -180,3 +222,80 @@ final diagnosticsProvider =
       final windowDays = ref.watch(diagnosticsWindowProvider);
       return bridge.getDiagnostics(windowDays: windowDays);
     });
+
+/// Local user preferences persisted through `user_prefs` (deterministic event log).
+final userPrefsProvider = FutureProvider<Map<String, String>>((ref) async {
+  final rows = await ref.watch(bridgeProvider).getUserPrefs();
+  return {for (final row in rows) row.key: row.valJson};
+});
+
+final mistakesProvider =
+    FutureProvider.autoDispose<List<rust_api.MistakeRowDto>>((ref) async {
+      final bridge = ref.watch(bridgeProvider);
+      final window = ref.watch(diagnosticsWindowProvider);
+      final tag = ref.watch(mistakeTagFilterProvider);
+      return bridge.getMistakes(windowDays: window, errorTag: tag, limit: 100);
+    });
+
+final sprintHistoryProvider =
+    FutureProvider.autoDispose<List<rust_api.SprintHistoryRowDto>>((ref) async {
+      return ref.watch(bridgeProvider).getSprintHistory(limit: 50);
+    });
+
+class StringSettingNotifier extends Notifier<String?> {
+  final String? initial;
+  StringSettingNotifier(this.initial);
+
+  @override
+  String? build() => initial;
+
+  void set(String? value) => state = value;
+}
+
+class BoolSettingNotifier extends Notifier<bool> {
+  final bool initial;
+  BoolSettingNotifier(this.initial);
+
+  @override
+  bool build() => initial;
+
+  void set(bool value) => state = value;
+}
+
+final mistakeTagFilterProvider =
+    NotifierProvider<StringSettingNotifier, String?>(
+      () => StringSettingNotifier(null),
+    );
+final showStopwatchProvider = NotifierProvider<BoolSettingNotifier, bool>(
+  () => BoolSettingNotifier(true),
+);
+final hapticsEnabledProvider = NotifierProvider<BoolSettingNotifier, bool>(
+  () => BoolSettingNotifier(true),
+);
+final soundEnabledProvider = NotifierProvider<BoolSettingNotifier, bool>(
+  () => BoolSettingNotifier(false),
+);
+
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() => ThemeMode.system;
+  void set(ThemeMode mode) => state = mode;
+}
+
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
+
+/// In-session sprint verdict records used by Sprint Summary.
+class SprintSessionNotifier extends Notifier<List<rust_api.AttemptVerdictDto>> {
+  @override
+  List<rust_api.AttemptVerdictDto> build() => const [];
+
+  void add(rust_api.AttemptVerdictDto verdict) => state = [...state, verdict];
+  void clear() => state = const [];
+}
+
+final sprintVerdictsProvider =
+    NotifierProvider<SprintSessionNotifier, List<rust_api.AttemptVerdictDto>>(
+      SprintSessionNotifier.new,
+    );

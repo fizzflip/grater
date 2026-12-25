@@ -102,6 +102,9 @@ void main() {
       // Done returns to the originating Search tab instead of Today.
       await tester.tap(find.widgetWithText(FilledButton, 'Done'));
       await tester.pumpAndSettle();
+      expect(find.text('Sprint complete'), findsOneWidget);
+      await tester.tap(find.text('Close summary'));
+      await tester.pumpAndSettle();
       expect(container.read(tabIndexProvider), 2);
       expect(find.text('Demand Paging'), findsOneWidget);
 

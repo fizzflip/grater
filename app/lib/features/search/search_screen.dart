@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';
@@ -84,7 +85,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget build(BuildContext context) {
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
     return Scaffold(
-      appBar: AppBar(title: const Text('Search Question Bank')),
+      appBar: AppBar(title: const Text('Search')),
       body: Column(
         children: [
           Padding(
@@ -101,19 +102,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 },
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search topics, algorithms, keywords…',
-                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'Search topics, algorithms, keywords',
+                  prefixIcon: PhosphorIcon(
+                    PhosphorIconsFill.magnifyingGlass,
+                    size: 20,
+                  ),
                   suffixIcon: value.text.isEmpty
                       ? null
                       : IconButton(
                           tooltip: 'Clear search',
-                          icon: const Icon(Icons.clear),
+                          icon: PhosphorIcon(PhosphorIconsFill.x, size: 18),
                           onPressed: () {
                             _ctrl.clear();
                             _onQueryChanged('');
                           },
                         ),
-                  border: const OutlineInputBorder(),
                 ),
               ),
             ),

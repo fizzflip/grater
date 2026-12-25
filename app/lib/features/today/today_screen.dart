@@ -1,8 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';
+import '../../theme/grater_theme.dart';
+import '../../widgets/grater_widgets.dart';
+import '../settings/settings_screen.dart';
 
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
@@ -84,16 +88,27 @@ class TodayScreen extends ConsumerWidget {
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
     final examIso = examAsync.value;
 
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('grater · Today'),
+        title: Text(
+          'grater',
+          style: tt.titleMedium?.copyWith(color: cs.primary),
+        ),
         actions: [
           IconButton(
             tooltip: 'Set exam date',
-            icon: const Icon(Icons.event),
+            icon: PhosphorIcon(PhosphorIconsFill.calendarBlank, size: 20),
             onPressed: () => _pickExamDate(context, ref, examIso),
           ),
-          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Settings',
+            icon: PhosphorIcon(PhosphorIconsFill.gearSix, size: 20),
+            onPressed: () => showSettingsSheet(context),
+          ),
+          const SizedBox(width: GraterTokens.sm),
         ],
       ),
       body: planAsync.when(
@@ -108,105 +123,138 @@ class TodayScreen extends ConsumerWidget {
             bucketCounts[item.bucket] = (bucketCounts[item.bucket] ?? 0) + 1;
           }
 
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
+          return ResponsiveColumn(
+            maxWidth: 900,
+            child: ListView(
+              children: [
+                GraterCard(
+                  padding: const EdgeInsets.all(GraterTokens.lg),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         _countdownHeadline(daysLeft),
-                        style: Theme.of(context).textTheme.headlineSmall,
+                        style: tt.displayMedium,
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: GraterTokens.xs),
                       Text(
                         'FSRS target retention: ${(plan.targetRetention * 100).toStringAsFixed(0)}%'
-                        ' · exam ${examIso ?? 'not set'}',
+                        ' · ${budget}m daily target',
+                        style: tt.bodySmall,
+                      ),
+                      const SizedBox(height: GraterTokens.sm),
+                      Text(
+                        'Daily plan balanced for decay rescue and high-ROI frontier topics.',
+                        style: tt.bodyMedium,
                       ),
                       if (daysLeft == null) ...[
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: () => _pickExamDate(context, ref, examIso),
-                          icon: const Icon(Icons.event),
+                        const SizedBox(height: GraterTokens.md),
+                        ActionChip(
+                          avatar: PhosphorIcon(
+                            PhosphorIconsFill.calendarBlank,
+                            size: 16,
+                          ),
                           label: const Text('Choose exam date'),
+                          onPressed: () => _pickExamDate(context, ref, examIso),
                         ),
                       ],
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Daily time budget',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 30, label: Text('30m')),
-                  ButtonSegment(value: 60, label: Text('60m')),
-                  ButtonSegment(value: 90, label: Text('90m')),
-                  ButtonSegment(value: 120, label: Text('120m')),
-                ],
-                selected: {budget},
-                onSelectionChanged: (s) =>
-                    ref.read(budgetMinsProvider.notifier).set(s.first),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final entry in bucketCounts.entries)
-                    Chip(
-                      label: Text('${_bucketLabel(entry.key)}: ${entry.value}'),
-                    ),
-                  Chip(label: Text('~${plan.totalEstMins}m')),
-                ],
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: questionIds.isEmpty
-                    ? null
-                    : () {
-                        ref.read(sprintOriginTabProvider.notifier).set(0);
-                        ref.read(sprintStartIndexProvider.notifier).set(0);
-                        ref.read(sprintQueueProvider.notifier).set(questionIds);
-                        ref.read(tabIndexProvider.notifier).set(1);
-                      },
-                icon: const Icon(Icons.play_arrow),
-                label: Text(
-                  'Start Daily Sprint (${questionIds.length} '
-                  '${questionIds.length == 1 ? 'question' : 'questions'})',
+                const SizedBox(height: GraterTokens.lg),
+                Wrap(
+                  spacing: GraterTokens.sm,
+                  runSpacing: GraterTokens.sm,
+                  children: [
+                    for (final entry in bucketCounts.entries)
+                      StatusBadge(
+                        label: '${_bucketLabel(entry.key)}: ${entry.value}',
+                      ),
+                    StatusBadge(label: '~${plan.totalEstMins}m'),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Queue preview',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              for (var idx = 0; idx < plan.items.length; idx++)
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.quiz_outlined, size: 20),
-                  title: Text(
-                    '${titles[plan.items[idx].topicId] ?? plan.items[idx].topicId}'
-                    ' · ${_bucketLabel(plan.items[idx].bucket)}',
+                const SizedBox(height: GraterTokens.lg),
+                FilledButton.icon(
+                  onPressed: questionIds.isEmpty
+                      ? null
+                      : () {
+                          ref.read(sprintOriginTabProvider.notifier).set(0);
+                          ref.read(sprintStartIndexProvider.notifier).set(0);
+                          ref
+                              .read(sprintQueueProvider.notifier)
+                              .set(questionIds);
+                          ref.read(tabIndexProvider.notifier).set(1);
+                        },
+                  icon: PhosphorIcon(PhosphorIconsFill.play, size: 18),
+                  label: Text(
+                    'Start Daily Sprint (${questionIds.length} '
+                    '${questionIds.length == 1 ? 'question' : 'questions'})',
                   ),
-                  subtitle: Text(plan.items[idx].rationale),
-                  trailing: Text('${(plan.items[idx].estSecs / 60).ceil()}m'),
-                  onTap: () {
-                    ref.read(sprintOriginTabProvider.notifier).set(0);
-                    ref.read(sprintStartIndexProvider.notifier).set(idx);
-                    ref.read(sprintQueueProvider.notifier).set(questionIds);
-                    ref.read(tabIndexProvider.notifier).set(1);
-                  },
                 ),
-            ],
+                const SizedBox(height: GraterTokens.section),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text('Queue preview', style: tt.titleMedium),
+                    ),
+                    Flexible(
+                      child: Text(
+                        '${plan.items.length} items queued',
+                        style: tt.bodySmall,
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: GraterTokens.sm),
+                GraterCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      for (var idx = 0; idx < plan.items.length; idx++)
+                        Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            dense: true,
+                            leading: PhosphorIcon(
+                              idx % 2 == 0
+                                  ? PhosphorIconsFill.trendUp
+                                  : PhosphorIconsFill.clockCountdown,
+                              size: 20,
+                              color: cs.primary,
+                            ),
+                            title: Text(
+                              '${titles[plan.items[idx].topicId] ?? plan.items[idx].topicId}'
+                              ' · ${_bucketLabel(plan.items[idx].bucket)}',
+                              style: tt.titleSmall,
+                            ),
+                            subtitle: Text(
+                              plan.items[idx].rationale,
+                              style: tt.bodySmall,
+                            ),
+                            trailing: Text(
+                              '${(plan.items[idx].estSecs / 60).ceil()}m',
+                              style: GraterTokens.captionMono,
+                            ),
+                            onTap: () {
+                              ref.read(sprintOriginTabProvider.notifier).set(0);
+                              ref
+                                  .read(sprintStartIndexProvider.notifier)
+                                  .set(idx);
+                              ref
+                                  .read(sprintQueueProvider.notifier)
+                                  .set(questionIds);
+                              ref.read(tabIndexProvider.notifier).set(1);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: GraterTokens.lg),
+              ],
+            ),
           );
         },
       ),

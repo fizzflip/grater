@@ -275,6 +275,42 @@ impl From<RoiRow> for RoiRowDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeRowDto {
+    pub attempt_id: String,
+    pub item_id: String,
+    pub topic_id: String,
+    pub topic_title: String,
+    pub source_label: String,
+    pub q_type: String,
+    pub score_delta: f64,
+    pub confidence: String,
+    pub error_tag: Option<String>,
+    pub elapsed_ms: i64,
+    pub attempted_at_ms: i64,
+    pub false_mastery: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SprintHistoryRowDto {
+    pub session_id: String,
+    pub started_at_ms: i64,
+    pub finished_at_ms: Option<i64>,
+    pub total_score: f64,
+    pub neg_bleed: f64,
+    pub total_questions: i64,
+    pub correct: i64,
+    pub skipped: i64,
+    pub wrong: i64,
+    pub elapsed_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserPrefDto {
+    pub key: String,
+    pub val_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiagnosticDashboardDto {
     pub bleed: Vec<BleedRowDto>,
     pub quadrants: Vec<QuadrantRowDto>,
@@ -716,6 +752,242 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
             })
             .collect();
         Ok(hits)
+    })
+    .await
+}
+
+/// Recent tagged or wrong attempts for the Mistakes & History screen.
+pub async fn get_mistakes(
+    window_days: u32,
+    error_tag: Option<String>,
+    limit: u32,
+) -> Result<Vec<MistakeRowDto>> {
+    if let Some(ref tag) = error_tag {
+        parse_error_tag(tag)?;
+    }
+    with_runtime(move |rt| {
+        let cutoff = now_ms() - i64::from(window_days) * 86_400_000;
+        let tag = error_tag.as_deref();
+        let mut stmt = rt.storage.conn.prepare(
+            "SELECT a.attempt_id, a.item_id, a.topic_id,
+                    COALESCE(t.title, a.topic_id) AS topic_title,
+                    COALESCE(q.source_label, a.item_id) AS source_label,
+                    a.q_type, a.score_delta, a.confidence, a.error_tag,
+                    a.elapsed_ms, a.attempted_at_ms,
+                    (a.confidence = 'SURE' AND a.is_correct = 0 AND a.is_skipped = 0) AS false_mastery
+             FROM attempts a
+             LEFT JOIN content.topics t ON t.id = a.topic_id
+             LEFT JOIN content.questions q ON q.id = a.item_id
+             WHERE a.attempted_at_ms >= ?1
+               AND (a.is_correct = 0 OR a.error_tag IS NOT NULL)
+               AND (?2 IS NULL OR a.error_tag = ?2)
+             ORDER BY a.attempted_at_ms DESC, a.attempt_id DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt
+            .query_map(params![cutoff, tag, i64::from(limit)], |r| {
+                Ok(MistakeRowDto {
+                    attempt_id: r.get(0)?,
+                    item_id: r.get(1)?,
+                    topic_id: r.get(2)?,
+                    topic_title: r.get(3)?,
+                    source_label: r.get(4)?,
+                    q_type: r.get(5)?,
+                    score_delta: r.get(6)?,
+                    confidence: r.get(7)?,
+                    error_tag: r.get(8)?,
+                    elapsed_ms: r.get(9)?,
+                    attempted_at_ms: r.get(10)?,
+                    false_mastery: r.get::<_, i64>(11)? != 0,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+}
+
+/// Completed sprint sessions with per-session attempt aggregates.
+pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> {
+    with_runtime(move |rt| {
+        let mut stmt = rt.storage.conn.prepare(
+            "SELECT s.session_id, s.started_at_ms, s.finished_at_ms,
+                    COALESCE(s.total_score, 0.0), COALESCE(s.neg_bleed, 0.0),
+                    COUNT(a.attempt_id),
+                    COALESCE(SUM(a.is_correct), 0),
+                    COALESCE(SUM(a.is_skipped), 0),
+                    COALESCE(SUM(CASE WHEN a.is_correct = 0 AND a.is_skipped = 0 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(a.elapsed_ms), 0)
+             FROM mock_sessions s
+             LEFT JOIN attempts a ON a.session_id = s.session_id
+             WHERE s.finished_at_ms IS NOT NULL
+             GROUP BY s.session_id
+             ORDER BY s.started_at_ms DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![i64::from(limit)], |r| {
+                Ok(SprintHistoryRowDto {
+                    session_id: r.get(0)?,
+                    started_at_ms: r.get(1)?,
+                    finished_at_ms: r.get(2)?,
+                    total_score: r.get(3)?,
+                    neg_bleed: r.get(4)?,
+                    total_questions: r.get(5)?,
+                    correct: r.get(6)?,
+                    skipped: r.get(7)?,
+                    wrong: r.get(8)?,
+                    elapsed_ms: r.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+}
+
+/// All local user preferences from `user_prefs`.
+pub async fn get_user_prefs() -> Result<Vec<UserPrefDto>> {
+    with_runtime(|rt| {
+        let mut stmt = rt
+            .storage
+            .conn
+            .prepare("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(UserPrefDto {
+                    key: r.get(0)?,
+                    val_json: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
+}
+
+/// Persists a local user preference via the deterministic event log.
+pub async fn set_user_pref(key: String, val_json: String) -> Result<()> {
+    if key.is_empty() || key.len() > 128 {
+        bail!("invalid pref key");
+    }
+    serde_json::from_str::<serde_json::Value>(&val_json).context("val_json must be valid JSON")?;
+    with_runtime(move |rt| {
+        rt.storage
+            .record_event(now_ms(), &SyncEventPayload::PrefUpdated { key, val_json })?;
+        Ok(())
+    })
+    .await
+}
+
+/// Local JSON snapshot of FSRS state, attempts, sessions and preferences (offline export).
+pub async fn export_user_data() -> Result<String> {
+    with_runtime(|rt| {
+        let conn = &rt.storage.conn;
+        let mut stmt = conn.prepare("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
+        let prefs: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT item_id, item_scope, stability, stability_fast, difficulty, due_at_ms,
+                    last_review_ms, reps, lapses, false_mastery_flag
+             FROM fsrs_states ORDER BY item_id ASC",
+        )?;
+        let fsrs: Vec<serde_json::Value> = stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "item_id": r.get::<_, String>(0)?,
+                    "scope": r.get::<_, String>(1)?,
+                    "stability": r.get::<_, f64>(2)?,
+                    "stability_fast": r.get::<_, f64>(3)?,
+                    "difficulty": r.get::<_, f64>(4)?,
+                    "due_at_ms": r.get::<_, i64>(5)?,
+                    "last_review_ms": r.get::<_, i64>(6)?,
+                    "reps": r.get::<_, i64>(7)?,
+                    "lapses": r.get::<_, i64>(8)?,
+                    "false_mastery_flag": r.get::<_, i64>(9)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT attempt_id, session_id, item_id, topic_id, q_type, marks, score_delta,
+                    is_correct, is_skipped, elapsed_ms, expected_ms, confidence, error_tag,
+                    fsrs_rating, attempted_at_ms
+             FROM attempts ORDER BY attempted_at_ms ASC, attempt_id ASC",
+        )?;
+        let attempts: Vec<serde_json::Value> = stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "attempt_id": r.get::<_, String>(0)?,
+                    "session_id": r.get::<_, Option<String>>(1)?,
+                    "item_id": r.get::<_, String>(2)?,
+                    "topic_id": r.get::<_, String>(3)?,
+                    "q_type": r.get::<_, String>(4)?,
+                    "marks": r.get::<_, i64>(5)?,
+                    "score_delta": r.get::<_, f64>(6)?,
+                    "is_correct": r.get::<_, i64>(7)?,
+                    "is_skipped": r.get::<_, i64>(8)?,
+                    "elapsed_ms": r.get::<_, i64>(9)?,
+                    "expected_ms": r.get::<_, i64>(10)?,
+                    "confidence": r.get::<_, String>(11)?,
+                    "error_tag": r.get::<_, Option<String>>(12)?,
+                    "fsrs_rating": r.get::<_, i64>(13)?,
+                    "attempted_at_ms": r.get::<_, i64>(14)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt = conn.prepare(
+            "SELECT session_id, mode, started_at_ms, finished_at_ms, total_score, neg_bleed
+             FROM mock_sessions ORDER BY started_at_ms ASC",
+        )?;
+        let sessions: Vec<serde_json::Value> = stmt
+            .query_map([], |r| {
+                Ok(serde_json::json!({
+                    "session_id": r.get::<_, String>(0)?,
+                    "mode": r.get::<_, String>(1)?,
+                    "started_at_ms": r.get::<_, i64>(2)?,
+                    "finished_at_ms": r.get::<_, Option<i64>>(3)?,
+                    "total_score": r.get::<_, Option<f64>>(4)?,
+                    "neg_bleed": r.get::<_, Option<f64>>(5)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "version": 1,
+            "exported_at_ms": now_ms(),
+            "prefs": prefs,
+            "fsrs_states": fsrs,
+            "attempts": attempts,
+            "sessions": sessions,
+        }))?)
+    })
+    .await
+}
+
+/// Clears local review history and mistake tags while preserving the offline corpus
+/// and exam date. Removes the corresponding events so replay stays deterministic.
+pub async fn reset_progress() -> Result<()> {
+    with_runtime(|rt| {
+        let exam_date = read_exam_date_pref(&rt.storage.conn)?;
+        let tx = rt.storage.conn.transaction()?;
+        tx.execute_batch(
+            "DELETE FROM attempts;
+             DELETE FROM fsrs_states;
+             DELETE FROM mock_sessions;
+             DELETE FROM user_prefs;
+             DELETE FROM sync_events;",
+        )?;
+        tx.commit()?;
+        if let Some(iso) = exam_date {
+            rt.storage.record_event(
+                now_ms(),
+                &SyncEventPayload::PrefUpdated {
+                    key: EXAM_DATE_PREF_KEY.into(),
+                    val_json: serde_json::to_string(&iso)?,
+                },
+            )?;
+        }
+        Ok(())
     })
     .await
 }

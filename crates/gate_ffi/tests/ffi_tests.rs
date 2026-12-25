@@ -1,9 +1,10 @@
 //! Integration tests for the coarse `gate_ffi` API against local SQLite.
 
 use gate_ffi::api::{
-    get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date, get_question_detail,
-    get_topic_question_ids, get_topic_titles, init_engine, search_offline, set_exam_date,
-    submit_attempt, tag_attempt_error,
+    export_user_data, get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date,
+    get_mistakes, get_question_detail, get_topic_question_ids, get_topic_titles, get_user_prefs,
+    init_engine, reset_progress, search_offline, set_exam_date, set_user_pref, submit_attempt,
+    tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
@@ -557,4 +558,78 @@ async fn search_offline_orders_by_bm25_rank() {
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].entity_id, "Z_STRONG");
     assert_eq!(hits[1].entity_id, "A_WEAK");
+}
+
+#[tokio::test]
+async fn design_support_commands_round_trip() {
+    let _guard = RUNTIME_TEST_LOCK.lock().await;
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    let content = root.join("out/content.db");
+    if !content.is_file() {
+        return;
+    }
+    let dir = TempDirGuard::new("ffi_design_support");
+    init_engine(
+        dir.path().join("user.db").to_string_lossy().into_owned(),
+        content.to_string_lossy().into_owned(),
+        "dev_design".into(),
+        "".into(),
+    )
+    .await
+    .unwrap();
+
+    set_user_pref("focus_subjects".into(), r#"["coa","os"]"#.into())
+        .await
+        .unwrap();
+    assert!(
+        get_user_prefs()
+            .await
+            .unwrap()
+            .iter()
+            .any(|p| p.key == "focus_subjects")
+    );
+    assert!(
+        set_user_pref("bad".into(), "not-json".into())
+            .await
+            .is_err()
+    );
+
+    let ids = get_topic_question_ids("coa.cache_mem".into(), 3)
+        .await
+        .unwrap();
+    let verdict = submit_attempt(
+        Some("sess_design".into()),
+        ids[0].clone(),
+        r#"{"mode":"skipped"}"#.into(),
+        "SURE".into(),
+        1000,
+    )
+    .await
+    .unwrap();
+    tag_attempt_error(verdict.attempt_id.clone(), "CONCEPT_GAP".into())
+        .await
+        .unwrap();
+    assert!(!get_mistakes(30, None, 20).await.unwrap().is_empty());
+    assert_eq!(
+        get_mistakes(30, Some("CONCEPT_GAP".into()), 20)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(get_mistakes(30, Some("BAD_TAG".into()), 20).await.is_err());
+
+    let export = export_user_data().await.unwrap();
+    assert!(export.contains("focus_subjects"));
+    assert!(export.contains(&ids[0]));
+
+    reset_progress().await.unwrap();
+    assert!(get_mistakes(30, None, 20).await.unwrap().is_empty());
+    assert!(
+        get_user_prefs()
+            .await
+            .unwrap()
+            .iter()
+            .all(|p| p.key != "focus_subjects")
+    );
 }

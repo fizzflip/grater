@@ -79,8 +79,12 @@ void main() {
       expect(find.text('ROI frontier: 1'), findsOneWidget);
       expect(find.text('coa.cache_mem · ROI frontier'), findsOneWidget);
 
-      // Budget switch triggers getDailyPlan(budgetMins: 90).
+      // Budget switch lives in Settings per the Stitch design; triggers getDailyPlan(90).
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('90m'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back to Today'));
       await tester.pumpAndSettle();
       expect(bridge.lastBudgetMins, 90);
 
@@ -206,12 +210,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Analytics'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Progress'),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Diagnostics & ROI'), findsOneWidget);
+      expect(find.text('Progress'), findsWidgets);
       expect(find.text('Detox: Skip discipline'), findsOneWidget);
       expect(find.text('Fast & right'), findsOneWidget);
-      expect(find.text('Sure (n=4)'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('SURE (n=4)'), 200);
+      expect(find.text('SURE (n=4)'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Speed × Accuracy Quadrants'),
+        -200,
+      );
 
       // Pinned 7d/14d/30d selector stays mounted while reloading diagnostics.
       final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
@@ -321,8 +335,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cache & Memory Hierarchy · MCQ · 2m'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.insights));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Progress'),
+      ),
+    );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Cache & Memory Hierarchy'), 200);
     expect(find.text('Cache & Memory Hierarchy'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -416,7 +436,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.insights));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Progress'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
       final bleedTile = find.text(longTitle);
@@ -560,7 +585,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.insights));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Progress'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       final chart = tester.widget<ScatterChart>(find.byType(ScatterChart));
