@@ -404,7 +404,7 @@ fn sim_multidevice_sync_convergence() {
 
     let dir = TempDirGuard::new("multidevice");
     let content = dir.path().join("content.db");
-    StorageEngine::create_content_db(&content).unwrap();
+    StorageEngine::create_content_db(&content, "test_multidevice", "test", 0).unwrap();
 
     let mut engines = [
         StorageEngine::open(&dir.path().join("a.db"), &content, "laptop".into()).unwrap(),
@@ -491,7 +491,7 @@ fn sim_season_persistence_restart_and_replay_scale() {
     let content = dir.path().join("content.db");
     let user = dir.path().join("user_state.db");
 
-    let conn = StorageEngine::create_content_db(&content).unwrap();
+    let conn = StorageEngine::create_content_db(&content, "test_season", "test", 0).unwrap();
     populate_syllabus(&conn, &nodes);
 
     let tx = conn.unchecked_transaction().unwrap();
@@ -691,7 +691,7 @@ fn sim_upstream_corpus_content_db_dry_run() {
 
     let dir = TempDirGuard::new("corpus_dry_run");
     let content = dir.path().join("content.db");
-    let conn = StorageEngine::create_content_db(&content).unwrap();
+    let conn = StorageEngine::create_content_db(&content, "test_season", "test", 0).unwrap();
     populate_syllabus(&conn, &nodes);
 
     let (mut inserted, mut mta_count, mut matched_total, mut excluded_total) =

@@ -237,7 +237,6 @@ def main() -> int:
     aliases_doc = yaml.safe_load(
         (args.repo / "topic_aliases.yaml").read_text(encoding="utf-8")
     )
-    subject_defaults: dict[str, str] = aliases_doc["subject_defaults"]
     topic_overrides: dict[str, str] = aliases_doc["topic_overrides"]
 
     syllabus_doc = yaml.safe_load(
@@ -274,14 +273,12 @@ def main() -> int:
         subj_slug = assign.get(q.question_id)
         if subj_slug is None:
             unresolved_aliases.add(f"{q.subject}/(no assign)")
-            true_subject, slug = q.subject, "other"
-            topic_id = subject_defaults.get(q.subject, "em.lin_alg")
-        else:
-            true_subject, slug = subj_slug.split("/", 1)
-            topic_id = topic_overrides.get(subj_slug)
-            if topic_id is None:
-                unresolved_aliases.add(subj_slug)
-                topic_id = subject_defaults.get(true_subject, "em.lin_alg")
+            continue
+        true_subject, slug = subj_slug.split("/", 1)
+        topic_id = topic_overrides.get(subj_slug)
+        if topic_id is None:
+            unresolved_aliases.add(subj_slug)
+            continue
         if topic_id not in valid_node_ids:
             raise ValueError(
                 f"{q.question_id}: alias target {topic_id} not in syllabus DAG"

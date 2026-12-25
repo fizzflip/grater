@@ -18,17 +18,76 @@ String _isoOffsetDays(int delta) {
 
 void main() {
   testWidgets(
-      'TodayScreen handles exam date states, budget switch, and launches Sprint',
-      (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    'TodayScreen handles exam date states, budget switch, and launches Sprint',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    final bridge = FakeGraterBridge(
-      examDate: null,
-      dailyPlan: const rust_api.DailyPlanDto(
-        daysToExam: 45,
-        targetRetention: 0.90,
+      final bridge = FakeGraterBridge(
+        examDate: null,
+        dailyPlan: const rust_api.DailyPlanDto(
+          daysToExam: 45,
+          targetRetention: 0.90,
+          budgetMins: 60,
+          totalEstMins: 6,
+          items: [
+            rust_api.PlannedItemDto(
+              itemId: 'Q1',
+              itemScope: 'QUESTION',
+              topicId: 'coa.cache_mem',
+              bucket: rust_api.PlanBucketDto.roiFrontier,
+              estSecs: 165,
+              rationale: 'High ROI',
+            ),
+          ],
+        ),
+        questions: {
+          'Q1': const rust_api.QuestionDetailDto(
+            id: 'Q1',
+            topicId: 'coa.cache_mem',
+            qType: 'MCQ',
+            marks: 2,
+            negMarks: -0.6667,
+            expectedSecs: 165,
+            sourceLabel: 'GATE Q1',
+            year: 2025,
+            answerSource: 'OFFICIAL',
+            gradeable: true,
+            deprecated2027: false,
+            promptAst:
+                '[{"t":"paragraph","inlines":[{"t":"text","v":"Today Q1"}]}]',
+            solutionAst: '[]',
+          ),
+        },
+      );
+
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Set your exam date'), findsOneWidget);
+      expect(find.text('ROI frontier: 1'), findsOneWidget);
+      expect(find.text('coa.cache_mem · ROI frontier'), findsOneWidget);
+
+      // Budget switch triggers getDailyPlan(budgetMins: 90).
+      await tester.tap(find.text('90m'));
+      await tester.pumpAndSettle();
+      expect(bridge.lastBudgetMins, 90);
+
+      // Past exam date renders cleanly instead of negative countdown.
+      bridge.examDate = _isoOffsetDays(-3);
+      bridge.dailyPlan = const rust_api.DailyPlanDto(
+        daysToExam: -3,
+        targetRetention: 0.96,
         budgetMins: 60,
         totalEstMins: 6,
         items: [
@@ -41,179 +100,145 @@ void main() {
             rationale: 'High ROI',
           ),
         ],
-      ),
-      questions: {
-        'Q1': const rust_api.QuestionDetailDto(
-          id: 'Q1',
-          topicId: 'coa.cache_mem',
-          qType: 'MCQ',
-          marks: 2,
-          negMarks: -0.6667,
-          expectedSecs: 165,
-          sourceLabel: 'GATE Q1',
-          year: 2025,
-          answerSource: 'OFFICIAL',
-          gradeable: true,
-          deprecated2027: false,
-          promptAst:
-              '[{"t":"paragraph","inlines":[{"t":"text","v":"Today Q1"}]}]',
-          solutionAst: '[]',
-        ),
-      },
-    );
+      );
+      container.invalidate(examDateProvider);
+      container.invalidate(dailyPlanProvider);
+      await tester.pumpAndSettle();
+      expect(find.text('Exam date passed'), findsOneWidget);
 
-    final container = ProviderContainer(
-      overrides: [bridgeProvider.overrideWithValue(bridge)],
-    );
-    addTearDown(container.dispose);
+      // Start Daily Sprint launches Sprint tab and loads Q1.
+      await tester.tap(find.text('Start Daily Sprint (1 question)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Today Q1'), findsOneWidget);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Set your exam date'), findsOneWidget);
-    expect(find.text('ROI frontier: 1'), findsOneWidget);
-    expect(find.text('coa.cache_mem · ROI frontier'), findsOneWidget);
-
-    // Budget switch triggers getDailyPlan(budgetMins: 90).
-    await tester.tap(find.text('90m'));
-    await tester.pumpAndSettle();
-    expect(bridge.lastBudgetMins, 90);
-
-    // Past exam date renders cleanly instead of negative countdown.
-    bridge.examDate = _isoOffsetDays(-3);
-    container.invalidate(examDateProvider);
-    await tester.pumpAndSettle();
-    expect(find.text('Exam date passed'), findsOneWidget);
-
-    // Start Daily Sprint launches Sprint tab and loads Q1.
-    await tester.tap(find.text('Start Daily Sprint (1 questions)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Today Q1'), findsOneWidget);
-
-    // Solving an attempt invalidates dailyPlanProvider and diagnosticsProvider.
-    final prevPlans = bridge.getDailyPlanCalls;
-    final prevDiags = bridge.getDiagnosticsCalls;
-    await tester.tap(find.text('Skip'));
-    await tester.pumpAndSettle();
-    expect(bridge.getDailyPlanCalls, greaterThan(prevPlans));
-    expect(bridge.getDiagnosticsCalls, greaterThan(prevDiags));
-    expect(tester.takeException(), isNull);
-  });
+      // Solving an attempt invalidates dailyPlanProvider and diagnosticsProvider.
+      final prevPlans = bridge.getDailyPlanCalls;
+      final prevDiags = bridge.getDiagnosticsCalls;
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+      expect(bridge.getDailyPlanCalls, greaterThan(prevPlans));
+      expect(bridge.getDiagnosticsCalls, greaterThan(prevDiags));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
-      'AnalyticsScreen renders cleanly at 390x844, switches windows, and drills into Sprint',
-      (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    'AnalyticsScreen renders cleanly at 390x844, switches windows, and drills into Sprint',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    final bridge = FakeGraterBridge(
-      examDate: _isoOffsetDays(45),
-      dashboard: const rust_api.DiagnosticDashboardDto(
-        bleed: [
-          rust_api.BleedRowDto(
-            topicId: 'coa.cache_mem',
-            negMistakes: 3,
-            marksBled: 2.0,
-            recklessGuesses: 2,
-          ),
-        ],
-        quadrants: [
-          rust_api.QuadrantRowDto(
-            topicId: 'coa.cache_mem',
-            attemptsN: 4,
-            accuracyPct: 50.0,
-            speedRatio: 0.9,
-            quadrant: 'FAST_WRONG',
-          ),
-        ],
-        calibration: [
-          rust_api.CalibrationRowDto(
-            confidence: 'SURE',
-            total: 4,
-            actualAccPct: 50.0,
-            falseMasteryHits: 2,
-          ),
-        ],
-        topRoi: [
-          rust_api.RoiRowDto(
-            topicId: 'ga.quant',
-            domain: 'ga',
-            csWeight: 5.5,
-            mastery: 0.0,
-            roiMarksPerHr: 7.33,
-          ),
-        ],
-        recommendedDetox: rust_api.DetoxPrescriptionDto.skipDiscipline,
-        detoxReason: 'Lost 2.00 marks recently.',
-      ),
-      topicQuestionIds: {
-        'coa.cache_mem': ['DRILL1'],
-      },
-      questions: {
-        'DRILL1': const rust_api.QuestionDetailDto(
-          id: 'DRILL1',
-          topicId: 'coa.cache_mem',
-          qType: 'MCQ',
-          marks: 2,
-          negMarks: -0.6667,
-          expectedSecs: 165,
-          sourceLabel: 'DRILL 1',
-          year: 2025,
-          answerSource: 'OFFICIAL',
-          gradeable: true,
-          deprecated2027: false,
-          promptAst:
-              '[{"t":"paragraph","inlines":[{"t":"text","v":"Drill Q1"}]}]',
-          solutionAst: '[]',
+      final bridge = FakeGraterBridge(
+        examDate: _isoOffsetDays(45),
+        dashboard: const rust_api.DiagnosticDashboardDto(
+          bleed: [
+            rust_api.BleedRowDto(
+              topicId: 'coa.cache_mem',
+              negMistakes: 3,
+              marksBled: 2.0,
+              recklessGuesses: 2,
+            ),
+          ],
+          quadrants: [
+            rust_api.QuadrantRowDto(
+              topicId: 'coa.cache_mem',
+              attemptsN: 4,
+              accuracyPct: 50.0,
+              speedRatio: 0.9,
+              quadrant: 'FAST_WRONG',
+            ),
+          ],
+          calibration: [
+            rust_api.CalibrationRowDto(
+              confidence: 'SURE',
+              total: 4,
+              actualAccPct: 50.0,
+              falseMasteryHits: 2,
+            ),
+          ],
+          topRoi: [
+            rust_api.RoiRowDto(
+              topicId: 'ga.quant',
+              domain: 'ga',
+              csWeight: 5.5,
+              mastery: 0.0,
+              roiMarksPerHr: 7.33,
+            ),
+          ],
+          recommendedDetox: rust_api.DetoxPrescriptionDto.skipDiscipline,
+          detoxReason: 'Lost 2.00 marks recently.',
         ),
-      },
-    );
+        topicQuestionIds: {
+          'coa.cache_mem': ['DRILL1'],
+        },
+        questions: {
+          'DRILL1': const rust_api.QuestionDetailDto(
+            id: 'DRILL1',
+            topicId: 'coa.cache_mem',
+            qType: 'MCQ',
+            marks: 2,
+            negMarks: -0.6667,
+            expectedSecs: 165,
+            sourceLabel: 'DRILL 1',
+            year: 2025,
+            answerSource: 'OFFICIAL',
+            gradeable: true,
+            deprecated2027: false,
+            promptAst:
+                '[{"t":"paragraph","inlines":[{"t":"text","v":"Drill Q1"}]}]',
+            solutionAst: '[]',
+          ),
+        },
+      );
 
-    final container = ProviderContainer(
-      overrides: [bridgeProvider.overrideWithValue(bridge)],
-    );
-    addTearDown(container.dispose);
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Analytics'));
-    await tester.pumpAndSettle();
-    expect(find.text('Diagnostics & ROI'), findsOneWidget);
-    expect(find.text('Detox: Skip discipline'), findsOneWidget);
+      await tester.tap(find.text('Analytics'));
+      await tester.pumpAndSettle();
+      expect(find.text('Diagnostics & ROI'), findsOneWidget);
+      expect(find.text('Detox: Skip discipline'), findsOneWidget);
+      expect(find.text('Fast & right'), findsOneWidget);
+      expect(find.text('Sure (n=4)'), findsOneWidget);
 
-    // Pinned 7d/14d/30d selector stays mounted while reloading diagnostics.
-    final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
-    bridge.onGetDiagnostics = (_) => reloadGate.future;
-    await tester.tap(find.text('30d'));
-    await tester.pump();
-    expect(bridge.lastWindowDays, 30);
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    reloadGate.complete(bridge.dashboard);
-    await tester.pumpAndSettle();
+      // Pinned 7d/14d/30d selector stays mounted while reloading diagnostics.
+      final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
+      bridge.onGetDiagnostics = (_) => reloadGate.future;
+      await tester.tap(find.text('30d'));
+      await tester.pump();
+      expect(bridge.lastWindowDays, 30);
+      expect(find.byType(SegmentedButton<int>), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      reloadGate.complete(bridge.dashboard);
+      await tester.pumpAndSettle();
 
-    // Scroll down to bleed row and launch drill into Sprint.
-    final bleedTile = find.text('coa.cache_mem');
-    await tester.scrollUntilVisible(bleedTile, 200);
-    await tester.tap(bleedTile);
-    await tester.pumpAndSettle();
-    expect(find.text('Drill Q1'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      // Scroll down to verify ROI marks unit and bleed row drill launch.
+      final roiSubtitle = find.text('Weight: 5.5 marks · Mastery: 0%');
+      await tester.scrollUntilVisible(roiSubtitle, 200);
+      expect(roiSubtitle, findsOneWidget);
+      final bleedTile = find.text('coa.cache_mem');
+      await tester.scrollUntilVisible(bleedTile, -200);
+      await tester.tap(bleedTile);
+      await tester.pumpAndSettle();
+      expect(find.text('Drill Q1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('human-readable syllabus titles replace raw IDs in UI',
-      (tester) async {
+  testWidgets('human-readable syllabus titles replace raw IDs in UI', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -222,7 +247,9 @@ void main() {
       examDate: _isoOffsetDays(45),
       topicTitles: const [
         rust_api.TopicTitleDto(
-            id: 'coa.cache_mem', title: 'Cache & Memory Hierarchy'),
+          id: 'coa.cache_mem',
+          title: 'Cache & Memory Hierarchy',
+        ),
       ],
       dailyPlan: const rust_api.DailyPlanDto(
         daysToExam: 45,
@@ -280,17 +307,16 @@ void main() {
     );
     addTearDown(container.dispose);
     await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
     );
     await tester.pumpAndSettle();
 
     expect(
-        find.text('Cache & Memory Hierarchy · ROI frontier'), findsOneWidget);
+      find.text('Cache & Memory Hierarchy · ROI frontier'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('Start Daily Sprint (1 questions)'));
+    await tester.tap(find.text('Start Daily Sprint (1 question)'));
     await tester.pumpAndSettle();
     expect(find.text('Cache & Memory Hierarchy · MCQ · 2m'), findsOneWidget);
 
@@ -301,104 +327,191 @@ void main() {
   });
 
   testWidgets(
-      'longest syllabus title and empty-drill snackbar fit cleanly at 390x844',
-      (tester) async {
+    'longest syllabus title and empty-drill snackbar fit cleanly at 390x844',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const longTitle = 'Turing Machines & Undecidability';
+      final bridge = FakeGraterBridge(
+        examDate: _isoOffsetDays(45),
+        topicTitles: const [
+          rust_api.TopicTitleDto(id: 'toc.tm_undecid', title: longTitle),
+        ],
+        dailyPlan: const rust_api.DailyPlanDto(
+          daysToExam: 45,
+          targetRetention: 0.90,
+          budgetMins: 60,
+          totalEstMins: 3,
+          items: [
+            rust_api.PlannedItemDto(
+              itemId: 'L1',
+              itemScope: 'QUESTION',
+              topicId: 'toc.tm_undecid',
+              bucket: rust_api.PlanBucketDto.prereqRemediation,
+              estSecs: 165,
+              rationale: 'Foundation drill before retrying another topic',
+            ),
+          ],
+        ),
+        questions: {
+          'L1': const rust_api.QuestionDetailDto(
+            id: 'L1',
+            topicId: 'toc.tm_undecid',
+            qType: 'MCQ',
+            marks: 2,
+            negMarks: -0.6667,
+            expectedSecs: 165,
+            sourceLabel: 'GATE L1',
+            year: 2025,
+            answerSource: 'DISCREPANCY',
+            gradeable: false,
+            deprecated2027: false,
+            promptAst:
+                '[{"t":"paragraph","inlines":[{"t":"text","v":"Long title Q1"}]}]',
+            solutionAst: '[]',
+          ),
+        },
+        dashboard: const rust_api.DiagnosticDashboardDto(
+          bleed: [
+            rust_api.BleedRowDto(
+              topicId: 'toc.tm_undecid',
+              negMistakes: 2,
+              marksBled: 1.33,
+              recklessGuesses: 1,
+            ),
+          ],
+          quadrants: [],
+          calibration: [],
+          topRoi: [
+            rust_api.RoiRowDto(
+              topicId: 'toc.tm_undecid',
+              domain: 'toc',
+              csWeight: 3.0,
+              mastery: 0.1,
+              roiMarksPerHr: 2.70,
+            ),
+          ],
+          recommendedDetox: rust_api.DetoxPrescriptionDto.msqDeconstructor,
+          detoxReason: 'MSQ partial errors.',
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('$longTitle · Prereq remediation'), findsOneWidget);
+
+      await tester.tap(find.text('Start Daily Sprint (1 question)'));
+      await tester.pumpAndSettle();
+      expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.insights));
+      await tester.pumpAndSettle();
+      expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
+      final bleedTile = find.text(longTitle);
+      await tester.scrollUntilVisible(bleedTile, 200);
+      await tester.drag(find.byType(ListView), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      await tester.tap(bleedTile);
+      await tester.pumpAndSettle();
+      expect(find.text('No active questions for $longTitle'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('tapping queue preview item opens Sprint at that exact index', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    const longTitle = 'Turing Machines & Undecidability';
     final bridge = FakeGraterBridge(
       examDate: _isoOffsetDays(45),
-      topicTitles: const [
-        rust_api.TopicTitleDto(id: 'toc.tm_undecid', title: longTitle),
-      ],
       dailyPlan: const rust_api.DailyPlanDto(
         daysToExam: 45,
         targetRetention: 0.90,
         budgetMins: 60,
-        totalEstMins: 3,
+        totalEstMins: 6,
         items: [
           rust_api.PlannedItemDto(
-            itemId: 'L1',
+            itemId: 'Q1',
             itemScope: 'QUESTION',
-            topicId: 'toc.tm_undecid',
-            bucket: rust_api.PlanBucketDto.prereqRemediation,
+            topicId: 'coa.cache_mem',
+            bucket: rust_api.PlanBucketDto.roiFrontier,
             estSecs: 165,
-            rationale: 'Foundation drill before retrying another topic',
+            rationale: 'First item',
+          ),
+          rust_api.PlannedItemDto(
+            itemId: 'Q2',
+            itemScope: 'QUESTION',
+            topicId: 'ga.verbal',
+            bucket: rust_api.PlanBucketDto.detox,
+            estSecs: 90,
+            rationale: 'Second item',
           ),
         ],
       ),
       questions: {
-        'L1': const rust_api.QuestionDetailDto(
-          id: 'L1',
-          topicId: 'toc.tm_undecid',
+        'Q1': const rust_api.QuestionDetailDto(
+          id: 'Q1',
+          topicId: 'coa.cache_mem',
           qType: 'MCQ',
           marks: 2,
           negMarks: -0.6667,
           expectedSecs: 165,
-          sourceLabel: 'GATE L1',
+          sourceLabel: 'GATE Q1',
           year: 2025,
-          answerSource: 'DISCREPANCY',
-          gradeable: false,
+          answerSource: 'OFFICIAL',
+          gradeable: true,
           deprecated2027: false,
           promptAst:
-              '[{"t":"paragraph","inlines":[{"t":"text","v":"Long title Q1"}]}]',
+              '[{"t":"paragraph","inlines":[{"t":"text","v":"Queue Q1"}]}]',
+          solutionAst: '[]',
+        ),
+        'Q2': const rust_api.QuestionDetailDto(
+          id: 'Q2',
+          topicId: 'ga.verbal',
+          qType: 'MCQ',
+          marks: 1,
+          negMarks: -0.3333,
+          expectedSecs: 90,
+          sourceLabel: 'GATE Q2',
+          year: 2025,
+          answerSource: 'OFFICIAL',
+          gradeable: true,
+          deprecated2027: false,
+          promptAst:
+              '[{"t":"paragraph","inlines":[{"t":"text","v":"Queue Q2"}]}]',
           solutionAst: '[]',
         ),
       },
-      dashboard: const rust_api.DiagnosticDashboardDto(
-        bleed: [
-          rust_api.BleedRowDto(
-            topicId: 'toc.tm_undecid',
-            negMistakes: 2,
-            marksBled: 1.33,
-            recklessGuesses: 1,
-          ),
-        ],
-        quadrants: [],
-        calibration: [],
-        topRoi: [
-          rust_api.RoiRowDto(
-            topicId: 'toc.tm_undecid',
-            domain: 'toc',
-            csWeight: 3.0,
-            mastery: 0.1,
-            roiMarksPerHr: 2.70,
-          ),
-        ],
-        recommendedDetox: rust_api.DetoxPrescriptionDto.msqDeconstructor,
-        detoxReason: 'MSQ partial errors.',
-      ),
     );
-
     final container = ProviderContainer(
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
     await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('$longTitle · Prereq remediation'), findsOneWidget);
-
-    await tester.tap(find.text('Start Daily Sprint (1 questions)'));
+    expect(find.text('Start Daily Sprint (2 questions)'), findsOneWidget);
+    await tester.tap(find.text('Second item'));
     await tester.pumpAndSettle();
-    expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
-
-    await tester.tap(find.byIcon(Icons.insights));
-    await tester.pumpAndSettle();
-    expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
-    final bleedTile = find.text(longTitle);
-    await tester.scrollUntilVisible(bleedTile, 200);
-    await tester.drag(find.byType(ListView), const Offset(0, -200));
-    await tester.pumpAndSettle();
-    await tester.tap(bleedTile);
-    await tester.pumpAndSettle();
-    expect(find.text('No active questions for $longTitle'), findsOneWidget);
+    expect(find.text('Sprint (2/2)'), findsOneWidget);
+    expect(find.text('Queue Q2'), findsOneWidget);
+    expect(find.text('Official key'), findsOneWidget);
+    expect(find.textContaining('target 01:30'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

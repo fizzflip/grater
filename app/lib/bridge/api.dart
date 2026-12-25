@@ -13,16 +13,17 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// Opens user_state.db, attaches read-only content.db and loads the exam date.
 /// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
 /// a non-empty `YYYY-MM-DD` is validated and saved. 09:30 IST = 04:00 UTC.
-Future<String> initEngine(
-        {required String userDbPath,
-        required String contentDbPath,
-        required String deviceId,
-        required String examDateIso}) =>
-    RustLib.instance.api.crateApiInitEngine(
-        userDbPath: userDbPath,
-        contentDbPath: contentDbPath,
-        deviceId: deviceId,
-        examDateIso: examDateIso);
+Future<String> initEngine({
+  required String userDbPath,
+  required String contentDbPath,
+  required String deviceId,
+  required String examDateIso,
+}) => RustLib.instance.api.crateApiInitEngine(
+  userDbPath: userDbPath,
+  contentDbPath: contentDbPath,
+  deviceId: deviceId,
+  examDateIso: examDateIso,
+);
 
 /// Sets the user's GATE exam date (`YYYY-MM-DD`) and persists it in `user_prefs`.
 Future<String> setExamDate({required String examDateIso}) =>
@@ -43,23 +44,27 @@ Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
 /// Grades a response, updates FSRS-7 state and appends an immutable attempt event.
 /// `response_json` is a serialized `gate_scheduler::UserResponse`; `confidence_str`
 /// is one of `SURE`, `FIFTY`, `GUESS`.
-Future<AttemptVerdictDto> submitAttempt(
-        {String? sessionId,
-        required String itemId,
-        required String responseJson,
-        required String confidenceStr,
-        required BigInt elapsedMs}) =>
-    RustLib.instance.api.crateApiSubmitAttempt(
-        sessionId: sessionId,
-        itemId: itemId,
-        responseJson: responseJson,
-        confidenceStr: confidenceStr,
-        elapsedMs: elapsedMs);
+Future<AttemptVerdictDto> submitAttempt({
+  String? sessionId,
+  required String itemId,
+  required String responseJson,
+  required String confidenceStr,
+  required BigInt elapsedMs,
+}) => RustLib.instance.api.crateApiSubmitAttempt(
+  sessionId: sessionId,
+  itemId: itemId,
+  responseJson: responseJson,
+  confidenceStr: confidenceStr,
+  elapsedMs: elapsedMs,
+);
 
-Future<void> tagAttemptError(
-        {required String attemptId, required String errorTag}) =>
-    RustLib.instance.api
-        .crateApiTagAttemptError(attemptId: attemptId, errorTag: errorTag);
+Future<void> tagAttemptError({
+  required String attemptId,
+  required String errorTag,
+}) => RustLib.instance.api.crateApiTagAttemptError(
+  attemptId: attemptId,
+  errorTag: errorTag,
+);
 
 Future<DiagnosticDashboardDto> getDiagnostics({required int windowDays}) =>
     RustLib.instance.api.crateApiGetDiagnostics(windowDays: windowDays);
@@ -68,14 +73,18 @@ Future<DiagnosticDashboardDto> getDiagnostics({required int windowDays}) =>
 Future<List<TopicTitleDto>> getTopicTitles() =>
     RustLib.instance.api.crateApiGetTopicTitles();
 
-Future<List<String>> getTopicQuestionIds(
-        {required String topicId, required int limit}) =>
-    RustLib.instance.api
-        .crateApiGetTopicQuestionIds(topicId: topicId, limit: limit);
+Future<List<String>> getTopicQuestionIds({
+  required String topicId,
+  required int limit,
+}) => RustLib.instance.api.crateApiGetTopicQuestionIds(
+  topicId: topicId,
+  limit: limit,
+);
 
-Future<List<SearchHitDto>> searchOffline(
-        {required String query, required int limit}) =>
-    RustLib.instance.api.crateApiSearchOffline(query: query, limit: limit);
+Future<List<SearchHitDto>> searchOffline({
+  required String query,
+  required int limit,
+}) => RustLib.instance.api.crateApiSearchOffline(query: query, limit: limit);
 
 class AttemptVerdictDto {
   final String attemptId;
@@ -226,7 +235,6 @@ enum DetoxPrescriptionDto {
   msqDeconstructor,
   calcSprint,
   speedLadder,
-  ;
 }
 
 class DiagnosticDashboardDto {
@@ -268,13 +276,7 @@ class DiagnosticDashboardDto {
           detoxReason == other.detoxReason;
 }
 
-enum PlanBucketDto {
-  decayRescue,
-  prereqRemediation,
-  roiFrontier,
-  detox,
-  ;
-}
+enum PlanBucketDto { decayRescue, prereqRemediation, roiFrontier, detox }
 
 class PlannedItemDto {
   final String itemId;
@@ -501,10 +503,7 @@ class TopicTitleDto {
   final String id;
   final String title;
 
-  const TopicTitleDto({
-    required this.id,
-    required this.title,
-  });
+  const TopicTitleDto({required this.id, required this.title});
 
   @override
   int get hashCode => id.hashCode ^ title.hashCode;

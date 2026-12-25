@@ -31,54 +31,56 @@ rust_api.QuestionDetailDto _q(String id, String qType, {int? marks = 2}) =>
 
 void main() {
   testWidgets(
-      'didUpdateWidget loads new queue in IndexedStack and resets on switch',
-      (tester) async {
-    final bridge = FakeGraterBridge(
-      questions: {
-        'Q1': _q('Q1', 'MCQ'),
-        'Q2': _q('Q2', 'NAT'),
-        'Q3': _q('Q3', 'MSQ'),
-      },
-    );
-    final container = ProviderContainer(
-      overrides: [bridgeProvider.overrideWithValue(bridge)],
-    );
-    addTearDown(container.dispose);
+    'didUpdateWidget loads new queue in IndexedStack and resets on switch',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        questions: {
+          'Q1': _q('Q1', 'MCQ'),
+          'Q2': _q('Q2', 'NAT'),
+          'Q3': _q('Q3', 'MSQ'),
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // Initially empty queue inside IndexedStack.
-    container.read(tabIndexProvider.notifier).set(1);
-    await tester.pumpAndSettle();
-    expect(find.text('No sprint queued yet.'), findsOneWidget);
+      // Initially empty queue inside IndexedStack.
+      container.read(tabIndexProvider.notifier).set(1);
+      await tester.pumpAndSettle();
+      expect(find.text('No sprint queued yet.'), findsOneWidget);
 
-    // Launch sprint queue -> must load Q1 automatically (Bug #1 regression).
-    container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
-    await tester.pumpAndSettle();
-    expect(find.text('Prompt for Q1'), findsOneWidget);
-    expect(find.text('Sprint (1/2)'), findsOneWidget);
+      // Launch sprint queue -> must load Q1 automatically (Bug #1 regression).
+      container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
+      await tester.pumpAndSettle();
+      expect(find.text('Prompt for Q1'), findsOneWidget);
+      expect(find.text('Sprint (1/2)'), findsOneWidget);
 
-    // Advance to Q2, then replace queue -> must reset to index 0 and load Q3.
-    await tester.tap(find.text('Skip'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-    expect(find.text('Prompt for Q2'), findsOneWidget);
+      // Advance to Q2, then replace queue -> must reset to index 0 and load Q3.
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Prompt for Q2'), findsOneWidget);
 
-    container.read(sprintQueueProvider.notifier).set(['Q3']);
-    await tester.pumpAndSettle();
-    expect(find.text('Prompt for Q3'), findsOneWidget);
-    expect(find.text('Sprint (1/1)'), findsOneWidget);
-  });
+      container.read(sprintQueueProvider.notifier).set(['Q3']);
+      await tester.pumpAndSettle();
+      expect(find.text('Prompt for Q3'), findsOneWidget);
+      expect(find.text('Sprint (1/1)'), findsOneWidget);
+    },
+  );
 
-  testWidgets('MCQ validation, verdict, all 6 error tags, and solution toggle',
-      (tester) async {
+  testWidgets('MCQ validation, verdict, all 6 error tags, and solution toggle', (
+    tester,
+  ) async {
     final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
     await tester.pumpWidget(
       ProviderScope(
@@ -122,20 +124,18 @@ void main() {
     expect(find.text('Solution for Q1'), findsOneWidget);
 
     // Failed tagAttemptError shows inline error instead of uncaught exception.
-    bridge.onTagError = (_, __) async => throw StateError('db locked');
+    bridge.onTagError = (_, _) async => throw StateError('db locked');
     await tester.tap(find.text('Calc'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Failed to tag error'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('MSQ bitmask and NAT strict validation prevent NaN JSON crash',
-      (tester) async {
+  testWidgets('MSQ bitmask and NAT strict validation prevent NaN JSON crash', (
+    tester,
+  ) async {
     final bridge = FakeGraterBridge(
-      questions: {
-        'M1': _q('M1', 'MSQ'),
-        'N1': _q('N1', 'NAT'),
-      },
+      questions: {'M1': _q('M1', 'MSQ'), 'N1': _q('N1', 'NAT')},
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -172,15 +172,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('live stopwatch ticks, double-submit guarded, stale load ignored',
-      (tester) async {
+  testWidgets('live stopwatch ticks, double-submit guarded, stale load ignored', (
+    tester,
+  ) async {
     final submitGate = Completer<rust_api.AttemptVerdictDto>();
     final q1Gate = Completer<rust_api.QuestionDetailDto>();
     final q2Gate = Completer<rust_api.QuestionDetailDto>();
     final bridge = FakeGraterBridge(
       questions: {'Q1': _q('Q1', 'MCQ'), 'Q2': _q('Q2', 'MCQ')},
     );
-    bridge.onSubmit = (_, __, ___) => submitGate.future;
+    bridge.onSubmit = (_, _, _) => submitGate.future;
 
     await tester.pumpWidget(
       ProviderScope(
@@ -203,8 +204,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Submit'),
-        warnIfMissed: false);
+    await tester.tap(
+      find.widgetWithText(FilledButton, 'Submit'),
+      warnIfMissed: false,
+    );
     await tester.pump();
     expect(bridge.submissions.length, 1);
 
@@ -253,8 +256,9 @@ void main() {
     expect(find.text('Prompt for Q1'), findsNothing);
   });
 
-  testWidgets('skipped card uses amber tint and Done returns to Today tab',
-      (tester) async {
+  testWidgets('skipped card uses amber tint and Done returns to Today tab', (
+    tester,
+  ) async {
     final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
     final container = ProviderContainer(
       overrides: [bridgeProvider.overrideWithValue(bridge)],
@@ -262,10 +266,7 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
     );
     await tester.pumpAndSettle();
     container.read(sprintQueueProvider.notifier).set(['Q1']);
@@ -306,4 +307,166 @@ void main() {
     expect(find.text('00:00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('non-gradeable and deprecated questions render read-only', (
+    tester,
+  ) async {
+    const legacy = rust_api.QuestionDetailDto(
+      id: 'L1',
+      topicId: 'coa.cache_mem',
+      qType: 'MCQ',
+      marks: null,
+      negMarks: 0,
+      expectedSecs: 90,
+      sourceLabel: 'GATE 1995 Q1',
+      year: 1995,
+      answerSource: 'DISCREPANCY',
+      gradeable: false,
+      deprecated2027: false,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Legacy Q"}]}]',
+      solutionAst:
+          '[{"t":"paragraph","inlines":[{"t":"text","v":"Legacy sol"}]}]',
+    );
+    const depr = rust_api.QuestionDetailDto(
+      id: 'D1',
+      topicId: 'cn.legacy_proto',
+      qType: 'MCQ',
+      marks: 1,
+      negMarks: -0.33,
+      expectedSecs: 90,
+      sourceLabel: 'GATE 2010 Q1',
+      year: 2010,
+      answerSource: 'EXCLUDED',
+      gradeable: false,
+      deprecated2027: true,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Depr Q"}]}]',
+      solutionAst: '[]',
+    );
+    final bridge = FakeGraterBridge(questions: {'L1': legacy, 'D1': depr});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: const MaterialApp(
+          home: SprintRunnerScreen(questionIds: ['L1', 'D1']),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No verified official key — read-only'), findsOneWidget);
+    expect(find.text('Disputed'), findsOneWidget);
+    expect(find.text('Submit'), findsNothing);
+    expect(find.text('Skip'), findsNothing);
+    expect(find.text('Legacy sol'), findsOneWidget);
+
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deprecated for GATE 2027 — read-only'), findsOneWidget);
+    expect(find.text('Excluded'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Previous restores prior verdict read-only and Retry resets it', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge(
+      questions: {'Q1': _q('Q1', 'MCQ'), 'Q2': _q('Q2', 'MCQ')},
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: const MaterialApp(
+          home: SprintRunnerScreen(questionIds: ['Q1', 'Q2']),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Option A'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.pumpAndSettle();
+    expect(bridge.submissions.length, 1);
+    expect(find.text('Tag mistake:'), findsOneWidget);
+
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.pumpAndSettle();
+
+    // Prior verdict restored read-only (no duplicate submit possible).
+    expect(find.textContaining('FALSE MASTERY'), findsOneWidget);
+    expect(find.text('Submit'), findsNothing);
+    expect(bridge.submissions.length, 1);
+
+    // Explicit Retry unlocks inputs for a fresh attempt.
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FilledButton, 'Submit'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'collapsible OCR transcript hides text beneath crop until expanded',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        assets: {'img1': ('image/png', kTestPngBytes)},
+        questions: {
+          'Q1': const rust_api.QuestionDetailDto(
+            id: 'Q1',
+            topicId: 'coa.cache_mem',
+            qType: 'MCQ',
+            marks: 2,
+            negMarks: -0.67,
+            expectedSecs: 165,
+            sourceLabel: 'GATE Q1',
+            year: 2025,
+            answerSource: 'OFFICIAL',
+            gradeable: true,
+            deprecated2027: false,
+            promptAst:
+                '[{"t":"asset_image","asset_id":"img1","alt":"Crop"},{"t":"paragraph","inlines":[{"t":"text","v":"OCR transcript body"}]}]',
+            solutionAst: '[]',
+          ),
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: const MaterialApp(
+            home: SprintRunnerScreen(questionIds: ['Q1']),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('Show question text'), findsOneWidget);
+      expect(find.text('OCR transcript body'), findsNothing);
+
+      await tester.tap(find.text('Show question text'));
+      await tester.pumpAndSettle();
+      expect(find.text('OCR transcript body'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AppLifecycleState.paused stops tick timer and resumed restarts',
+    (tester) async {
+      final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: const MaterialApp(
+            home: SprintRunnerScreen(questionIds: ['Q1']),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('00:00'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -10,7 +10,7 @@ Decisions frozen before execution. **Do not re-litigate during T1–T9.** Changi
 | D2 | `gate-pyq/` is a **read-only upstream fixture** — never modify, never commit to it. | Its `AGENTS.md` rules govern that repo only; we only read `data/` and `site-assets/q/`. |
 | D3 | Rust crates retain `gate_*` names from `docs/reference/design-blueprint.md` for continuity with the blueprint; the overall project/app is `grater`. | Avoids divergence from the design doc. |
 | D4 | CS-only; Linux/Windows + Android; Flutter (Dart) + Rust FFI. | Locked in the design chat. |
-| D5 | MVRL = Today + Sprint + bleed/calibration/ROI diagnostics. Nothing else ships before Feb 2027. | Exam crunch. |
+| D5 | MVRL = Today + Sprint + offline FTS5 Search + bleed/calibration/ROI diagnostics. Hints and all other roadmap items stay parked until after Feb 2027. | Exam crunch; Search tab (index 2) wired during pre-UI-overhaul tech-debt pass. |
 | D6 | Content source = local `gate-pyq` (nlplug). No LLM, no API keys, no PDF parsing, no gater JSON. | nlplug already has official keys, solutions, 2027 syllabus flags, and question crops. |
 | D7 | Answer tiers: `OFFICIAL` / `DERIVED` / `DISCREPANCY` / `EXCLUDED`. Default grading = `OFFICIAL`. | 1,580 `official_key_matched`; key provenance stays explicit. |
 | D8 | MVRL graded pool = `official_answer != null` AND `verification_status == official_key_matched` AND not `MTA` AND not `DISCREPANCY` AND not `syllabus.json`-excluded, default years 2020–2026 (`664` clean questions out of `680` `official_key_matched`; `1,505` clean out of `1,580` overall). | Current exam pattern + verified, in-syllabus, non-disputed keys. |

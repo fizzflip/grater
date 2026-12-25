@@ -24,4 +24,4 @@ pre-commit:
       run: 'command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/*.sh tools/*.sh || echo "shellcheck: skipped"'
     dart:
       glob: "*.dart"
-      run: 'command -v dart >/dev/null 2>&1 && (cd app && dart format --output=none --set-exit-if-changed lib) || echo "dart: skipped"'
+      run: 'command -v dart >/dev/null 2>&1 && (cd app && dart format --output=none --set-exit-if-changed lib test) || echo "dart: skipped"'

@@ -39,6 +39,7 @@ CRATES = [
 REQUIRED = (
     [
         "Cargo.toml",
+        "deny.toml",
         "Makefile",
         "README.md",
         "ATTRIBUTION.md",
@@ -55,6 +56,7 @@ REQUIRED = (
         "content_repo/topic_aliases.yaml",
         "app/pubspec.yaml",
         "app/analysis_options.yaml",
+        "app/flutter_rust_bridge.yaml",
         "app/android/app/build.gradle.kts",
         "app/android/app/src/main/kotlin/com/grater/grater/ContentAssetChannel.kt",
         "app/lib/main.dart",
@@ -303,6 +305,11 @@ def main() -> int:
         action="store_true",
         help="skip flutter test when running the `test` command",
     )
+    ap.add_argument(
+        "--release",
+        action="store_true",
+        help="build optimized release libgate_ffi.so for `run-desktop`",
+    )
     args = ap.parse_args()
 
     if args.command == "help":
@@ -420,32 +427,36 @@ def main() -> int:
                 "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
             )
             return 1
+        ffi_profile = "release" if args.release else "debug"
         rc = run(
             [
                 "bash",
                 str(ROOT / "tools/with-flutter.sh"),
                 "bash",
                 "tools/build_rust_ffi.sh",
-                "debug",
+                ffi_profile,
                 "linux",
             ],
             cwd=ROOT,
         )
         if rc != 0:
             return rc
+        flutter_cmd = [
+            "bash",
+            str(ROOT / "tools/with-flutter.sh"),
+            "flutter",
+            "run",
+            "-d",
+            "linux",
+        ]
+        if args.release:
+            flutter_cmd.append("--release")
         return run(
-            [
-                "bash",
-                str(ROOT / "tools/with-flutter.sh"),
-                "flutter",
-                "run",
-                "-d",
-                "linux",
-            ],
+            flutter_cmd,
             cwd=ROOT / "app",
             env_overrides={
                 "FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR": str(
-                    ROOT / "target" / "debug"
+                    ROOT / "target" / ffi_profile
                 )
             },
         )

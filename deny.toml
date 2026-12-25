@@ -1,0 +1,40 @@
+# Supply-chain policy for `cargo deny check` (`make deny`).
+# Run offline after fetching advisories, or online in CI.
+
+[graph]
+all-features = false
+
+[advisories]
+ignore = []
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "deny"
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "MIT",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+# Transitive duplicates come from flutter_rust_bridge 2.13.0, fsrs 7.0.0,
+# petgraph 0.8.3, rusqlite 0.43.0, and sha2 0.11.3.
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

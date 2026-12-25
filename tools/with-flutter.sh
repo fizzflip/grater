@@ -15,7 +15,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CALLER_PWD="$PWD"
 
-# Pinned rust-overlay revision (oxalica/rust-overlay) for reproducible rust-std targets.
+# Pinned nixpkgs (matching devenv.lock) + rust-overlay revision for reproducible builds.
+NIXPKGS_URL="https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz"
 RUST_OVERLAY_URL="https://github.com/oxalica/rust-overlay/archive/cbb147b0c1ba528cf4cf888be59d4b236ed0c59f.tar.gz"
 NDK_VERSION="28.2.13676358"
 SDK_PACKAGES=(
@@ -34,8 +35,8 @@ let
     targets = [ "aarch64-linux-android" ];
   };
   nixLibs = lib.filter (p: builtins.pathExists "${p}/lib") [
-    gtk3 glib wayland fontconfig.lib libglvnd libxkbcommon libepoxy
-    atk pango cairo gdk-pixbuf libx11 libxext libxrender libxi libxtst
+    gtk3 glib.out wayland fontconfig.lib libglvnd libxkbcommon libepoxy
+    atk pango.out cairo gdk-pixbuf libx11 libxext libxrender libxi libxtst
     freetype pixman libpng zlib libdrm libxcb libxau libxdmcp
   ];
   nixLdFlags = lib.concatMapStringsSep " "
@@ -103,4 +104,4 @@ cd $(printf '%q' "$CALLER_PWD")
 ${CMD_Q:-true}
 "
 
-exec nix-shell -I "rust-overlay=$RUST_OVERLAY_URL" -E "$SHELL_EXPR" --run "$INNER"
+exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -I "rust-overlay=$RUST_OVERLAY_URL" -E "$SHELL_EXPR" --run "$INNER"

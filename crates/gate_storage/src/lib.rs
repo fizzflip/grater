@@ -58,8 +58,8 @@ impl StorageEngine {
         Ok(engine)
     }
 
-    /// Rejects attached `content.db` packs whose `pack_meta.schema_ver` differs from `expected`.
-    /// Empty test databases without a `pack_meta` row pass unchecked.
+    /// Rejects attached `content.db` packs missing a `pack_meta` row or whose
+    /// `pack_meta.schema_ver` differs from `expected`.
     pub fn verify_content_schema_version(&self, expected: i64) -> Result<()> {
         let found: Option<i64> = self
             .conn
@@ -69,18 +69,35 @@ impl StorageEngine {
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(ver) = found
-            && ver != expected
-        {
-            bail!(
+        match found {
+            Some(ver) if ver == expected => Ok(()),
+            Some(ver) => bail!(
                 "content.db schema_ver mismatch: found {ver}, expected {expected}; rebuild content pack"
-            );
+            ),
+            None => bail!("content.db missing pack_meta row; rebuild content pack"),
         }
-        Ok(())
     }
 
-    /// Creates a brand-new content.db with schema initialized (used by gate_pack and tests).
-    pub fn create_content_db(out_path: &Path) -> Result<Connection> {
+    /// Creates a brand-new `content.db` with schema and a matching `pack_meta` row
+    /// so the resulting database immediately satisfies [`StorageEngine::open`].
+    pub fn create_content_db(
+        out_path: &Path,
+        pack_id: &str,
+        content_ver: &str,
+        built_at_ms: i64,
+    ) -> Result<Connection> {
+        let conn = Self::create_uninitialized_content_db(out_path)?;
+        conn.execute(
+            "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![pack_id, CONTENT_SCHEMA_VERSION, content_ver, built_at_ms],
+        )?;
+        Ok(conn)
+    }
+
+    /// Creates a schema-only `content.db` without a `pack_meta` row.
+    /// Intended strictly for negative tests asserting missing or mismatched `schema_ver`.
+    pub fn create_uninitialized_content_db(out_path: &Path) -> Result<Connection> {
         if out_path.exists() {
             std::fs::remove_file(out_path)?;
         }
@@ -122,7 +139,7 @@ impl StorageEngine {
         let event_id = self
             .ulid_gen
             .generate()
-            .unwrap_or_else(|_| ulid::Ulid::generate())
+            .map_err(|e| anyhow::anyhow!("generating monotonic event ULID: {e}"))?
             .to_string();
         let event_type = match payload {
             SyncEventPayload::Attempt { .. } => "ATTEMPT",
@@ -177,6 +194,9 @@ impl StorageEngine {
                 next_due_ms,
                 ..
             } => {
+                let elapsed_i64 = i64::try_from(*elapsed_ms).context("elapsed_ms exceeds i64")?;
+                let expected_i64 =
+                    i64::try_from(*expected_ms).context("expected_ms exceeds i64")?;
                 let inserted = tx.execute(
                     "INSERT INTO attempts (
                         attempt_id, session_id, item_id, topic_id, q_type, marks, score_delta,
@@ -190,14 +210,14 @@ impl StorageEngine {
                         item_id,
                         topic_id,
                         q_type.as_str(),
-                        *marks as i64,
+                        i64::from(*marks),
                         score_delta,
-                        *is_correct as i64,
-                        *is_skipped as i64,
-                        *elapsed_ms as i64,
-                        *expected_ms as i64,
+                        i64::from(*is_correct),
+                        i64::from(*is_skipped),
+                        elapsed_i64,
+                        expected_i64,
                         confidence.as_str(),
-                        *fsrs_rating as i64,
+                        i64::from(*fsrs_rating),
                         created_at_ms
                     ],
                 )?;
@@ -300,7 +320,7 @@ mod tests {
         let dir = TempDirGuard::new(name);
         let content = dir.path().join("content.db");
         let user = dir.path().join("user.db");
-        StorageEngine::create_content_db(&content).unwrap();
+        StorageEngine::create_content_db(&content, "test_storage", "test", 0).unwrap();
         let engine = StorageEngine::open(&user, &content, device_id.to_string()).unwrap();
         (engine, dir)
     }
@@ -516,7 +536,8 @@ mod tests {
     fn content_db_schema_constraints_and_fts5() {
         let dir = TempDirGuard::new("content_constraints");
         let content = dir.path().join("content.db");
-        let conn = StorageEngine::create_content_db(&content).unwrap();
+        let conn =
+            StorageEngine::create_content_db(&content, "test_constraints", "test", 0).unwrap();
 
         conn.execute(
             "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
@@ -949,7 +970,7 @@ mod tests {
         let dir = TempDirGuard::new("reopen");
         let content = dir.path().join("content.db");
         let user = dir.path().join("user.db");
-        StorageEngine::create_content_db(&content).unwrap();
+        StorageEngine::create_content_db(&content, "test_reopen", "test", 0).unwrap();
 
         let (snapshot, ts) = {
             let mut engine = StorageEngine::open(&user, &content, "dev_a".into()).unwrap();
@@ -1003,7 +1024,7 @@ mod tests {
         std::fs::create_dir_all(&tricky).unwrap();
         let content = tricky.join("content db#?.sqlite");
         let user = dir.path().join("user.db");
-        StorageEngine::create_content_db(&content).unwrap();
+        StorageEngine::create_content_db(&content, "test_uri", "test", 0).unwrap();
         let engine = StorageEngine::open(&user, &content, "dev_uri".into()).unwrap();
         let count: i64 = engine
             .conn
@@ -1020,7 +1041,7 @@ mod tests {
         let user = dir.path().join("user.db");
 
         {
-            let conn = StorageEngine::create_content_db(&tmp).unwrap();
+            let conn = StorageEngine::create_uninitialized_content_db(&tmp).unwrap();
             conn.execute(
                 "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
                  VALUES ('p1', 999, '2027.1', 1766000000000)",

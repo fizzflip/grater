@@ -74,6 +74,12 @@ pub struct DiagnosticDashboard {
     pub detox_reason: String,
 }
 
+fn to_u32(col: usize, v: i64) -> rusqlite::Result<u32> {
+    u32::try_from(v).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Integer, Box::new(e))
+    })
+}
+
 /// Negative-marking bleed per topic over a rolling window.
 pub fn query_bleed(conn: &Connection, since_ms: i64) -> Result<Vec<BleedRow>> {
     let mut stmt = conn.prepare(
@@ -92,9 +98,9 @@ pub fn query_bleed(conn: &Connection, since_ms: i64) -> Result<Vec<BleedRow>> {
         .query_map(params![since_ms], |r| {
             Ok(BleedRow {
                 topic_id: r.get(0)?,
-                neg_mistakes: r.get::<_, i64>(1)? as u32,
+                neg_mistakes: to_u32(1, r.get::<_, i64>(1)?)?,
                 marks_bled: r.get(2)?,
-                reckless_guesses: r.get::<_, i64>(3)? as u32,
+                reckless_guesses: to_u32(3, r.get::<_, i64>(3)?)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -128,7 +134,7 @@ pub fn query_quadrants(conn: &Connection, since_ms: i64) -> Result<Vec<QuadrantR
         .query_map(params![since_ms], |r| {
             Ok(QuadrantRow {
                 topic_id: r.get(0)?,
-                attempts_n: r.get::<_, i64>(1)? as u32,
+                attempts_n: to_u32(1, r.get::<_, i64>(1)?)?,
                 accuracy_pct: r.get(2)?,
                 speed_ratio: r.get(3)?,
                 quadrant: r.get(4)?,
@@ -153,9 +159,9 @@ pub fn query_calibration(conn: &Connection, since_ms: i64) -> Result<Vec<Calibra
         .query_map(params![since_ms], |r| {
             Ok(CalibrationRow {
                 confidence: r.get(0)?,
-                total: r.get::<_, i64>(1)? as u32,
+                total: to_u32(1, r.get::<_, i64>(1)?)?,
                 actual_acc_pct: r.get(2)?,
-                false_mastery_hits: r.get::<_, i64>(3)? as u32,
+                false_mastery_hits: to_u32(3, r.get::<_, i64>(3)?)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -285,7 +291,7 @@ mod tests {
         let dir = TempDirGuard::new(name);
         let content = dir.path().join("content.db");
         let user = dir.path().join("user.db");
-        let conn = StorageEngine::create_content_db(&content).unwrap();
+        let conn = StorageEngine::create_content_db(&content, "test_analytics", "test", 0).unwrap();
         conn.execute(
             "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
              VALUES ('coa.cache_mem','coa','Cache',3.0,60,0),
@@ -827,7 +833,7 @@ mod tests {
         let dir = TempDirGuard::new("roi_edges");
         let content = dir.path().join("content.db");
         let user = dir.path().join("user.db");
-        let c = StorageEngine::create_content_db(&content).unwrap();
+        let c = StorageEngine::create_content_db(&content, "test_roi", "test", 0).unwrap();
         c.execute(
             "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
              VALUES ('t.zero_mins','coa','Zero mins',2.0,0,0),

@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/api.dart' as rust_api;
@@ -13,12 +13,16 @@ class AstView extends StatelessWidget {
   final String astJson;
   final TextStyle? baseStyle;
   final AstAssetLoader? assetLoader;
+  final AstAssetCache? assetCache;
+  final Object? cacheScope;
 
   const AstView({
     super.key,
     required this.astJson,
     this.baseStyle,
     this.assetLoader,
+    this.assetCache,
+    this.cacheScope,
   });
 
   @override
@@ -33,13 +37,17 @@ class AstView extends StatelessWidget {
         );
       }
       blocks = decoded;
-    } catch (_) {
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('AstView JSON decode failed: $e');
+      }
       return SelectableText(
         astJson,
         style: const TextStyle(fontFamily: 'monospace', color: Colors.orange),
       );
     }
-    final style = baseStyle ??
+    final style =
+        baseStyle ??
         Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -59,7 +67,10 @@ class AstView extends StatelessWidget {
   }
 
   Widget _buildBlock(
-      BuildContext ctx, Map<String, dynamic> b, TextStyle style) {
+    BuildContext ctx,
+    Map<String, dynamic> b,
+    TextStyle style,
+  ) {
     switch (b['t']) {
       case 'heading':
         final lvl = (b['level'] as num?)?.toInt() ?? 3;
@@ -219,6 +230,8 @@ class AstView extends StatelessWidget {
           assetId: b['asset_id']?.toString() ?? '',
           alt: b['alt']?.toString() ?? '',
           loader: assetLoader ?? _defaultAssetLoader,
+          cache: assetCache ?? _defaultAssetCache,
+          cacheScope: cacheScope,
         );
 
       default:
@@ -233,7 +246,10 @@ class AstView extends StatelessWidget {
   }
 
   List<InlineSpan> _inlineSpans(
-      BuildContext ctx, List<dynamic> nodes, TextStyle style) {
+    BuildContext ctx,
+    List<dynamic> nodes,
+    TextStyle style,
+  ) {
     final spans = <InlineSpan>[];
     for (final raw in nodes) {
       if (raw is! Map<String, dynamic>) continue;
@@ -241,43 +257,54 @@ class AstView extends StatelessWidget {
         case 'text':
           spans.add(TextSpan(text: raw['v']?.toString() ?? ''));
         case 'strong':
-          spans.add(TextSpan(
-            style: style.copyWith(fontWeight: FontWeight.bold),
-            children: _inlineSpans(
-              ctx,
-              raw['children'] is List ? raw['children'] as List : const [],
-              style.copyWith(fontWeight: FontWeight.bold),
+          spans.add(
+            TextSpan(
+              style: style.copyWith(fontWeight: FontWeight.bold),
+              children: _inlineSpans(
+                ctx,
+                raw['children'] is List ? raw['children'] as List : const [],
+                style.copyWith(fontWeight: FontWeight.bold),
+              ),
             ),
-          ));
+          );
         case 'emphasis':
-          spans.add(TextSpan(
-            style: style.copyWith(fontStyle: FontStyle.italic),
-            children: _inlineSpans(
-              ctx,
-              raw['children'] is List ? raw['children'] as List : const [],
-              style.copyWith(fontStyle: FontStyle.italic),
+          spans.add(
+            TextSpan(
+              style: style.copyWith(fontStyle: FontStyle.italic),
+              children: _inlineSpans(
+                ctx,
+                raw['children'] is List ? raw['children'] as List : const [],
+                style.copyWith(fontStyle: FontStyle.italic),
+              ),
             ),
-          ));
+          );
         case 'inline_code':
-          spans.add(WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                raw['v']?.toString() ?? '',
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  raw['v']?.toString() ?? '',
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: (style.fontSize ?? 15) * 0.90,
+                  ),
+                ),
               ),
             ),
-          ));
+          );
         case 'inline_math':
-          spans.add(TextSpan(
-            text: raw['tex']?.toString() ?? '',
-            style: style.copyWith(fontFamily: 'monospace'),
-          ));
+          spans.add(
+            TextSpan(
+              text: raw['tex']?.toString() ?? '',
+              style: style.copyWith(fontFamily: 'monospace'),
+            ),
+          );
         case 'line_break':
           spans.add(const TextSpan(text: '\n'));
       }
@@ -292,55 +319,118 @@ Future<(String, Uint8List)> _defaultAssetLoader(String assetId) =>
 /// Maximum number of decoded image asset futures retained in memory.
 const int kAstAssetCacheMaxEntries = 64;
 
-final Map<String, Future<(String, Uint8List)>> _assetCache = {};
+/// Maximum cumulative decoded byte size retained by [AstAssetCache].
+const int kAstAssetCacheMaxBytes = 24 * 1024 * 1024;
 
-Future<(String, Uint8List)> _loadCachedAsset(
-  String assetId,
-  AstAssetLoader loader,
-) {
-  final existing = _assetCache.remove(assetId);
-  if (existing != null) {
-    // Re-insert at the end to keep least-recently-used ordering.
-    _assetCache[assetId] = existing;
-    return existing;
-  }
-  if (_assetCache.length >= kAstAssetCacheMaxEntries) {
-    _assetCache.remove(_assetCache.keys.first);
-  }
-  late final Future<(String, Uint8List)> created;
-  created = loader(assetId).catchError((Object err, StackTrace st) {
-    // Evict failed loads so transient errors can retry on next render.
-    if (identical(_assetCache[assetId], created)) {
-      _assetCache.remove(assetId);
-    }
-    Error.throwWithStackTrace(err, st);
-  });
-  _assetCache[assetId] = created;
-  return created;
+final Object _defaultCacheScope = Object();
+
+class _CachedAssetEntry {
+  final Future<(String, Uint8List)> future;
+  int bytes = 0;
+  _CachedAssetEntry(this.future);
 }
 
-/// Clears the in-memory decoded asset future cache (for widget tests).
-@visibleForTesting
-void clearAstAssetCache() => _assetCache.clear();
+/// Bounded LRU cache for decoded crop asset futures, capped by both entry count
+/// and total decoded byte size. Keyed by `(scope, assetId)` so inline loader
+/// closures still hit cache across rebuilds while separate scopes stay isolated.
+class AstAssetCache {
+  final int maxEntries;
+  final int maxBytes;
+  final Map<(Object, String), _CachedAssetEntry> _entries = {};
+  int _totalBytes = 0;
 
-/// Returns the current number of cached asset futures (for widget tests).
+  AstAssetCache({
+    this.maxEntries = kAstAssetCacheMaxEntries,
+    this.maxBytes = kAstAssetCacheMaxBytes,
+  });
+
+  int get length => _entries.length;
+  int get totalBytes => _totalBytes;
+
+  Future<(String, Uint8List)> load(
+    String assetId,
+    AstAssetLoader loader, {
+    Object? scope,
+  }) {
+    final key = (scope ?? _defaultCacheScope, assetId);
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      // Re-insert at the end to keep least-recently-used ordering.
+      _entries[key] = existing;
+      return existing.future;
+    }
+    while (_entries.length >= maxEntries && _entries.isNotEmpty) {
+      _evictOldest();
+    }
+    late final _CachedAssetEntry entry;
+    final future = loader(assetId)
+        .then((value) {
+          if (identical(_entries[key], entry)) {
+            final len = value.$2.lengthInBytes;
+            entry.bytes = len;
+            _totalBytes += len;
+            while (_totalBytes > maxBytes && _entries.length > 1) {
+              _evictOldest(preserveKey: key);
+            }
+          }
+          return value;
+        })
+        .catchError((Object err, StackTrace st) {
+          // Evict failed loads so transient errors can retry on next render.
+          if (identical(_entries[key], entry)) {
+            _entries.remove(key);
+            _totalBytes -= entry.bytes;
+          }
+          Error.throwWithStackTrace(err, st);
+        });
+    entry = _CachedAssetEntry(future);
+    _entries[key] = entry;
+    return future;
+  }
+
+  void _evictOldest({(Object, String)? preserveKey}) {
+    for (final k in _entries.keys) {
+      if (k == preserveKey) continue;
+      final removed = _entries.remove(k);
+      if (removed != null) _totalBytes -= removed.bytes;
+      return;
+    }
+  }
+
+  void clear() {
+    _entries.clear();
+    _totalBytes = 0;
+  }
+}
+
+final AstAssetCache _defaultAssetCache = AstAssetCache();
+
+/// Clears the fallback in-memory decoded asset cache (for widget tests).
 @visibleForTesting
-int get astAssetCacheLength => _assetCache.length;
+void clearAstAssetCache() => _defaultAssetCache.clear();
+
+/// Returns the current number of entries in the fallback cache (for tests).
+@visibleForTesting
+int get astAssetCacheLength => _defaultAssetCache.length;
 
 class _CompressedAssetImage extends StatelessWidget {
   final String assetId;
   final String alt;
   final AstAssetLoader loader;
+  final AstAssetCache cache;
+  final Object? cacheScope;
   const _CompressedAssetImage({
     required this.assetId,
     required this.alt,
     required this.loader,
+    required this.cache,
+    this.cacheScope,
   });
 
   @override
   Widget build(BuildContext context) {
     if (assetId.isEmpty) return const SizedBox.shrink();
-    final future = _loadCachedAsset(assetId, loader);
+    final future = cache.load(assetId, loader, scope: cacheScope);
     return FutureBuilder<(String, Uint8List)>(
       future: future,
       builder: (ctx, snap) {
@@ -363,13 +453,20 @@ class _CompressedAssetImage extends StatelessWidget {
           );
         }
         final (_, bytes) = snap.data!;
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+        // White rounded framing keeps dark-mode diagrams readable without
+        // inverting colored lines or plots.
+        return Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Theme.of(ctx).dividerColor),
+          ),
           child: Image.memory(
             bytes,
             semanticLabel: alt,
             fit: BoxFit.contain,
-            errorBuilder: (ctx, _, __) => Padding(
+            errorBuilder: (ctx, _, _) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(
                 '[image unavailable: $alt]',

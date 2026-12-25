@@ -254,7 +254,11 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     if pack_manifest_path.is_file():
         pm = json.loads(pack_manifest_path.read_text(encoding="utf-8"))
         db_bytes = db_path.stat().st_size
-        db_sha = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        hasher = hashlib.sha256()
+        with db_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                hasher.update(chunk)
+        db_sha = hasher.hexdigest()
         if pm.get("db_sha256") != db_sha:
             errors.append("pack_manifest.json db_sha256 mismatch")
         if pm.get("db_bytes") != db_bytes:

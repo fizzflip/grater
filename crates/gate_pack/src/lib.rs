@@ -7,7 +7,8 @@
 
 use anyhow::{Context, Result, bail};
 use gate_domain::{
-    AnswerSpec, AstBlock, InlineNode, SyllabusFile, parse_official_answer, split_question_md,
+    AnswerSpec, AstBlock, InlineNode, SyllabusFile, now_ms, parse_official_answer,
+    split_question_md,
 };
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use petgraph::algo::toposort;
@@ -18,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufReader, Read};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackReport {
@@ -113,14 +114,18 @@ fn sha256_bytes(bytes: &[u8]) -> String {
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
-    Ok(sha256_bytes(&std::fs::read(path)?))
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as i64
+    let file = std::fs::File::open(path)?;
+    let mut reader = BufReader::new(file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f64)> {
@@ -190,11 +195,11 @@ fn push_inline(target: &mut Vec<InlineNode>, node: InlineNode) {
 fn compile_blocks(md: &str) -> Vec<AstBlock> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
-    opts.insert(Options::ENABLE_STRIKETHROUGH);
 
     let mut blocks = Vec::new();
     let mut inlines: Vec<Vec<InlineNode>> = Vec::new();
     let mut list_stack: Vec<Vec<Vec<InlineNode>>> = Vec::new();
+    let mut link_stack: Vec<String> = Vec::new();
     let mut code: Option<(String, String)> = None;
     let mut heading: Option<u8> = None;
     let mut table: Option<TableState> = None;
@@ -305,6 +310,39 @@ fn compile_blocks(md: &str) -> Vec<AstBlock> {
             }
             Event::Start(Tag::Strong) | Event::Start(Tag::Emphasis) => {
                 inlines.push(Vec::new());
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link_stack.push(dest_url.to_string());
+                inlines.push(Vec::new());
+            }
+            Event::End(TagEnd::Link) => {
+                if let (Some(dest), Some(children)) = (link_stack.pop(), inlines.pop())
+                    && let Some(top) = inlines.last_mut()
+                {
+                    if dest.starts_with("http://") || dest.starts_with("https://") {
+                        for node in children {
+                            push_inline(top, node);
+                        }
+                        push_inline(
+                            top,
+                            InlineNode::Text {
+                                v: format!(" ({dest})"),
+                            },
+                        );
+                    } else {
+                        // Preserve relational-algebra pseudo-links like [(A>10) OR (B=18)](r).
+                        push_inline(top, InlineNode::Text { v: "[".into() });
+                        for node in children {
+                            push_inline(top, node);
+                        }
+                        push_inline(
+                            top,
+                            InlineNode::Text {
+                                v: format!("]({dest})"),
+                            },
+                        );
+                    }
+                }
             }
             Event::End(TagEnd::Strong) => {
                 if let Some(children) = inlines.pop()
@@ -447,22 +485,18 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
         std::fs::remove_file(&tmp_db)?;
     }
     let mut tmp_db_guard = RemoveOnDrop::new(tmp_db.clone());
-    let conn = StorageEngine::create_content_db(&tmp_db)?;
     let built_at_ms = now_ms();
     let content_ver = manifest
         .source
         .get("questions_sha256")
         .and_then(|s| s.as_deref())
-        .map(|s| s[..12].to_string())
+        .map(|s| s.get(..12).unwrap_or(s).to_string())
         .unwrap_or_else(|| "unknown".into());
+    let conn =
+        StorageEngine::create_content_db(&tmp_db, "gate_cs_2027", &content_ver, built_at_ms)?;
 
     let (_topic_inserts, prereq_inserts, asset_inserts, question_inserts, fts_inserts) = {
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
-             VALUES ('gate_cs_2027', ?1, ?2, ?3)",
-            params![CONTENT_SCHEMA_VERSION, content_ver, built_at_ms],
-        )?;
 
         let mut topic_inserts = 0usize;
         let mut prereq_inserts = 0usize;
@@ -663,15 +697,22 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
     let manifest_out = out_db.with_file_name("pack_manifest.json");
     let tmp_manifest = manifest_out.with_extension("json.tmp");
     let mut tmp_manifest_guard = RemoveOnDrop::new(tmp_manifest.clone());
-    std::fs::write(&tmp_manifest, serde_json::to_string_pretty(&report)?)?;
+    let mut manifest_file = std::fs::File::create(&tmp_manifest)?;
+    std::io::Write::write_all(
+        &mut manifest_file,
+        serde_json::to_string_pretty(&report)?.as_bytes(),
+    )?;
+    manifest_file.sync_all()?;
+    drop(manifest_file);
     std::fs::rename(&tmp_manifest, &manifest_out)?;
     tmp_manifest_guard.disarm();
 
+    let short_sha = report.db_sha256.get(..12).unwrap_or(&report.db_sha256);
     println!(
         "Built {} ({} bytes, sha256 {}) | {} topics, {} questions ({} gradeable, {} deprecated), {} raw assets, {} FTS rows",
         out_db.display(),
         report.db_bytes,
-        &report.db_sha256[..12],
+        short_sha,
         report.topics,
         report.questions,
         report.gradeable,
@@ -726,6 +767,23 @@ mod tests {
                 ));
             }
             other => panic!("expected BulletList, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compile_blocks_preserves_http_links_and_relational_algebra_notation() {
+        let md = "See [RFC 9112](https://httpwg.org/specs/rfc9112.html) and [(A>10) OR (B=18)](r).";
+        let blocks = compile_blocks(md);
+        assert_eq!(blocks.len(), 1);
+        match &blocks[0] {
+            AstBlock::Paragraph { inlines } => match &inlines[..] {
+                [InlineNode::Text { v }] => assert_eq!(
+                    v,
+                    "See RFC 9112 (https://httpwg.org/specs/rfc9112.html) and [(A>10) OR (B=18)](r)."
+                ),
+                other => panic!("unexpected inlines: {other:?}"),
+            },
+            other => panic!("expected Paragraph, got {other:?}"),
         }
     }
 

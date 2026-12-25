@@ -11,7 +11,7 @@ use gate_domain::{
     AnswerSpec, ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload, is_mta,
     parse_official_answer, split_question_md,
 };
-use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -200,14 +200,10 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
     let t_build = Instant::now();
     let (mut raw_webp_bytes, mut total_ref_bytes, mut loaded_assets) = (0u64, 0u64, 0usize);
     {
-        let conn: Connection = StorageEngine::create_content_db(&tmp_content).unwrap();
+        let conn: Connection =
+            StorageEngine::create_content_db(&tmp_content, "t2-sim", "2027.1", 1_766_000_000_000)
+                .unwrap();
         let tx = conn.unchecked_transaction().unwrap();
-        tx.execute(
-            "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
-             VALUES ('t2-sim', ?1, '2027.1', 1766000000000)",
-            params![CONTENT_SCHEMA_VERSION],
-        )
-        .unwrap();
         for n in &nodes {
             tx.execute(
                 "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)

@@ -27,10 +27,10 @@ Completed and committed. Exit checks (inside `devenv shell`):
 
 ## Deferred T8/T9 follow-ups (from T7 runtime audit)
 
-Items intentionally deferred during the T7 live-app runtime audit so they are tracked for T8/T9:
+Items tracked from the T7 live-app runtime audit and pre-UI-overhaul tech-debt pass:
 
-1. **Dark-mode framing around white-background WebP crops (T9):** add subtle rounded surface padding/border (without color inversion, so colored diagrams remain accurate).
-2. **Re-submit behavior on Previous (T9):** decide whether tapping Previous on an already-submitted question in `SprintRunnerScreen` should display the prior verdict read-only or continue allowing a fresh re-attempt.
+1. ~~**Dark-mode framing around white-background WebP crops (T9):**~~ **Done** — rounded white container + subtle border in `AstView` (no color inversion).
+2. ~~**Re-submit behavior on Previous (T9):**~~ **Done** — in-session read-only prior verdict restoration in `SprintRunnerScreen` with explicit `Retry` button.
 3. **Android device acceptance (daily use):** install the release APK on a physical device, run one offline sprint, and confirm cold-start extraction latency; if needed, profile `ContentAssetChannel.kt` streaming copy on low-RAM hardware.
 
 ## Rules

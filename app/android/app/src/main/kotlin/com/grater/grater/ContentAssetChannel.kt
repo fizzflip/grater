@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * Streams the bundled 140 MB content.db out of the APK on a single background
+ * Streams the bundled 140.5 MB (134 MiB) content.db out of the APK on a single background
  * thread with a fixed 64 KB buffer, computing SHA-256 in the same pass and
  * calling fsync before returning to Dart. Running this off the UI thread avoids
  * freezing the splash spinner or triggering Android ANRs on low-RAM devices.
@@ -23,6 +23,8 @@ object ContentAssetChannel {
     private const val ASSET = "flutter_assets/assets/content.db"
     private const val BUFFER_SIZE = 64 * 1024
 
+    // Intentionally process-lifetime on this singleton object so activity/engine
+    // recreation never hits RejectedExecutionException after a premature shutdown.
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 

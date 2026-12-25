@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/api.dart' as rust_api;
+import '../render/ast_renderer.dart';
 
 /// Lightweight seam over generated FRB functions so widget tests can run
 /// complete MVRL flows without loading the native Rust library.
@@ -56,8 +57,7 @@ class RustGraterBridge implements GraterBridge {
   @override
   Future<rust_api.QuestionDetailDto> getQuestionDetail({
     required String questionId,
-  }) =>
-      rust_api.getQuestionDetail(questionId: questionId);
+  }) => rust_api.getQuestionDetail(questionId: questionId);
 
   @override
   Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
@@ -70,57 +70,59 @@ class RustGraterBridge implements GraterBridge {
     required String responseJson,
     required String confidenceStr,
     required BigInt elapsedMs,
-  }) =>
-      rust_api.submitAttempt(
-        sessionId: sessionId,
-        itemId: itemId,
-        responseJson: responseJson,
-        confidenceStr: confidenceStr,
-        elapsedMs: elapsedMs,
-      );
+  }) => rust_api.submitAttempt(
+    sessionId: sessionId,
+    itemId: itemId,
+    responseJson: responseJson,
+    confidenceStr: confidenceStr,
+    elapsedMs: elapsedMs,
+  );
 
   @override
   Future<void> tagAttemptError({
     required String attemptId,
     required String errorTag,
-  }) =>
-      rust_api.tagAttemptError(attemptId: attemptId, errorTag: errorTag);
+  }) => rust_api.tagAttemptError(attemptId: attemptId, errorTag: errorTag);
 
   @override
   Future<rust_api.DiagnosticDashboardDto> getDiagnostics({
     required int windowDays,
-  }) =>
-      rust_api.getDiagnostics(windowDays: windowDays);
+  }) => rust_api.getDiagnostics(windowDays: windowDays);
 
   @override
   Future<List<String>> getTopicQuestionIds({
     required String topicId,
     required int limit,
-  }) =>
-      rust_api.getTopicQuestionIds(topicId: topicId, limit: limit);
+  }) => rust_api.getTopicQuestionIds(topicId: topicId, limit: limit);
 
   @override
   Future<List<rust_api.SearchHitDto>> searchOffline({
     required String query,
     required int limit,
-  }) =>
-      rust_api.searchOffline(query: query, limit: limit);
+  }) => rust_api.searchOffline(query: query, limit: limit);
 
   @override
   Future<List<rust_api.TopicTitleDto>> getTopicTitles() =>
       rust_api.getTopicTitles();
 }
 
-final bridgeProvider =
-    Provider<GraterBridge>((ref) => const RustGraterBridge());
+final bridgeProvider = Provider<GraterBridge>(
+  (ref) => const RustGraterBridge(),
+);
+
+/// Scoped LRU cache for decoded crop assets, tied to the active bridge instance.
+final astAssetCacheProvider = Provider<AstAssetCache>((ref) {
+  ref.watch(bridgeProvider);
+  final cache = AstAssetCache();
+  ref.onDispose(cache.clear);
+  return cache;
+});
 
 /// Source-grounded syllabus titles (content.topics, from syllabus.yaml).
-final topicTitlesProvider = FutureProvider<Map<String, String>>(
-  (ref) async {
-    final rows = await ref.watch(bridgeProvider).getTopicTitles();
-    return {for (final row in rows) row.id: row.title};
-  },
-);
+final topicTitlesProvider = FutureProvider<Map<String, String>>((ref) async {
+  final rows = await ref.watch(bridgeProvider).getTopicTitles();
+  return {for (final row in rows) row.id: row.title};
+});
 
 class IntSettingNotifier extends Notifier<int> {
   final int initial;
@@ -139,12 +141,18 @@ class SprintQueueNotifier extends Notifier<List<String>> {
   void set(List<String> ids) => state = ids;
 }
 
-final budgetMinsProvider =
-    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(60));
-final diagnosticsWindowProvider =
-    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(14));
-final tabIndexProvider =
-    NotifierProvider<IntSettingNotifier, int>(() => IntSettingNotifier(0));
+final budgetMinsProvider = NotifierProvider<IntSettingNotifier, int>(
+  () => IntSettingNotifier(60),
+);
+final diagnosticsWindowProvider = NotifierProvider<IntSettingNotifier, int>(
+  () => IntSettingNotifier(14),
+);
+final tabIndexProvider = NotifierProvider<IntSettingNotifier, int>(
+  () => IntSettingNotifier(0),
+);
+final sprintStartIndexProvider = NotifierProvider<IntSettingNotifier, int>(
+  () => IntSettingNotifier(0),
+);
 
 /// Question IDs for the active sprint (populated by Today / Analytics / Sprint tab).
 final sprintQueueProvider = NotifierProvider<SprintQueueNotifier, List<String>>(
@@ -155,8 +163,9 @@ final examDateProvider = FutureProvider.autoDispose<String?>((ref) async {
   return ref.watch(bridgeProvider).getExamDate();
 });
 
-final dailyPlanProvider =
-    FutureProvider.autoDispose<rust_api.DailyPlanDto>((ref) async {
+final dailyPlanProvider = FutureProvider.autoDispose<rust_api.DailyPlanDto>((
+  ref,
+) async {
   final bridge = ref.watch(bridgeProvider);
   final budget = ref.watch(budgetMinsProvider);
   return bridge.getDailyPlan(budgetMins: budget);
@@ -164,7 +173,7 @@ final dailyPlanProvider =
 
 final diagnosticsProvider =
     FutureProvider.autoDispose<rust_api.DiagnosticDashboardDto>((ref) async {
-  final bridge = ref.watch(bridgeProvider);
-  final windowDays = ref.watch(diagnosticsWindowProvider);
-  return bridge.getDiagnostics(windowDays: windowDays);
-});
+      final bridge = ref.watch(bridgeProvider);
+      final windowDays = ref.watch(diagnosticsWindowProvider);
+      return bridge.getDiagnostics(windowDays: windowDays);
+    });

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,14 +11,31 @@ class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
 
   String _detoxLabel(rust_api.DetoxPrescriptionDto detox) => switch (detox) {
-        rust_api.DetoxPrescriptionDto.skipDiscipline => 'Skip discipline',
-        rust_api.DetoxPrescriptionDto.msqDeconstructor => 'MSQ deconstructor',
-        rust_api.DetoxPrescriptionDto.calcSprint => 'Calc sprint',
-        rust_api.DetoxPrescriptionDto.speedLadder => 'Speed ladder',
-      };
+    rust_api.DetoxPrescriptionDto.skipDiscipline => 'Skip discipline',
+    rust_api.DetoxPrescriptionDto.msqDeconstructor => 'MSQ deconstructor',
+    rust_api.DetoxPrescriptionDto.calcSprint => 'Calc sprint',
+    rust_api.DetoxPrescriptionDto.speedLadder => 'Speed ladder',
+  };
+
+  String _confidenceLabel(String raw) => switch (raw) {
+    'SURE' => 'Sure',
+    'FIFTY' => '50-50',
+    'GUESS' => 'Guess',
+    _ => raw,
+  };
+
+  Color _quadrantColor(String quadrant) => switch (quadrant) {
+    'FAST_RIGHT' => Colors.green,
+    'SLOW_RIGHT' => Colors.amber,
+    'FAST_WRONG' => Colors.deepOrange,
+    _ => Colors.red,
+  };
 
   Future<void> _launchTopicDrill(
-      BuildContext context, WidgetRef ref, String topicId) async {
+    BuildContext context,
+    WidgetRef ref,
+    String topicId,
+  ) async {
     try {
       final ids = await ref
           .read(bridgeProvider)
@@ -30,12 +49,14 @@ class AnalyticsScreen extends ConsumerWidget {
         );
         return;
       }
+      ref.read(sprintStartIndexProvider.notifier).set(0);
       ref.read(sprintQueueProvider.notifier).set(ids);
       ref.read(tabIndexProvider.notifier).set(1);
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -99,56 +120,166 @@ class AnalyticsScreen extends ConsumerWidget {
                                   'Solve at least 3 questions in a topic to plot quadrants.',
                                 ),
                               )
-                            : ScatterChart(
-                                ScatterChartData(
-                                  minX: 0,
-                                  maxX: 2.2,
-                                  minY: 0,
-                                  maxY: 100,
-                                  gridData: const FlGridData(show: true),
-                                  titlesData: const FlTitlesData(
-                                    topTitles: AxisTitles(
-                                      sideTitles: SideTitles(showTitles: false),
-                                    ),
-                                    rightTitles: AxisTitles(
-                                      sideTitles: SideTitles(showTitles: false),
-                                    ),
-                                    bottomTitles: AxisTitles(
-                                      axisNameWidget: Text(
-                                          'Speed ratio (actual / expected)'),
-                                      sideTitles: SideTitles(
-                                        showTitles: true,
-                                        reservedSize: 24,
+                            : () {
+                                final maxObserved = dash.quadrants
+                                    .map((q) => q.speedRatio)
+                                    .fold<double>(0.0, math.max);
+                                final maxX = math.max(
+                                  2.2,
+                                  (maxObserved * 1.1 * 2).ceilToDouble() / 2,
+                                );
+                                final spots = [
+                                  for (final q in dash.quadrants)
+                                    ScatterSpot(
+                                      q.speedRatio.clamp(0.05, maxX - 0.05),
+                                      q.accuracyPct.clamp(0, 100),
+                                      dotPainter: FlDotCirclePainter(
+                                        radius: 7,
+                                        color: _quadrantColor(q.quadrant),
                                       ),
                                     ),
-                                    leftTitles: AxisTitles(
-                                      axisNameWidget: Text('Accuracy %'),
-                                      sideTitles: SideTitles(
-                                        showTitles: true,
-                                        reservedSize: 36,
+                                ];
+                                return ScatterChart(
+                                  ScatterChartData(
+                                    minX: 0,
+                                    maxX: maxX,
+                                    minY: 0,
+                                    maxY: 100,
+                                    gridData: FlGridData(
+                                      show: true,
+                                      verticalInterval: 0.1,
+                                      horizontalInterval: 10,
+                                      checkToShowVerticalLine: (v) =>
+                                          (v - 1.10).abs() < 0.01 ||
+                                          (v * 2 - (v * 2).round()).abs() <
+                                              0.01,
+                                      getDrawingVerticalLine: (v) =>
+                                          (v - 1.10).abs() < 0.01
+                                          ? FlLine(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                                  .withValues(alpha: 0.7),
+                                              strokeWidth: 1.4,
+                                              dashArray: [6, 4],
+                                            )
+                                          : FlLine(
+                                              color: Theme.of(context)
+                                                  .dividerColor
+                                                  .withValues(alpha: 0.35),
+                                              strokeWidth: 0.6,
+                                            ),
+                                      checkToShowHorizontalLine: (v) =>
+                                          (v - 70).abs() < 0.01 ||
+                                          (v % 25).abs() < 0.01,
+                                      getDrawingHorizontalLine: (v) =>
+                                          (v - 70).abs() < 0.01
+                                          ? FlLine(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                                  .withValues(alpha: 0.7),
+                                              strokeWidth: 1.4,
+                                              dashArray: [6, 4],
+                                            )
+                                          : FlLine(
+                                              color: Theme.of(context)
+                                                  .dividerColor
+                                                  .withValues(alpha: 0.35),
+                                              strokeWidth: 0.6,
+                                            ),
+                                    ),
+                                    scatterTouchData: ScatterTouchData(
+                                      touchTooltipData: ScatterTouchTooltipData(
+                                        getTooltipItems: (spot) {
+                                          final idx = spots.indexWhere(
+                                            (s) =>
+                                                s.x == spot.x && s.y == spot.y,
+                                          );
+                                          if (idx < 0 ||
+                                              idx >= dash.quadrants.length) {
+                                            return null;
+                                          }
+                                          final q = dash.quadrants[idx];
+                                          final label =
+                                              titles[q.topicId] ?? q.topicId;
+                                          return ScatterTooltipItem(
+                                            '$label\nn=${q.attemptsN} · '
+                                            '${q.accuracyPct.toStringAsFixed(0)}% · '
+                                            '${q.speedRatio.toStringAsFixed(2)}x',
+                                            textStyle: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12,
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ),
-                                  ),
-                                  scatterSpots: [
-                                    for (final q in dash.quadrants)
-                                      ScatterSpot(
-                                        q.speedRatio.clamp(0.1, 2.15),
-                                        q.accuracyPct.clamp(0, 100),
-                                        dotPainter: FlDotCirclePainter(
-                                          radius: 7,
-                                          color: switch (q.quadrant) {
-                                            'FAST_RIGHT' => Colors.green,
-                                            'SLOW_RIGHT' => Colors.amber,
-                                            'FAST_WRONG' => Colors.deepOrange,
-                                            _ => Colors.red,
-                                          },
+                                    titlesData: const FlTitlesData(
+                                      topTitles: AxisTitles(
+                                        sideTitles: SideTitles(
+                                          showTitles: false,
                                         ),
                                       ),
-                                  ],
-                                ),
-                              ),
+                                      rightTitles: AxisTitles(
+                                        sideTitles: SideTitles(
+                                          showTitles: false,
+                                        ),
+                                      ),
+                                      bottomTitles: AxisTitles(
+                                        axisNameWidget: Text(
+                                          'Speed ratio (actual / expected)',
+                                        ),
+                                        sideTitles: SideTitles(
+                                          showTitles: true,
+                                          reservedSize: 24,
+                                        ),
+                                      ),
+                                      leftTitles: AxisTitles(
+                                        axisNameWidget: Text('Accuracy %'),
+                                        sideTitles: SideTitles(
+                                          showTitles: true,
+                                          reservedSize: 36,
+                                        ),
+                                      ),
+                                    ),
+                                    scatterSpots: spots,
+                                  ),
+                                );
+                              }(),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final (color, label) in const [
+                        (Colors.green, 'Fast & right'),
+                        (Colors.amber, 'Slow & right'),
+                        (Colors.deepOrange, 'Fast & wrong'),
+                        (Colors.red, 'Slow & wrong'),
+                      ])
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              label,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ],
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -165,8 +296,9 @@ class AnalyticsScreen extends ConsumerWidget {
                               children: [
                                 for (final c in dash.calibration)
                                   Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                    ),
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
@@ -180,7 +312,8 @@ class AnalyticsScreen extends ConsumerWidget {
                                             runSpacing: 2,
                                             children: [
                                               Text(
-                                                  '${c.confidence} (n=${c.total})'),
+                                                '${_confidenceLabel(c.confidence)} (n=${c.total})',
+                                              ),
                                               Text(
                                                 '${c.actualAccPct.toStringAsFixed(1)}%'
                                                 '${c.falseMasteryHits > 0 ? ' · ${c.falseMasteryHits} false mastery' : ''}',
@@ -196,8 +329,13 @@ class AnalyticsScreen extends ConsumerWidget {
                                         ),
                                         const SizedBox(height: 4),
                                         LinearProgressIndicator(
-                                          value: (c.actualAccPct / 100.0)
-                                              .clamp(0.0, 1.0),
+                                          value: (c.actualAccPct / 100.0).clamp(
+                                            0.0,
+                                            1.0,
+                                          ),
+                                          color: c.falseMasteryHits > 0
+                                              ? Colors.redAccent
+                                              : null,
                                         ),
                                       ],
                                     ),
@@ -216,7 +354,8 @@ class AnalyticsScreen extends ConsumerWidget {
                     child: dash.bleed.isEmpty
                         ? const ListTile(
                             title: Text(
-                                'Zero negative-marking bleed in this window!'),
+                              'Zero negative-marking bleed in this window!',
+                            ),
                           )
                         : Column(
                             children: [
@@ -234,7 +373,10 @@ class AnalyticsScreen extends ConsumerWidget {
                                     ),
                                   ),
                                   onTap: () => _launchTopicDrill(
-                                      context, ref, b.topicId),
+                                    context,
+                                    ref,
+                                    b.topicId,
+                                  ),
                                 ),
                             ],
                           ),
@@ -246,27 +388,35 @@ class AnalyticsScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 8),
                   Card(
-                    child: Column(
-                      children: [
-                        for (final r in dash.topRoi)
-                          ListTile(
-                            dense: true,
-                            title: Text(
-                                '${titles[r.topicId] ?? r.topicId} (${r.domain.toUpperCase()})'),
-                            subtitle: Text(
-                              'Weight: ${r.csWeight.toStringAsFixed(1)}m'
-                              ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%',
-                            ),
-                            trailing: Chip(
-                              label: Text(
-                                '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr',
-                              ),
-                            ),
-                            onTap: () =>
-                                _launchTopicDrill(context, ref, r.topicId),
+                    child: dash.topRoi.isEmpty
+                        ? const ListTile(
+                            title: Text('No ROI topics available yet.'),
+                          )
+                        : Column(
+                            children: [
+                              for (final r in dash.topRoi)
+                                ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    '${titles[r.topicId] ?? r.topicId} (${r.domain.toUpperCase()})',
+                                  ),
+                                  subtitle: Text(
+                                    'Weight: ${r.csWeight.toStringAsFixed(1)} marks'
+                                    ' · Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%',
+                                  ),
+                                  trailing: Chip(
+                                    label: Text(
+                                      '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr',
+                                    ),
+                                  ),
+                                  onTap: () => _launchTopicDrill(
+                                    context,
+                                    ref,
+                                    r.topicId,
+                                  ),
+                                ),
+                            ],
                           ),
-                      ],
-                    ),
                   ),
                 ],
               ),

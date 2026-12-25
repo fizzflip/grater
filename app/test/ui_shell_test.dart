@@ -8,8 +8,9 @@ import 'package:grater/state/providers.dart';
 import 'fake_bridge.dart';
 
 void main() {
-  testWidgets('AppShell uses NavigationBar on narrow phone (390x844)',
-      (tester) async {
+  testWidgets('AppShell uses NavigationBar on narrow phone (390x844)', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -29,14 +30,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No sprint queued yet.'), findsOneWidget);
 
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Search Question Bank'), findsOneWidget);
+
     await tester.tap(find.text('Analytics'));
     await tester.pumpAndSettle();
     expect(find.text('Diagnostics & ROI'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('AppShell uses NavigationRail on desktop (1280x800)',
-      (tester) async {
+  testWidgets('AppShell uses NavigationRail on desktop (1280x800)', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -54,8 +60,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('resizing across 900px preserves active Sprint state',
-      (tester) async {
+  testWidgets('resizing across 900px preserves active Sprint state', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -102,10 +109,7 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const GraterApp(),
-      ),
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
     );
     await tester.pumpAndSettle();
 

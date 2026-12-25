@@ -9,7 +9,9 @@ use gate_analytics::{
     recommend_detox,
 };
 use gate_domain::{AnswerSpec, ConfidenceLevel, ErrorCategory, SyncEventPayload};
-use gate_scheduler::{PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule};
+use gate_scheduler::{
+    AttemptRequest, PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule,
+};
 use gate_storage::StorageEngine;
 use rusqlite::params;
 use std::collections::{BTreeMap, HashSet};
@@ -90,7 +92,7 @@ fn wrong_response(ans: &AnswerSpec) -> UserResponse {
 }
 
 fn build_synthetic_content_db(path: &Path) {
-    let conn = StorageEngine::create_content_db(path).unwrap();
+    let conn = StorageEngine::create_content_db(path, "test_t5_syn", "test", 0).unwrap();
     let topics: [(&str, &str, f64, i64, i64); 14] = [
         ("t.01", "ga", 5.5, 45, 0),
         ("t.02", "ga", 4.5, 30, 0),
@@ -183,7 +185,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
     let dir = TempDirGuard::new("parity");
     let content = dir.path().join("content.db");
     let user = dir.path().join("user.db");
-    let c = StorageEngine::create_content_db(&content).unwrap();
+    let c = StorageEngine::create_content_db(&content, "test_t5_parity", "test", 0).unwrap();
     for (id, weight, mins, depr) in [
         ("t.high", 6.0, 60, 0),
         ("t.mid", 4.0, 60, 0),
@@ -275,13 +277,15 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         let (v, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            &qid,
-            &correct_response(&ans),
-            ConfidenceLevel::Guess,
-            60_000,
-            ts,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: &qid,
+                response: &correct_response(&ans),
+                confidence: ConfidenceLevel::Guess,
+                elapsed_ms: 60_000,
+                now_ms: ts,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         assert_eq!(v.fsrs_rating, 1);
@@ -320,13 +324,15 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         let (v, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            &qid,
-            &correct_response(&ans),
-            ConfidenceLevel::Sure,
-            90_000,
-            ts,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: &qid,
+                response: &correct_response(&ans),
+                confidence: ConfidenceLevel::Sure,
+                elapsed_ms: 90_000,
+                now_ms: ts,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         assert!(v.fsrs_rating >= 3);
@@ -364,13 +370,15 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         let (_, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            "t.low-Q0",
-            &wrong_response(&mcq),
-            ConfidenceLevel::Guess,
-            40_000,
-            ts,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: "t.low-Q0",
+                response: &wrong_response(&mcq),
+                confidence: ConfidenceLevel::Guess,
+                elapsed_ms: 40_000,
+                now_ms: ts,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         eng.record_event(ts, &p).unwrap();
@@ -389,13 +397,15 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         let (_, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            "t.low-Q1",
-            &wrong_response(&msq),
-            ConfidenceLevel::Fifty,
-            80_000,
-            ts,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: "t.low-Q1",
+                response: &wrong_response(&msq),
+                confidence: ConfidenceLevel::Fifty,
+                elapsed_ms: 80_000,
+                now_ms: ts,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         eng.record_event(ts, &p).unwrap();
@@ -414,13 +424,15 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         let (v, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            "t.low-Q2",
-            &wrong_response(&nat),
-            ConfidenceLevel::Sure,
-            80_000,
-            ts,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: "t.low-Q2",
+                response: &wrong_response(&nat),
+                confidence: ConfidenceLevel::Sure,
+                elapsed_ms: 80_000,
+                now_ms: ts,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         eng.record_event(ts, &p).unwrap();
@@ -618,7 +630,17 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
         for (q, resp, conf, elapsed_ms, tag) in batch {
             now_ms += 60_000;
             let (verdict, payload) = evaluate_and_schedule(
-                &eng.conn, &fsrs, None, &q.id, &resp, conf, elapsed_ms, now_ms, exam_ms,
+                &eng.conn,
+                &fsrs,
+                &AttemptRequest {
+                    session_id: None,
+                    item_id: &q.id,
+                    response: &resp,
+                    confidence: conf,
+                    elapsed_ms,
+                    now_ms,
+                    exam_ms,
+                },
             )
             .unwrap();
             eng.record_event(now_ms, &payload).unwrap();
@@ -777,7 +799,7 @@ fn sim_scale_5000_attempts_dashboard_latency() {
     let dir = TempDirGuard::new("scale5k");
     let content = dir.path().join("content.db");
     let user = dir.path().join("user.db");
-    let c = StorageEngine::create_content_db(&content).unwrap();
+    let c = StorageEngine::create_content_db(&content, "test_scale5k", "test", 0).unwrap();
     for i in 0..54usize {
         c.execute(
             "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)

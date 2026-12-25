@@ -107,7 +107,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, Uint8List) dco_decode_record_string_list_prim_u_8_strict(
-      dynamic raw);
+    dynamic raw,
+  );
 
   @protected
   RoiRowDto dco_decode_roi_row_dto(dynamic raw);
@@ -138,7 +139,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AttemptVerdictDto sse_decode_attempt_verdict_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   BleedRowDto sse_decode_bleed_row_dto(SseDeserializer deserializer);
@@ -151,18 +153,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CalibrationRowDto sse_decode_calibration_row_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   DailyPlanDto sse_decode_daily_plan_dto(SseDeserializer deserializer);
 
   @protected
   DetoxPrescriptionDto sse_decode_detox_prescription_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   DiagnosticDashboardDto sse_decode_diagnostic_dashboard_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -184,29 +189,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CalibrationRowDto> sse_decode_list_calibration_row_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<PlannedItemDto> sse_decode_list_planned_item_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   List<QuadrantRowDto> sse_decode_list_quadrant_row_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<RoiRowDto> sse_decode_list_roi_row_dto(SseDeserializer deserializer);
 
   @protected
   List<SearchHitDto> sse_decode_list_search_hit_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TopicTitleDto> sse_decode_list_topic_title_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -225,11 +235,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuestionDetailDto sse_decode_question_detail_dto(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   (String, Uint8List) sse_decode_record_string_list_prim_u_8_strict(
-      SseDeserializer deserializer);
+    SseDeserializer deserializer,
+  );
 
   @protected
   RoiRowDto sse_decode_roi_row_dto(SseDeserializer deserializer);
@@ -254,14 +266,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_AnyhowException(
-      AnyhowException self, SseSerializer serializer);
+    AnyhowException self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
   void sse_encode_attempt_verdict_dto(
-      AttemptVerdictDto self, SseSerializer serializer);
+    AttemptVerdictDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bleed_row_dto(BleedRowDto self, SseSerializer serializer);
@@ -271,22 +287,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_i_64(
-      PlatformInt64 self, SseSerializer serializer);
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_calibration_row_dto(
-      CalibrationRowDto self, SseSerializer serializer);
+    CalibrationRowDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_daily_plan_dto(DailyPlanDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_detox_prescription_dto(
-      DetoxPrescriptionDto self, SseSerializer serializer);
+    DetoxPrescriptionDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_diagnostic_dashboard_dto(
-      DiagnosticDashboardDto self, SseSerializer serializer);
+    DiagnosticDashboardDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -305,61 +329,87 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_bleed_row_dto(
-      List<BleedRowDto> self, SseSerializer serializer);
+    List<BleedRowDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_calibration_row_dto(
-      List<CalibrationRowDto> self, SseSerializer serializer);
+    List<CalibrationRowDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_planned_item_dto(
-      List<PlannedItemDto> self, SseSerializer serializer);
+    List<PlannedItemDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
-      Uint8List self, SseSerializer serializer);
+    Uint8List self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_quadrant_row_dto(
-      List<QuadrantRowDto> self, SseSerializer serializer);
+    List<QuadrantRowDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_roi_row_dto(
-      List<RoiRowDto> self, SseSerializer serializer);
+    List<RoiRowDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_search_hit_dto(
-      List<SearchHitDto> self, SseSerializer serializer);
+    List<SearchHitDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_topic_title_dto(
-      List<TopicTitleDto> self, SseSerializer serializer);
+    List<TopicTitleDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(
-      PlatformInt64? self, SseSerializer serializer);
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_plan_bucket_dto(PlanBucketDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_planned_item_dto(
-      PlannedItemDto self, SseSerializer serializer);
+    PlannedItemDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_quadrant_row_dto(
-      QuadrantRowDto self, SseSerializer serializer);
+    QuadrantRowDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_question_detail_dto(
-      QuestionDetailDto self, SseSerializer serializer);
+    QuestionDetailDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_record_string_list_prim_u_8_strict(
-      (String, Uint8List) self, SseSerializer serializer);
+    (String, Uint8List) self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_roi_row_dto(RoiRowDto self, SseSerializer serializer);
@@ -391,9 +441,9 @@ class RustLibWire implements BaseWire {
 
   /// Holds the symbol lookup function.
   final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName)
-      _lookup;
+  _lookup;
 
   /// The symbols are looked up in [dynamicLibrary].
   RustLibWire(ffi.DynamicLibrary dynamicLibrary)
-      : _lookup = dynamicLibrary.lookup;
+    : _lookup = dynamicLibrary.lookup;
 }

@@ -9,11 +9,12 @@ Solve questions in our own app by the end of the first working week, with every 
 ## In scope
 
 1. **Today screen** — exam countdown, time budget selector (30/60/90/120 min), daily action plan with item rationale, one "Start Sprint" CTA.
-2. **Sprint runner** — question image as primary prompt + searchable paraphrased text; MCQ / MSQ / NAT input; hint; instant verdict; mandatory confidence tag (`SURE` / `FIFTY` / `GUESS`); 1-tap post-mistake error tag; worked solution.
-3. **FSRS-7 scheduler** — auto-rating from `(correct, confidence, time_ratio)`; exam-countdown retention ratchet; exam clamping; question selection from decay rescue + ROI frontier + detox.
-4. **Diagnostics** — negative-marking bleed, confidence calibration (with false-mastery count), ROI opportunity table, each row tappable to launch a drill.
-5. **Offline content pack** — full 3,406-question corpus in `content.db`, lazily loaded; graded default pool = `OFFICIAL` tier (D7/D8).
-6. **Persistence** — `user_state.db` with event log (`sync_events`) and materialized projections; survives restarts; no cloud required.
+2. **Sprint runner** — question image as primary prompt + collapsible OCR text transcript; MCQ / MSQ / NAT input; instant verdict; mandatory confidence tag (`SURE` / `FIFTY` / `GUESS`); 1-tap post-mistake error tag; read-only guard for non-gradeable/deprecated items; read-only prior verdict on Previous (+ explicit Retry); worked solution. *(Question hints are deferred to post-Feb-2027.)*
+3. **Offline Search** — 4th top-level tab (`Today | Sprint | Search | Analytics`) running BM25-ranked (`ORDER BY rank`) SQLite FTS5 prefix search across all 3,406 questions, opening hits safely in Sprint.
+4. **FSRS-7 scheduler** — auto-rating from `(correct, confidence, time_ratio)`; exam-countdown retention ratchet; exam clamping; question selection from decay rescue + ROI frontier + detox.
+5. **Diagnostics** — negative-marking bleed, confidence calibration (with false-mastery count), speed × accuracy quadrant plot (legend, tooltips, threshold lines, dynamic X scale), ROI opportunity table, each row tappable to launch a drill.
+6. **Offline content pack** — full 3,406-question corpus in `content.db`, lazily loaded; graded default pool = `OFFICIAL` tier (D7/D8).
+7. **Persistence** — `user_state.db` with event log (`sync_events`) and materialized projections; survives restarts; no cloud required.
 
 ## Done criteria (T8 exit)
 
@@ -25,4 +26,4 @@ Solve questions in our own app by the end of the first working week, with every 
 
 ## Explicit non-goals for February 2027
 
-Full 3-hour CBT mock, parameterized NAT generators, vector scratchpad, mistake notebook UI, FTS5 library UI, R2 sync, iOS/macOS, TCS iON calculator, dual-paper CS+DA, online LLM doubt solver, Anki export, streaks/gamification. See `08-ROADMAP.md`.
+Full 3-hour CBT mock, parameterized NAT generators, vector scratchpad, question hints UI (`questions.hints_ast`), mistake notebook UI, R2 sync, iOS/macOS, TCS iON calculator, dual-paper CS+DA, online LLM doubt solver, Anki export, streaks/gamification. See `08-ROADMAP.md`.

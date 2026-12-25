@@ -7,7 +7,7 @@ use gate_ffi::api::{
     init_engine, search_offline, submit_attempt, tag_attempt_error,
 };
 use gate_scheduler::UserResponse;
-use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use std::path::Path;
@@ -16,13 +16,7 @@ use std::time::Instant;
 static RUNTIME_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn build_synthetic_content_db(path: &Path) {
-    let conn = StorageEngine::create_content_db(path).unwrap();
-    conn.execute(
-        "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
-         VALUES ('t6-sim', ?1, 'test', 1766000000000)",
-        params![CONTENT_SCHEMA_VERSION],
-    )
-    .unwrap();
+    let conn = StorageEngine::create_content_db(path, "t6-sim", "test", 1_766_000_000_000).unwrap();
     let webp = b"RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
     conn.execute(
         "INSERT INTO assets (asset_id, mime_type, encoding, data)

@@ -17,6 +17,9 @@ export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$ROOT}"
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
 mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR"
 
+# Pinned to the same NixOS/nixpkgs revision as devenv.lock for reproducibility.
+NIXPKGS_URL="https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz"
+
 PKGS=(
   rustc
   cargo
@@ -24,10 +27,13 @@ PKGS=(
   clippy
   sccache
   cargo-nextest
+  cargo-deny
+  cargo-audit
   taplo
   ruff
   yamllint
   markdownlint-cli2
+  shellcheck
   sqlite
   gnumake
   pkg-config
@@ -35,7 +41,7 @@ PKGS=(
 )
 
 if [ "$#" -eq 0 ]; then
-  exec nix-shell -p "${PKGS[@]}"
+  exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -p "${PKGS[@]}"
 fi
 
-exec nix-shell -p "${PKGS[@]}" --run "$*"
+exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -p "${PKGS[@]}" --run "$*"

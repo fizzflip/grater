@@ -7,6 +7,20 @@ import '../../state/providers.dart';
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
 
+  /// First Saturday of the next upcoming February (GATE CS exam window).
+  DateTime _nextGateExamFallback(DateTime now) {
+    final year = now.month <= 2 ? now.year : now.year + 1;
+    final feb1 = DateTime(year, 2, 1);
+    final offset = (DateTime.saturday - feb1.weekday + 7) % 7;
+    var candidate = DateTime(year, 2, 1 + offset);
+    if (!candidate.isAfter(DateTime(now.year, now.month, now.day))) {
+      final nextFeb1 = DateTime(year + 1, 2, 1);
+      final nextOffset = (DateTime.saturday - nextFeb1.weekday + 7) % 7;
+      candidate = DateTime(year + 1, 2, 1 + nextOffset);
+    }
+    return candidate;
+  }
+
   Future<void> _pickExamDate(
     BuildContext context,
     WidgetRef ref,
@@ -15,9 +29,10 @@ class TodayScreen extends ConsumerWidget {
     final now = DateTime.now();
     final firstDate = DateTime(now.year, now.month, now.day);
     final lastDate = DateTime(now.year + 2, now.month, now.day);
-    final parsedCurrent =
-        currentExamIso == null ? null : DateTime.tryParse(currentExamIso);
-    final fallback = DateTime(now.year, now.month, now.day + 47);
+    final parsedCurrent = currentExamIso == null
+        ? null
+        : DateTime.tryParse(currentExamIso);
+    final fallback = _nextGateExamFallback(now);
     var initialDate = parsedCurrent ?? fallback;
     if (initialDate.isBefore(firstDate)) initialDate = firstDate;
     if (initialDate.isAfter(lastDate)) initialDate = lastDate;
@@ -30,7 +45,8 @@ class TodayScreen extends ConsumerWidget {
       helpText: 'Select your GATE 2027 exam date',
     );
     if (picked == null || !context.mounted) return;
-    final iso = '${picked.year.toString().padLeft(4, '0')}-'
+    final iso =
+        '${picked.year.toString().padLeft(4, '0')}-'
         '${picked.month.toString().padLeft(2, '0')}-'
         '${picked.day.toString().padLeft(2, '0')}';
     try {
@@ -40,9 +56,9 @@ class TodayScreen extends ConsumerWidget {
       ref.invalidate(dailyPlanProvider);
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save exam date: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save exam date: $e')));
     }
   }
 
@@ -54,11 +70,11 @@ class TodayScreen extends ConsumerWidget {
   }
 
   String _bucketLabel(rust_api.PlanBucketDto bucket) => switch (bucket) {
-        rust_api.PlanBucketDto.decayRescue => 'Decay rescue',
-        rust_api.PlanBucketDto.prereqRemediation => 'Prereq remediation',
-        rust_api.PlanBucketDto.roiFrontier => 'ROI frontier',
-        rust_api.PlanBucketDto.detox => 'Detox',
-      };
+    rust_api.PlanBucketDto.decayRescue => 'Decay rescue',
+    rust_api.PlanBucketDto.prereqRemediation => 'Prereq remediation',
+    rust_api.PlanBucketDto.roiFrontier => 'ROI frontier',
+    rust_api.PlanBucketDto.detox => 'Detox',
+  };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -85,14 +101,8 @@ class TodayScreen extends ConsumerWidget {
         error: (e, _) => Center(child: Text('Error building plan: $e')),
         data: (plan) {
           final questionIds = plan.items.map((i) => i.itemId).toList();
-          final today = DateTime.now();
-          final todayUtc = DateTime.utc(today.year, today.month, today.day);
-          final parsedExam =
-              examIso == null ? null : DateTime.tryParse(examIso);
-          final examUtc = parsedExam == null
-              ? null
-              : DateTime.utc(parsedExam.year, parsedExam.month, parsedExam.day);
-          final daysLeft = examUtc?.difference(todayUtc).inDays;
+          // Use Rust's exam countdown so Today matches FSRS's retention ratchet.
+          final daysLeft = examIso == null ? null : plan.daysToExam;
           final bucketCounts = <rust_api.PlanBucketDto, int>{};
           for (final item in plan.items) {
             bucketCounts[item.bucket] = (bucketCounts[item.bucket] ?? 0) + 1;
@@ -162,12 +172,14 @@ class TodayScreen extends ConsumerWidget {
                 onPressed: questionIds.isEmpty
                     ? null
                     : () {
+                        ref.read(sprintStartIndexProvider.notifier).set(0);
                         ref.read(sprintQueueProvider.notifier).set(questionIds);
                         ref.read(tabIndexProvider.notifier).set(1);
                       },
                 icon: const Icon(Icons.play_arrow),
                 label: Text(
-                  'Start Daily Sprint (${questionIds.length} questions)',
+                  'Start Daily Sprint (${questionIds.length} '
+                  '${questionIds.length == 1 ? 'question' : 'questions'})',
                 ),
               ),
               const SizedBox(height: 16),
@@ -176,15 +188,21 @@ class TodayScreen extends ConsumerWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
-              for (final item in plan.items)
+              for (var idx = 0; idx < plan.items.length; idx++)
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.quiz_outlined, size: 20),
                   title: Text(
-                    '${titles[item.topicId] ?? item.topicId} · ${_bucketLabel(item.bucket)}',
+                    '${titles[plan.items[idx].topicId] ?? plan.items[idx].topicId}'
+                    ' · ${_bucketLabel(plan.items[idx].bucket)}',
                   ),
-                  subtitle: Text(item.rationale),
-                  trailing: Text('${(item.estSecs / 60).ceil()}m'),
+                  subtitle: Text(plan.items[idx].rationale),
+                  trailing: Text('${(plan.items[idx].estSecs / 60).ceil()}m'),
+                  onTap: () {
+                    ref.read(sprintStartIndexProvider.notifier).set(idx);
+                    ref.read(sprintQueueProvider.notifier).set(questionIds);
+                    ref.read(tabIndexProvider.notifier).set(1);
+                  },
                 ),
             ],
           );

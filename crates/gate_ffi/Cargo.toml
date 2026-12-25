@@ -2,6 +2,7 @@
 name = "gate_ffi"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true

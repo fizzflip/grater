@@ -6,17 +6,17 @@ Single rule: **Flutter renders and captures input; Rust owns all state, math, SQ
 
 | Crate | Owns |
 |---|---|
-| `gate_domain` | Pure types: syllabus DAG, AST blocks, `AnswerSpec`, `ConfidenceLevel`, `ErrorCategory`, `SyncEventPayload`, answer tiers. |
-| `gate_storage` | Both SQLite DBs, migrations, FTS5, event-log append + deterministic projection. |
-| `gate_pack` | Desktop CLI + library (`lib.rs` + `main.rs`) compiling `content_repo/` into read-only `out/content.db` + `pack_manifest.json`. |
-| `gate_scheduler` | `fsrs` v7.0.0 auto-rating, retention ratchet, exam clamping, time-boxed daily planner. |
-| `gate_analytics` | Indexed SQL for bleed, calibration, ROI, detox prescription. |
-| `gate_ffi` | Coarse async `flutter_rust_bridge` v2 API surface (`cdylib`/`staticlib`). |
+| `gate_domain` | Pure types + `now_ms()` UTC millisecond helper: syllabus DAG, AST blocks, `AnswerSpec`, `ConfidenceLevel`, `ErrorCategory`, `SyncEventPayload`, answer tiers. |
+| `gate_storage` | Both SQLite DBs, migrations, FTS5, event-log append (strict monotonic ULID) + deterministic projection; `verify_content_schema_version` requires `pack_meta`. |
+| `gate_pack` | Desktop CLI + library (`lib.rs` + `main.rs`) compiling `content_repo/` into read-only `out/content.db` + `pack_manifest.json` (streaming SHA-256, `Tag::Link` preserving HTTP URLs and relational-algebra pseudo-links). |
+| `gate_scheduler` | `fsrs` v7.0.0 auto-rating (`AttemptRequest`), retention ratchet, exam clamping, fractional elapsed days, time-boxed daily planner. |
+| `gate_analytics` | Indexed SQL (checked integer conversions) for bleed, calibration, ROI, detox prescription. |
+| `gate_ffi` | Coarse async `flutter_rust_bridge` v2 API surface (`cdylib`/`staticlib`), running synchronous SQLite/FSRS work on `tokio::task::spawn_blocking` behind `Arc<std::sync::Mutex<_>>`. |
 | `gate_test_support` | Internal dev-only test helpers (`TempDirGuard`, `XorShift64`, `repo_root`). |
 
 ## Databases
 
-- **`content.db`** (read-only, attached as `content`, built atomically via temp file + rename): `pack_meta`, `topics`, `topic_prereqs`, `concept_cards`, `questions`, `assets` (`encoding` `'raw'|'zstd'` + `data`), `search_fts`. `StorageEngine::open` verifies `pack_meta.schema_ver` when present.
+- **`content.db`** (read-only, attached as `content`, built atomically via temp file + rename): `pack_meta`, `topics`, `topic_prereqs`, `concept_cards`, `questions`, `assets` (`encoding` `'raw'|'zstd'` + `data`), `search_fts`. `StorageEngine::open` strictly requires a `pack_meta` row matching `CONTENT_SCHEMA_VERSION`.
 - **`user_state.db`** (read-write, WAL, `busy_timeout = 5000ms`): `sync_events` (monotonic per-device ULID generator), `applied_batches`, `fsrs_states`, `attempts` (indexed by `session_id` too), `mock_sessions` (timestamp order CHECK), `user_prefs`. **All UTC timestamps are milliseconds** to avoid unit bugs. `questions` (content DB) carries `answer_source` and `discrepancy_ids`.
 - **Causal replay order:** `sync_events` are replayed by `(created_at_ms ASC, event_id ASC)`, not raw ULID — a later-generated ULID on another device can carry an earlier creation time, which would apply `ErrorTag` before its `Attempt`.
 
@@ -36,4 +36,4 @@ Single rule: **Flutter renders and captures input; Rust owns all state, math, SQ
 
 ## Lazy loading
 
-`content.db` is a local SQLite file, not loaded into RAM. `get_question_detail(id)` fetches one question's AST; `get_asset_bytes(id)` fetches one asset blob on demand (raw WebP bytes when `encoding = 'raw'`, zstd-decompressed when `encoding = 'zstd'`). FTS5 queries hit the index.
+`content.db` is a local SQLite file, not loaded into RAM. `get_question_detail(id)` fetches one question's AST; `get_asset_bytes(id)` fetches one asset blob on demand (raw WebP bytes when `encoding = 'raw'`, zstd-decompressed when `encoding = 'zstd'`). `search_offline` orders attached FTS5 matches by BM25 `rank` (`ORDER BY rank, entity_id ASC`) and constructs UTF-8-safe snippets in Rust.

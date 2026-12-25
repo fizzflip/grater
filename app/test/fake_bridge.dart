@@ -28,17 +28,20 @@ class FakeGraterBridge implements GraterBridge {
     String itemId,
     String responseJson,
     String confidenceStr,
-  )? onSubmit;
+  )?
+  onSubmit;
   Future<void> Function(String attemptId, String errorTag)? onTagError;
   Future<rust_api.DiagnosticDashboardDto> Function(int windowDays)?
-      onGetDiagnostics;
+  onGetDiagnostics;
+  Future<List<rust_api.SearchHitDto>> Function(String query, int limit)?
+  onSearch;
 
   int getDailyPlanCalls = 0;
   int? lastBudgetMins;
   int getDiagnosticsCalls = 0;
   int? lastWindowDays;
   final List<(String itemId, String responseJson, String confidence)>
-      submissions = [];
+  submissions = [];
   final List<(String attemptId, String tag)> tags = [];
 
   FakeGraterBridge({
@@ -49,30 +52,33 @@ class FakeGraterBridge implements GraterBridge {
     Map<String, List<String>>? topicQuestionIds,
     Map<String, (String, Uint8List)>? assets,
     List<rust_api.TopicTitleDto>? topicTitles,
-  })  : dailyPlan = dailyPlan ??
-            const rust_api.DailyPlanDto(
-              daysToExam: 45,
-              targetRetention: 0.90,
-              budgetMins: 60,
-              totalEstMins: 10,
-              items: [],
-            ),
-        dashboard = dashboard ??
-            const rust_api.DiagnosticDashboardDto(
-              bleed: [],
-              quadrants: [],
-              calibration: [],
-              topRoi: [],
-              recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
-              detoxReason: 'No acute bleed.',
-            ),
-        questions = questions ?? {},
-        topicQuestionIds = topicQuestionIds ?? {},
-        assets = assets ?? {},
-        topicTitles = topicTitles ??
-            const [
-              rust_api.TopicTitleDto(id: 'ga.verbal', title: 'Verbal Aptitude'),
-            ];
+  }) : dailyPlan =
+           dailyPlan ??
+           const rust_api.DailyPlanDto(
+             daysToExam: 45,
+             targetRetention: 0.90,
+             budgetMins: 60,
+             totalEstMins: 10,
+             items: [],
+           ),
+       dashboard =
+           dashboard ??
+           const rust_api.DiagnosticDashboardDto(
+             bleed: [],
+             quadrants: [],
+             calibration: [],
+             topRoi: [],
+             recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
+             detoxReason: 'No acute bleed.',
+           ),
+       questions = questions ?? {},
+       topicQuestionIds = topicQuestionIds ?? {},
+       assets = assets ?? {},
+       topicTitles =
+           topicTitles ??
+           const [
+             rust_api.TopicTitleDto(id: 'ga.verbal', title: 'Verbal Aptitude'),
+           ];
 
   @override
   Future<String?> getExamDate() async => examDate;
@@ -155,8 +161,7 @@ class FakeGraterBridge implements GraterBridge {
   Future<List<String>> getTopicQuestionIds({
     required String topicId,
     required int limit,
-  }) async =>
-      (topicQuestionIds[topicId] ?? const []).take(limit).toList();
+  }) async => (topicQuestionIds[topicId] ?? const []).take(limit).toList();
 
   @override
   Future<List<rust_api.TopicTitleDto>> getTopicTitles() async => topicTitles;
@@ -165,6 +170,8 @@ class FakeGraterBridge implements GraterBridge {
   Future<List<rust_api.SearchHitDto>> searchOffline({
     required String query,
     required int limit,
-  }) async =>
-      const [];
+  }) async {
+    if (onSearch != null) return onSearch!(query, limit);
+    return const [];
+  }
 }

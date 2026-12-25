@@ -9,9 +9,10 @@ import 'fake_bridge.dart';
 void main() {
   setUp(clearAstAssetCache);
 
-  testWidgets('renders paragraph with strong, emphasis, code, math, line_break',
-      (tester) async {
-    const ast = '''
+  testWidgets(
+    'renders paragraph with strong, emphasis, code, math, line_break',
+    (tester) async {
+      const ast = '''
 [
   {"t":"paragraph","inlines":[
     {"t":"text","v":"Hello "},
@@ -25,22 +26,26 @@ void main() {
   ]}
 ]
 ''';
-    await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: AstView(astJson: ast))),
-    );
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is RichText &&
-            w.text.toPlainText().contains('Hello world fast\nO(n log n)'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('C'), findsOneWidget);
-  });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: AstView(astJson: ast)),
+        ),
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is RichText &&
+              w.text.toPlainText().contains('Hello world fast\nO(n log n)'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('C'), findsOneWidget);
+    },
+  );
 
-  testWidgets('renders heading, display_math, code, list, callout, and table',
-      (tester) async {
+  testWidgets('renders heading, display_math, code, list, callout, and table', (
+    tester,
+  ) async {
     const ast = '''
 [
   {"t":"heading","level":2,"inlines":[{"t":"text","v":"Key Idea"}]},
@@ -75,70 +80,72 @@ void main() {
   });
 
   testWidgets(
-      'asset_image loads, evicts failed futures for retry, and handles corrupt bytes',
-      (tester) async {
-    const ast = '[{"t":"asset_image","asset_id":"img1","alt":"Crop 1"}]';
-    var calls = 0;
+    'asset_image loads, evicts failed futures for retry, and handles corrupt bytes',
+    (tester) async {
+      const ast = '[{"t":"asset_image","asset_id":"img1","alt":"Crop 1"}]';
+      var calls = 0;
 
-    // 1. First load fails -> shows unavailable text & evicts from cache.
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: AstView(
-            astJson: ast,
-            assetLoader: (_) async {
-              calls++;
-              throw StateError('transient failure');
-            },
+      // 1. First load fails -> shows unavailable text & evicts from cache.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AstView(
+              astJson: ast,
+              assetLoader: (_) async {
+                calls++;
+                throw StateError('transient failure');
+              },
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(calls, 1);
-    expect(find.text('[image unavailable: Crop 1]'), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text('[image unavailable: Crop 1]'), findsOneWidget);
 
-    // 2. Retry succeeds with valid PNG bytes.
-    await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('retry'),
-        home: Scaffold(
-          body: AstView(
-            astJson: ast,
-            assetLoader: (_) async {
-              calls++;
-              return ('image/png', kTestPngBytes);
-            },
+      // 2. Retry succeeds with valid PNG bytes.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('retry'),
+          home: Scaffold(
+            body: AstView(
+              astJson: ast,
+              assetLoader: (_) async {
+                calls++;
+                return ('image/png', kTestPngBytes);
+              },
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(calls, 2);
-    expect(find.byType(Image), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.byType(Image), findsOneWidget);
 
-    // 3. Corrupt image bytes fall back to errorBuilder without throwing.
-    const corruptAst =
-        '[{"t":"asset_image","asset_id":"corrupt","alt":"Corrupt"}]';
-    await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('corrupt'),
-        home: Scaffold(
-          body: AstView(
-            astJson: corruptAst,
-            assetLoader: (_) async =>
-                ('image/webp', Uint8List.fromList([1, 2, 3, 4])),
+      // 3. Corrupt image bytes fall back to errorBuilder without throwing.
+      const corruptAst =
+          '[{"t":"asset_image","asset_id":"corrupt","alt":"Corrupt"}]';
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('corrupt'),
+          home: Scaffold(
+            body: AstView(
+              astJson: corruptAst,
+              assetLoader: (_) async =>
+                  ('image/webp', Uint8List.fromList([1, 2, 3, 4])),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('[image unavailable: Corrupt]'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('[image unavailable: Corrupt]'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('handles empty, non-list, and malformed nested JSON gracefully',
-      (tester) async {
+  testWidgets('handles empty, non-list, and malformed nested JSON gracefully', (
+    tester,
+  ) async {
     for (final raw in [
       '',
       'not-json',
@@ -155,8 +162,9 @@ void main() {
     }
   });
 
-  testWidgets('asset cache stays bounded to kAstAssetCacheMaxEntries',
-      (tester) async {
+  testWidgets('asset cache stays bounded to kAstAssetCacheMaxEntries', (
+    tester,
+  ) async {
     final loaded = <String>[];
     for (var i = 0; i < kAstAssetCacheMaxEntries + 5; i++) {
       final id = 'asset_$i';
@@ -198,5 +206,51 @@ void main() {
     expect(loaded.last, 'asset_0');
     expect(loaded.length, kAstAssetCacheMaxEntries + 6);
     expect(astAssetCacheLength, kAstAssetCacheMaxEntries);
+  });
+
+  testWidgets('AstAssetCache enforces byte cap and scope isolation', (
+    tester,
+  ) async {
+    final cache = AstAssetCache(maxEntries: 10, maxBytes: 12);
+    var calls = 0;
+    Future<(String, Uint8List)> loader(String id) async {
+      calls++;
+      return ('image/png', Uint8List(8));
+    }
+
+    await cache.load('a', loader, scope: 's1');
+    await cache.load('b', loader, scope: 's1');
+    expect(cache.length, 1);
+    expect(cache.totalBytes, 8);
+    expect(calls, 2);
+
+    // Same assetId in another scope does not collide.
+    await cache.load('b', loader, scope: 's2');
+    expect(calls, 3);
+    expect(cache.length, 1);
+
+    // Dark-mode framing uses a white Container around Image.memory.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: AstView(
+            astJson: '[{"t":"asset_image","asset_id":"crop1","alt":"Crop"}]',
+            assetCache: AstAssetCache(),
+            assetLoader: (_) async => ('image/png', kTestPngBytes),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final frameFinder = find.ancestor(
+      of: find.byType(Image),
+      matching: find.byType(Container),
+    );
+    final box =
+        tester.widget<Container>(frameFinder.first).decoration
+            as BoxDecoration?;
+    expect(box?.color, Colors.white);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -9,16 +9,15 @@ use gate_analytics::{
     BleedRow, CalibrationRow, DetoxPrescription, DiagnosticDashboard, QuadrantRow, RoiRow,
     build_dashboard,
 };
-use gate_domain::{ConfidenceLevel, ErrorCategory, SyncEventPayload};
+use gate_domain::{ConfidenceLevel, ErrorCategory, SyncEventPayload, now_ms};
 use gate_scheduler::{
-    AttemptVerdict, DailyPlan, PlanBucket, PlannedItem, UserResponse, build_daily_plan,
-    evaluate_and_schedule,
+    AttemptRequest, AttemptVerdict, DailyPlan, PlanBucket, PlannedItem, UserResponse,
+    build_daily_plan, evaluate_and_schedule,
 };
 use gate_storage::StorageEngine;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
-use tokio::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 struct EngineRuntime {
     storage: StorageEngine,
@@ -26,10 +25,27 @@ struct EngineRuntime {
     exam_ms: i64,
 }
 
-static RUNTIME: OnceLock<Mutex<Option<EngineRuntime>>> = OnceLock::new();
+static RUNTIME: OnceLock<Arc<Mutex<Option<EngineRuntime>>>> = OnceLock::new();
 
-fn runtime() -> &'static Mutex<Option<EngineRuntime>> {
-    RUNTIME.get_or_init(|| Mutex::new(None))
+fn runtime_arc() -> Arc<Mutex<Option<EngineRuntime>>> {
+    Arc::clone(RUNTIME.get_or_init(|| Arc::new(Mutex::new(None))))
+}
+
+async fn with_runtime<T, F>(f: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut EngineRuntime) -> Result<T> + Send + 'static,
+{
+    let rt_mutex = runtime_arc();
+    tokio::task::spawn_blocking(move || {
+        let mut guard = rt_mutex
+            .lock()
+            .map_err(|_| anyhow::anyhow!("engine runtime mutex poisoned"))?;
+        let rt = guard.as_mut().context("engine not initialized")?;
+        f(rt)
+    })
+    .await
+    .context("engine worker task failed")?
 }
 
 // ---------- Dart-facing DTOs ----------
@@ -281,12 +297,6 @@ impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis().min(i64::MAX as u128) as i64)
-}
-
 fn is_leap_year(year: i64) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
@@ -426,127 +436,137 @@ pub async fn init_engine(
     device_id: String,
     exam_date_iso: String,
 ) -> Result<String> {
-    let mut storage = StorageEngine::open(
-        std::path::Path::new(&user_db_path),
-        std::path::Path::new(&content_db_path),
-        device_id,
-    )?;
-
-    // Strict date validation: only an exactly empty string means "use saved pref".
-    let provided = exam_date_iso.as_str();
-    let exam_ms = if provided.is_empty() {
-        match read_exam_date_pref(&storage.conn)? {
-            Some(iso) => parse_exam_date_ms(&iso)?,
-            None => i64::MAX, // no exam date set -> ratchet stays at 0.88
-        }
-    } else {
-        let ms = parse_exam_date_ms(provided)?;
-        storage.record_event(
-            now_ms(),
-            &SyncEventPayload::PrefUpdated {
-                key: EXAM_DATE_PREF_KEY.into(),
-                val_json: serde_json::to_string(provided)?,
-            },
+    let rt_mutex = runtime_arc();
+    tokio::task::spawn_blocking(move || {
+        let mut storage = StorageEngine::open(
+            std::path::Path::new(&user_db_path),
+            std::path::Path::new(&content_db_path),
+            device_id,
         )?;
-        ms
-    };
 
-    *runtime().lock().await = Some(EngineRuntime {
-        storage,
-        fsrs: FSRS::default(),
-        exam_ms,
-    });
-    Ok("ready".into())
+        // Strict date validation: only an exactly empty string means "use saved pref".
+        let provided = exam_date_iso.as_str();
+        let exam_ms = if provided.is_empty() {
+            match read_exam_date_pref(&storage.conn)? {
+                Some(iso) => parse_exam_date_ms(&iso)?,
+                None => i64::MAX, // no exam date set -> ratchet stays at 0.88
+            }
+        } else {
+            let ms = parse_exam_date_ms(provided)?;
+            storage.record_event(
+                now_ms(),
+                &SyncEventPayload::PrefUpdated {
+                    key: EXAM_DATE_PREF_KEY.into(),
+                    val_json: serde_json::to_string(provided)?,
+                },
+            )?;
+            ms
+        };
+
+        let mut guard = rt_mutex
+            .lock()
+            .map_err(|_| anyhow::anyhow!("engine runtime mutex poisoned"))?;
+        *guard = Some(EngineRuntime {
+            storage,
+            fsrs: FSRS::default(),
+            exam_ms,
+        });
+        Ok("ready".into())
+    })
+    .await
+    .context("engine worker task failed")?
 }
 
 /// Sets the user's GATE exam date (`YYYY-MM-DD`) and persists it in `user_prefs`.
 pub async fn set_exam_date(exam_date_iso: String) -> Result<String> {
     let ms = parse_exam_date_ms(&exam_date_iso)?;
-    let mut guard = runtime().lock().await;
-    let rt = guard.as_mut().context("engine not initialized")?;
-    rt.storage.record_event(
-        now_ms(),
-        &SyncEventPayload::PrefUpdated {
-            key: EXAM_DATE_PREF_KEY.into(),
-            val_json: serde_json::to_string(&exam_date_iso)?,
-        },
-    )?;
-    rt.exam_ms = ms;
-    Ok(exam_date_iso)
+    with_runtime(move |rt| {
+        rt.storage.record_event(
+            now_ms(),
+            &SyncEventPayload::PrefUpdated {
+                key: EXAM_DATE_PREF_KEY.into(),
+                val_json: serde_json::to_string(&exam_date_iso)?,
+            },
+        )?;
+        rt.exam_ms = ms;
+        Ok(exam_date_iso)
+    })
+    .await
 }
 
 /// Returns the saved exam date (`YYYY-MM-DD`), or None if not yet chosen.
 pub async fn get_exam_date() -> Result<Option<String>> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    read_exam_date_pref(&rt.storage.conn)
+    with_runtime(|rt| read_exam_date_pref(&rt.storage.conn)).await
 }
 
 pub async fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    Ok(build_daily_plan(
-        &rt.storage.conn,
-        &rt.fsrs,
-        budget_mins,
-        now_ms(),
-        rt.exam_ms,
-    )?
-    .into())
+    with_runtime(move |rt| {
+        Ok(build_daily_plan(
+            &rt.storage.conn,
+            &rt.fsrs,
+            budget_mins,
+            now_ms(),
+            rt.exam_ms,
+        )?
+        .into())
+    })
+    .await
 }
 
 pub async fn get_question_detail(question_id: String) -> Result<QuestionDetailDto> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    rt.storage
-        .conn
-        .query_row(
-            "SELECT id, topic_id, q_type, marks, neg_marks, expected_secs,
-                    source_label, year, answer_source, gradeable, deprecated_2027,
-                    prompt_ast, options_json, hints_ast, solution_ast
-             FROM content.questions WHERE id = ?1",
-            params![question_id],
-            |r| {
-                Ok(QuestionDetailDto {
-                    id: r.get(0)?,
-                    topic_id: r.get(1)?,
-                    q_type: r.get(2)?,
-                    marks: r.get(3)?,
-                    neg_marks: r.get(4)?,
-                    expected_secs: r.get(5)?,
-                    source_label: r.get(6)?,
-                    year: r.get(7)?,
-                    answer_source: r.get(8)?,
-                    gradeable: r.get::<_, i64>(9)? != 0,
-                    deprecated_2027: r.get::<_, i64>(10)? != 0,
-                    prompt_ast: r.get(11)?,
-                    options_json: r.get(12)?,
-                    hints_ast: r.get(13)?,
-                    solution_ast: r.get(14)?,
-                })
-            },
-        )
-        .with_context(|| format!("question not found: {question_id}"))
+    with_runtime(move |rt| {
+        rt.storage
+            .conn
+            .query_row(
+                "SELECT id, topic_id, q_type, marks, neg_marks, expected_secs,
+                        source_label, year, answer_source, gradeable, deprecated_2027,
+                        prompt_ast, options_json, hints_ast, solution_ast
+                 FROM content.questions WHERE id = ?1",
+                params![question_id],
+                |r| {
+                    Ok(QuestionDetailDto {
+                        id: r.get(0)?,
+                        topic_id: r.get(1)?,
+                        q_type: r.get(2)?,
+                        marks: r.get(3)?,
+                        neg_marks: r.get(4)?,
+                        expected_secs: r.get(5)?,
+                        source_label: r.get(6)?,
+                        year: r.get(7)?,
+                        answer_source: r.get(8)?,
+                        gradeable: r.get::<_, i64>(9)? != 0,
+                        deprecated_2027: r.get::<_, i64>(10)? != 0,
+                        prompt_ast: r.get(11)?,
+                        options_json: r.get(12)?,
+                        hints_ast: r.get(13)?,
+                        solution_ast: r.get(14)?,
+                    })
+                },
+            )
+            .with_context(|| format!("question not found: {question_id}"))
+    })
+    .await
 }
 
 pub async fn get_asset_bytes(asset_id: String) -> Result<(String, Vec<u8>)> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    let (mime, encoding, data): (String, String, Vec<u8>) = rt
-        .storage
-        .conn
-        .query_row(
-            "SELECT mime_type, encoding, data FROM content.assets WHERE asset_id = ?1",
-            params![asset_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .with_context(|| format!("asset not found: {asset_id}"))?;
-    let bytes = match encoding.as_str() {
-        "raw" => data,
-        "zstd" => zstd::decode_all(data.as_slice()).context("decompressing zstd asset")?,
-        other => bail!("unsupported asset encoding: {other}"),
-    };
-    Ok((mime, bytes))
+    with_runtime(move |rt| {
+        let (mime, encoding, data): (String, String, Vec<u8>) = rt
+            .storage
+            .conn
+            .query_row(
+                "SELECT mime_type, encoding, data FROM content.assets WHERE asset_id = ?1",
+                params![asset_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .with_context(|| format!("asset not found: {asset_id}"))?;
+        let bytes = match encoding.as_str() {
+            "raw" => data,
+            "zstd" => zstd::decode_all(data.as_slice()).context("decompressing zstd asset")?,
+            other => bail!("unsupported asset encoding: {other}"),
+        };
+        Ok((mime, bytes))
+    })
+    .await
 }
 
 /// Grades a response, updates FSRS-7 state and appends an immutable attempt event.
@@ -562,82 +582,86 @@ pub async fn submit_attempt(
     let response: UserResponse =
         serde_json::from_str(&response_json).context("invalid response_json")?;
     let confidence = parse_confidence(&confidence_str)?;
-    let now_ms = now_ms();
-    let mut guard = runtime().lock().await;
-    let rt = guard.as_mut().context("engine not initialized")?;
-    let (verdict, payload) = evaluate_and_schedule(
-        &rt.storage.conn,
-        &rt.fsrs,
-        session_id,
-        &item_id,
-        &response,
-        confidence,
-        elapsed_ms,
-        now_ms,
-        rt.exam_ms,
-    )?;
-    rt.storage.record_event(now_ms, &payload)?;
-    Ok(verdict.into())
+    let ts_ms = now_ms();
+    with_runtime(move |rt| {
+        let req = AttemptRequest {
+            session_id,
+            item_id: &item_id,
+            response: &response,
+            confidence,
+            elapsed_ms,
+            now_ms: ts_ms,
+            exam_ms: rt.exam_ms,
+        };
+        let (verdict, payload) = evaluate_and_schedule(&rt.storage.conn, &rt.fsrs, &req)?;
+        rt.storage.record_event(ts_ms, &payload)?;
+        Ok(verdict.into())
+    })
+    .await
 }
 
 pub async fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<()> {
     let tag = parse_error_tag(&error_tag)?;
-    let mut guard = runtime().lock().await;
-    let rt = guard.as_mut().context("engine not initialized")?;
-    let exists: Option<i64> = rt
-        .storage
-        .conn
-        .query_row(
-            "SELECT 1 FROM attempts WHERE attempt_id = ?1 LIMIT 1",
-            params![attempt_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if exists.is_none() {
-        bail!("attempt not found: {attempt_id}");
-    }
-    rt.storage
-        .record_event(now_ms(), &SyncEventPayload::ErrorTag { attempt_id, tag })?;
-    Ok(())
+    with_runtime(move |rt| {
+        let exists: Option<i64> = rt
+            .storage
+            .conn
+            .query_row(
+                "SELECT 1 FROM attempts WHERE attempt_id = ?1 LIMIT 1",
+                params![attempt_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            bail!("attempt not found: {attempt_id}");
+        }
+        rt.storage
+            .record_event(now_ms(), &SyncEventPayload::ErrorTag { attempt_id, tag })?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    Ok(build_dashboard(&rt.storage.conn, now_ms(), window_days)?.into())
+    with_runtime(move |rt| Ok(build_dashboard(&rt.storage.conn, now_ms(), window_days)?.into()))
+        .await
 }
 
 /// Human-readable syllabus topic titles from `content.topics` (source: syllabus.yaml).
 pub async fn get_topic_titles() -> Result<Vec<TopicTitleDto>> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    let mut stmt = rt
-        .storage
-        .conn
-        .prepare("SELECT id, title FROM content.topics ORDER BY id ASC")?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(TopicTitleDto {
-                id: r.get(0)?,
-                title: r.get(1)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    with_runtime(|rt| {
+        let mut stmt = rt
+            .storage
+            .conn
+            .prepare("SELECT id, title FROM content.topics ORDER BY id ASC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(TopicTitleDto {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+    .await
 }
 
 pub async fn get_topic_question_ids(topic_id: String, limit: u32) -> Result<Vec<String>> {
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    let mut stmt = rt.storage.conn.prepare(
-        "SELECT id FROM content.questions
-         WHERE topic_id = ?1 AND gradeable = 1 AND deprecated_2027 = 0
-         ORDER BY year DESC, id ASC LIMIT ?2",
-    )?;
-    let ids = stmt
-        .query_map(params![topic_id, limit as i64], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(ids)
+    with_runtime(move |rt| {
+        let mut stmt = rt.storage.conn.prepare(
+            "SELECT id FROM content.questions
+             WHERE topic_id = ?1 AND gradeable = 1 AND deprecated_2027 = 0
+             ORDER BY year DESC, id ASC LIMIT ?2",
+        )?;
+        let ids = stmt
+            .query_map(params![topic_id, i64::from(limit)], |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    })
+    .await
 }
 
 /// Sanitizes user text into a safe FTS5 prefix MATCH expression.
@@ -655,43 +679,45 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
     if expr.is_empty() {
         return Ok(Vec::new());
     }
-    let guard = runtime().lock().await;
-    let rt = guard.as_ref().context("engine not initialized")?;
-    // SQLite FTS5 auxiliary functions (snippet/bm25) reject schema-qualified
-    // attached tables, so fetch body and build a short snippet in Rust.
-    let mut stmt = rt.storage.conn.prepare(
-        "SELECT entity_type, entity_id, topic_id, title, body
-         FROM content.search_fts
-         WHERE search_fts MATCH ?1
-         ORDER BY entity_id ASC
-         LIMIT ?2",
-    )?;
-    let rows = stmt
-        .query_map(params![expr, limit as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let needle = query.split_whitespace().next().unwrap_or("");
-    let hits = rows
-        .into_iter()
-        .map(|(entity_type, entity_id, topic_id, title, body)| {
-            let snippet = extract_snippet(&body, needle);
-            SearchHitDto {
-                entity_type,
-                entity_id,
-                topic_id,
-                title,
-                snippet,
-            }
-        })
-        .collect();
-    Ok(hits)
+    with_runtime(move |rt| {
+        // Order by FTS5 BM25 `rank` (supported on attached DBs; schema-qualified
+        // `bm25(content.search_fts)` is rejected by SQLite) and build UTF-8-safe
+        // snippets in Rust.
+        let mut stmt = rt.storage.conn.prepare(
+            "SELECT entity_type, entity_id, topic_id, title, body
+             FROM content.search_fts
+             WHERE search_fts MATCH ?1
+             ORDER BY rank, entity_id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![expr, i64::from(limit)], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let needle = query.split_whitespace().next().unwrap_or("");
+        let hits = rows
+            .into_iter()
+            .map(|(entity_type, entity_id, topic_id, title, body)| {
+                let snippet = extract_snippet(&body, needle);
+                SearchHitDto {
+                    entity_type,
+                    entity_id,
+                    topic_id,
+                    title,
+                    snippet,
+                }
+            })
+            .collect();
+        Ok(hits)
+    })
+    .await
 }
 
 #[cfg(test)]

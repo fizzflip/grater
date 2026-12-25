@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 /// Milliseconds in one UTC day; shared by scheduler, analytics and simulations.
 pub const MS_PER_DAY_MS: i64 = 86_400_000;
 
+/// Current Unix timestamp in milliseconds, clamped to `0..=i64::MAX`.
+#[must_use]
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis().min(i64::MAX as u128) as i64)
+}
+
 /// Splits a generated question Markdown file into trimmed `### Prompt` and
 /// `### Solution` bodies (tolerant of section ordering and CRLF-free LF text).
 pub fn split_question_md(raw: &str) -> Result<(&str, &str)> {

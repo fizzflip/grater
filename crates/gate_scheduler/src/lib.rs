@@ -129,18 +129,50 @@ pub fn target_retention(days_to_exam: i64) -> f32 {
 
 // ---------- Scheduling ----------
 
-#[allow(clippy::too_many_arguments)]
+/// Input bundle for [`evaluate_and_schedule`].
+#[derive(Debug, Clone)]
+pub struct AttemptRequest<'a> {
+    pub session_id: Option<String>,
+    pub item_id: &'a str,
+    pub response: &'a UserResponse,
+    pub confidence: ConfidenceLevel,
+    pub elapsed_ms: u64,
+    pub now_ms: i64,
+    pub exam_ms: i64,
+}
+
+fn sql_i64_to_u32(col: usize, v: i64) -> rusqlite::Result<u32> {
+    u32::try_from(v).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Integer, Box::new(e))
+    })
+}
+
+fn sql_i64_to_u64(col: usize, v: i64) -> rusqlite::Result<u64> {
+    u64::try_from(v).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Integer, Box::new(e))
+    })
+}
+
 pub fn evaluate_and_schedule(
     conn: &Connection,
     fsrs: &FSRS,
-    session_id: Option<String>,
-    item_id: &str,
-    response: &UserResponse,
-    confidence: ConfidenceLevel,
-    elapsed_ms: u64,
-    now_ms: i64,
-    exam_ms: i64,
+    req: &AttemptRequest<'_>,
 ) -> Result<(AttemptVerdict, SyncEventPayload)> {
+    let AttemptRequest {
+        session_id,
+        item_id,
+        response,
+        confidence,
+        elapsed_ms,
+        now_ms,
+        exam_ms,
+    } = req;
+    let session_id = session_id.clone();
+    let item_id = *item_id;
+    let confidence = *confidence;
+    let elapsed_ms = *elapsed_ms;
+    let now_ms = *now_ms;
+    let exam_ms = *exam_ms;
     let (
         topic_id,
         q_type_str,
@@ -169,7 +201,7 @@ pub fn evaluate_and_schedule(
                 r.get(1)?,
                 r.get(2)?,
                 r.get(3)?,
-                r.get::<_, i64>(4)? as u64,
+                sql_i64_to_u64(4, r.get::<_, i64>(4)?)?,
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
@@ -180,7 +212,7 @@ pub fn evaluate_and_schedule(
         bail!("question {item_id} is not gradeable or is deprecated_2027");
     }
     let marks = match marks_opt {
-        Some(m @ (1 | 2)) => m as u8,
+        Some(m @ (1 | 2)) => u8::try_from(m).context("marks out of u8 range")?,
         other => bail!("question {item_id} has invalid gradeable marks: {other:?}"),
     };
     let answer_json =
@@ -231,7 +263,8 @@ pub fn evaluate_and_schedule(
         None => (None, 0.0),
     };
 
-    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
+    let days_to_exam =
+        (exam_ms.saturating_sub(now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
     let desired_r = target_retention(days_to_exam);
     let next = fsrs.next_states_with_elapsed_days(prev_state, desired_r, elapsed_days_f32)?;
     let chosen = match fsrs_rating {
@@ -316,7 +349,8 @@ pub fn build_daily_plan(
     exam_ms: i64,
 ) -> Result<DailyPlan> {
     let budget_secs = budget_mins.max(10) * 60;
-    let days_to_exam = ((exam_ms - now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
+    let days_to_exam =
+        (exam_ms.saturating_sub(now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
     let desired_r = target_retention(days_to_exam);
     let mut items: Vec<PlannedItem> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -344,7 +378,7 @@ pub fn build_daily_plan(
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)? as u32,
+                sql_i64_to_u32(2, r.get::<_, i64>(2)?)?,
                 r.get::<_, f64>(3)?,
                 r.get::<_, f64>(4)? as f32,
                 r.get::<_, f64>(5)? as f32,
@@ -475,7 +509,10 @@ pub fn build_daily_plan(
                 )?;
                 for row in q_stmt
                     .query_map(params![prereq_id], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
+                        ))
                     })?
                     .flatten()
                 {
@@ -793,13 +830,15 @@ mod tests {
         let (v1, p1) = evaluate_and_schedule(
             &engine.conn,
             &fsrs,
-            None,
-            item,
-            &UserResponse::Skipped,
-            ConfidenceLevel::Sure,
-            0,
-            now,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: item,
+                response: &UserResponse::Skipped,
+                confidence: ConfidenceLevel::Sure,
+                elapsed_ms: 0,
+                now_ms: now,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         assert_eq!(v1.fsrs_rating, 1);
@@ -825,13 +864,15 @@ mod tests {
         let (v2, p2) = evaluate_and_schedule(
             &engine.conn,
             &fsrs,
-            None,
-            item,
-            &UserResponse::Skipped,
-            ConfidenceLevel::Sure,
-            0,
-            later,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: item,
+                response: &UserResponse::Skipped,
+                confidence: ConfidenceLevel::Sure,
+                elapsed_ms: 0,
+                now_ms: later,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         assert_eq!(v2.fsrs_rating, 1);
@@ -881,13 +922,15 @@ mod tests {
             let (verdict, payload) = evaluate_and_schedule(
                 &engine.conn,
                 &fsrs,
-                None,
-                item,
-                &wrong,
-                ConfidenceLevel::Sure,
-                60_000,
-                now + i as i64 * 1000,
-                exam,
+                &AttemptRequest {
+                    session_id: None,
+                    item_id: item,
+                    response: &wrong,
+                    confidence: ConfidenceLevel::Sure,
+                    elapsed_ms: 60_000,
+                    now_ms: now + i as i64 * 1000,
+                    exam_ms: exam,
+                },
             )
             .unwrap();
             assert!(verdict.false_mastery);

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'bridge/api.dart' as rust_api;
 import 'bridge/frb_generated.dart';
 import 'features/analytics/analytics_screen.dart';
+import 'features/search/search_screen.dart';
 import 'features/sprint/sprint_runner_screen.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
@@ -19,36 +20,59 @@ const _contentShaPrefKey = 'content_db_sha256';
 const _contentLenPrefKey = 'content_db_bytes';
 const _contentChannel = MethodChannel('com.grater.grater/content_asset');
 
+void _tryDelete(File? file) {
+  if (file == null) return;
+  try {
+    if (file.existsSync()) file.deleteSync();
+  } on FileSystemException {
+    // Best-effort cleanup; never mask the original extraction error.
+  }
+}
+
 /// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
-/// (constant RAM, background thread, single-pass SHA-256 + fsync); falls back
-/// to rootBundle.load on desktop or debug runs.
+/// or Linux desktop's on-disk flutter_assets copy (constant RAM); falls back
+/// to rootBundle.load when neither is available (e.g. tests or Android debug).
 Future<(File, int)> _stageContentDb(
   File contentDb, {
   required AssetBundle bundle,
   required MethodChannel channel,
   required bool useAndroidChannel,
+  required File? desktopAssetFile,
   required int? expectedBytes,
   required String? expectedSha,
 }) async {
   final tmpFile = File('${contentDb.path}.tmp');
-  if (tmpFile.existsSync()) tmpFile.deleteSync();
+  _tryDelete(tmpFile);
   if (useAndroidChannel) {
-    final staged = await channel.invokeMethod<String>(
-      'extractContentDb',
-      {
-        'destPath': contentDb.path,
-        if (expectedBytes != null) 'expectedBytes': expectedBytes,
-        if (expectedSha != null) 'expectedSha256': expectedSha,
-      },
-    );
+    final staged = await channel.invokeMethod<String>('extractContentDb', {
+      'destPath': contentDb.path,
+      'expectedBytes': ?expectedBytes,
+      'expectedSha256': ?expectedSha,
+    });
     if (staged != null) {
       final stagedFile = File(staged);
       return (stagedFile, stagedFile.lengthSync());
     }
   }
+  if (desktopAssetFile != null && desktopAssetFile.existsSync()) {
+    final sink = tmpFile.openWrite();
+    var total = 0;
+    try {
+      await for (final chunk in desktopAssetFile.openRead()) {
+        sink.add(chunk);
+        total += chunk.length;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return (tmpFile, total);
+  }
   final data = await bundle.load('assets/content.db');
-  final bundled =
-      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  final bundled = data.buffer.asUint8List(
+    data.offsetInBytes,
+    data.lengthInBytes,
+  );
   await tmpFile.writeAsBytes(bundled, flush: true);
   return (tmpFile, bundled.length);
 }
@@ -61,6 +85,7 @@ Future<void> ensureContentDbExtracted(
   AssetBundle? bundle,
   MethodChannel? channel,
   bool? useAndroidChannel,
+  File? bundledAssetFile,
 }) async {
   final assetBundle = bundle ?? rootBundle;
   final manifestRaw = await assetBundle.loadString('assets/pack_manifest.json');
@@ -68,7 +93,8 @@ Future<void> ensureContentDbExtracted(
   final expectedSha = manifest['db_sha256'] as String?;
   final expectedBytes = (manifest['db_bytes'] as num?)?.toInt();
 
-  final alreadyCurrent = contentDb.existsSync() &&
+  final alreadyCurrent =
+      contentDb.existsSync() &&
       expectedSha != null &&
       expectedBytes != null &&
       prefs.getString(_contentShaPrefKey) == expectedSha &&
@@ -78,43 +104,51 @@ Future<void> ensureContentDbExtracted(
 
   await contentDb.parent.create(recursive: true);
   final tmpFile = File('${contentDb.path}.tmp');
+  final desktopAsset =
+      bundledAssetFile ??
+      (Platform.isLinux
+          ? File(
+              '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/content.db',
+            )
+          : null);
   File? stagedFile;
+  var renamed = false;
   try {
     final (file, stagedBytes) = await _stageContentDb(
       contentDb,
       bundle: assetBundle,
       channel: channel ?? _contentChannel,
       useAndroidChannel: useAndroidChannel ?? Platform.isAndroid,
+      desktopAssetFile: desktopAsset,
       expectedBytes: expectedBytes,
       expectedSha: expectedSha,
     );
     stagedFile = file;
     if (expectedBytes != null && stagedBytes != expectedBytes) {
-      if (stagedFile.existsSync()) stagedFile.deleteSync();
+      _tryDelete(stagedFile);
       throw StateError('Extracted content.db size mismatch');
     }
     await stagedFile.rename(contentDb.path);
+    renamed = true;
 
     if (expectedSha != null) {
       await prefs.setString(_contentShaPrefKey, expectedSha);
     }
     await prefs.setInt(_contentLenPrefKey, stagedBytes);
   } catch (_) {
-    if (stagedFile != null && stagedFile.existsSync()) {
-      stagedFile.deleteSync();
-    }
-    if (tmpFile.existsSync()) {
-      tmpFile.deleteSync();
+    if (!renamed) {
+      _tryDelete(stagedFile);
+      _tryDelete(tmpFile);
     }
     rethrow;
   }
 }
 
 ThemeData _graterTheme(Brightness brightness) => ThemeData(
-      colorSchemeSeed: Colors.indigo,
-      useMaterial3: true,
-      brightness: brightness,
-    );
+  colorSchemeSeed: Colors.indigo,
+  useMaterial3: true,
+  brightness: brightness,
+);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -122,7 +156,7 @@ void main() {
 }
 
 /// Immediately paints a Material shell so cold-start extraction of the bundled
-/// 135 MB content.db never leaves a blank black window before first frame.
+/// 140.5 MB (134 MiB) content.db never leaves a blank black window before first frame.
 class GraterBootstrapApp extends StatefulWidget {
   const GraterBootstrapApp({super.key});
 
@@ -154,7 +188,8 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
 
       var deviceId = prefs.getString('device_id');
       if (deviceId == null || deviceId.isEmpty) {
-        deviceId = 'dev_${Platform.operatingSystem}_'
+        deviceId =
+            'dev_${Platform.operatingSystem}_'
             '${DateTime.now().microsecondsSinceEpoch}_'
             '${Random().nextInt(1 << 30)}';
         await prefs.setString('device_id', deviceId);
@@ -258,6 +293,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
     (Icons.today, 'Today'),
     (Icons.quiz_outlined, 'Sprint'),
+    (Icons.search, 'Search'),
     (Icons.insights, 'Analytics'),
   ];
 
@@ -270,9 +306,15 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isWide = MediaQuery.sizeOf(context).width >= 900;
     final tab = ref.watch(tabIndexProvider);
     final queue = ref.watch(sprintQueueProvider);
+    final startIdx = ref.watch(sprintStartIndexProvider);
     final pages = <Widget>[
       const TodayScreen(),
-      SprintRunnerScreen(questionIds: queue, isActive: tab == 1),
+      SprintRunnerScreen(
+        questionIds: queue,
+        initialIndex: startIdx,
+        isActive: tab == 1,
+      ),
+      const SearchScreen(),
       const AnalyticsScreen(),
     ];
     final stack = IndexedStack(key: _stackKey, index: tab, children: pages);

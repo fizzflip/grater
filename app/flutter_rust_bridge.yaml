@@ -1,0 +1,10 @@
+rust_input: crate::api
+rust_root: ../crates/gate_ffi
+dart_output: lib/bridge
+c_output: ios/Runner/frb_generated.h
+full_dep: false
+default_external_library_loader_config:
+  stem: gate_ffi
+  io_directory: ../target/release/
+  web_prefix: pkg/
+  wasm_bindgen_name: wasm_bindgen

@@ -11,10 +11,7 @@ class _FakeAssetBundle extends CachingAssetBundle {
   final Uint8List contentBytes;
   int contentLoadCount = 0;
 
-  _FakeAssetBundle({
-    required this.manifestJson,
-    required this.contentBytes,
-  });
+  _FakeAssetBundle({required this.manifestJson, required this.contentBytes});
 
   @override
   Future<ByteData> load(String key) async {
@@ -55,100 +52,106 @@ void main() {
     if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
   });
 
-  test('cold Android extraction passes sha/bytes, renames staged, saves prefs',
-      () async {
-    final prefs = await SharedPreferences.getInstance();
-    final contentDb = File('${tmpDir.path}/content.db');
-    final bundle = _FakeAssetBundle(
-      manifestJson: manifestJson,
-      contentBytes: payload,
-    );
-    Map<dynamic, dynamic>? capturedArgs;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'extractContentDb');
-      capturedArgs = call.arguments as Map<dynamic, dynamic>;
-      final staged = File('${contentDb.path}.tmp');
-      await staged.writeAsBytes(payload, flush: true);
-      return staged.path;
-    });
+  test(
+    'cold Android extraction passes sha/bytes, renames staged, saves prefs',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final contentDb = File('${tmpDir.path}/content.db');
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+      Map<dynamic, dynamic>? capturedArgs;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            expect(call.method, 'extractContentDb');
+            capturedArgs = call.arguments as Map<dynamic, dynamic>;
+            final staged = File('${contentDb.path}.tmp');
+            await staged.writeAsBytes(payload, flush: true);
+            return staged.path;
+          });
 
-    await ensureContentDbExtracted(
-      contentDb,
-      prefs,
-      bundle: bundle,
-      channel: channel,
-      useAndroidChannel: true,
-    );
+      await ensureContentDbExtracted(
+        contentDb,
+        prefs,
+        bundle: bundle,
+        channel: channel,
+        useAndroidChannel: true,
+      );
 
-    expect(capturedArgs?['destPath'], contentDb.path);
-    expect(capturedArgs?['expectedBytes'], payload.length);
-    expect(capturedArgs?['expectedSha256'], expectedSha);
-    expect(bundle.contentLoadCount, 0);
-    expect(contentDb.existsSync(), isTrue);
-    expect(contentDb.readAsBytesSync(), payload);
-    expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
-    expect(prefs.getString('content_db_sha256'), expectedSha);
-    expect(prefs.getInt('content_db_bytes'), payload.length);
-  });
+      expect(capturedArgs?['destPath'], contentDb.path);
+      expect(capturedArgs?['expectedBytes'], payload.length);
+      expect(capturedArgs?['expectedSha256'], expectedSha);
+      expect(bundle.contentLoadCount, 0);
+      expect(contentDb.existsSync(), isTrue);
+      expect(contentDb.readAsBytesSync(), payload);
+      expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
+      expect(prefs.getString('content_db_sha256'), expectedSha);
+      expect(prefs.getInt('content_db_bytes'), payload.length);
+    },
+  );
 
-  test('warm launch skips extraction when sha256 and file size match',
-      () async {
-    SharedPreferences.setMockInitialValues({
-      'content_db_sha256': expectedSha,
-      'content_db_bytes': payload.length,
-    });
-    final prefs = await SharedPreferences.getInstance();
-    final contentDb = File('${tmpDir.path}/content.db')
-      ..writeAsBytesSync(payload);
-    final bundle = _FakeAssetBundle(
-      manifestJson: manifestJson,
-      contentBytes: payload,
-    );
-    var channelCalls = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (_) async {
-      channelCalls++;
-      return null;
-    });
+  test(
+    'warm launch skips extraction when sha256 and file size match',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'content_db_sha256': expectedSha,
+        'content_db_bytes': payload.length,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final contentDb = File('${tmpDir.path}/content.db')
+        ..writeAsBytesSync(payload);
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+      var channelCalls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+            channelCalls++;
+            return null;
+          });
 
-    await ensureContentDbExtracted(
-      contentDb,
-      prefs,
-      bundle: bundle,
-      channel: channel,
-      useAndroidChannel: true,
-    );
+      await ensureContentDbExtracted(
+        contentDb,
+        prefs,
+        bundle: bundle,
+        channel: channel,
+        useAndroidChannel: true,
+      );
 
-    expect(channelCalls, 0);
-    expect(bundle.contentLoadCount, 0);
-  });
+      expect(channelCalls, 0);
+      expect(bundle.contentLoadCount, 0);
+    },
+  );
 
-  test('truncated existing db forces re-extraction even when prefs match',
-      () async {
-    SharedPreferences.setMockInitialValues({
-      'content_db_sha256': expectedSha,
-      'content_db_bytes': payload.length,
-    });
-    final prefs = await SharedPreferences.getInstance();
-    final contentDb = File('${tmpDir.path}/content.db')
-      ..writeAsBytesSync(const [1, 2, 3]);
-    final bundle = _FakeAssetBundle(
-      manifestJson: manifestJson,
-      contentBytes: payload,
-    );
+  test(
+    'truncated existing db forces re-extraction even when prefs match',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'content_db_sha256': expectedSha,
+        'content_db_bytes': payload.length,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final contentDb = File('${tmpDir.path}/content.db')
+        ..writeAsBytesSync(const [1, 2, 3]);
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
 
-    await ensureContentDbExtracted(
-      contentDb,
-      prefs,
-      bundle: bundle,
-      channel: channel,
-      useAndroidChannel: false,
-    );
+      await ensureContentDbExtracted(
+        contentDb,
+        prefs,
+        bundle: bundle,
+        channel: channel,
+        useAndroidChannel: false,
+      );
 
-    expect(bundle.contentLoadCount, 1);
-    expect(contentDb.readAsBytesSync(), payload);
-  });
+      expect(bundle.contentLoadCount, 1);
+      expect(contentDb.readAsBytesSync(), payload);
+    },
+  );
 
   test('null channel result falls back cleanly to rootBundle load', () async {
     final prefs = await SharedPreferences.getInstance();
@@ -172,62 +175,97 @@ void main() {
     expect(contentDb.readAsBytesSync(), payload);
   });
 
-  test('size mismatch deletes tmp and leaves existing content.db untouched',
-      () async {
-    final prefs = await SharedPreferences.getInstance();
-    final oldBytes = utf8.encode('old-good-db');
-    final contentDb = File('${tmpDir.path}/content.db')
-      ..writeAsBytesSync(oldBytes);
-    final bundle = _FakeAssetBundle(
-      manifestJson: manifestJson,
-      contentBytes: payload,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (_) async {
-      final staged = File('${contentDb.path}.tmp')
-        ..writeAsBytesSync(const [9, 8, 7]);
-      return staged.path;
-    });
+  test(
+    'size mismatch deletes tmp and leaves existing content.db untouched',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final oldBytes = utf8.encode('old-good-db');
+      final contentDb = File('${tmpDir.path}/content.db')
+        ..writeAsBytesSync(oldBytes);
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+            final staged = File('${contentDb.path}.tmp')
+              ..writeAsBytesSync(const [9, 8, 7]);
+            return staged.path;
+          });
 
-    await expectLater(
-      ensureContentDbExtracted(
+      await expectLater(
+        ensureContentDbExtracted(
+          contentDb,
+          prefs,
+          bundle: bundle,
+          channel: channel,
+          useAndroidChannel: true,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
+      expect(contentDb.readAsBytesSync(), oldBytes);
+    },
+  );
+
+  test(
+    'PlatformException propagates and cleans up leftover tmp file',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final contentDb = File('${tmpDir.path}/content.db');
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async {
+            File('${contentDb.path}.tmp').writeAsBytesSync(const [1, 2]);
+            throw PlatformException(
+              code: 'SHA_MISMATCH',
+              message: 'corrupt asset',
+            );
+          });
+
+      await expectLater(
+        ensureContentDbExtracted(
+          contentDb,
+          prefs,
+          bundle: bundle,
+          channel: channel,
+          useAndroidChannel: true,
+        ),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
+      expect(contentDb.existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'desktop bundledAssetFile stream-copies without calling rootBundle.load',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final src = File('${tmpDir.path}/bundled_content.db')
+        ..writeAsBytesSync(payload);
+      final contentDb = File('${tmpDir.path}/content.db');
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+
+      await ensureContentDbExtracted(
         contentDb,
         prefs,
         bundle: bundle,
         channel: channel,
-        useAndroidChannel: true,
-      ),
-      throwsA(isA<StateError>()),
-    );
-    expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
-    expect(contentDb.readAsBytesSync(), oldBytes);
-  });
+        useAndroidChannel: false,
+        bundledAssetFile: src,
+      );
 
-  test('PlatformException propagates and cleans up leftover tmp file',
-      () async {
-    final prefs = await SharedPreferences.getInstance();
-    final contentDb = File('${tmpDir.path}/content.db');
-    final bundle = _FakeAssetBundle(
-      manifestJson: manifestJson,
-      contentBytes: payload,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (_) async {
-      File('${contentDb.path}.tmp').writeAsBytesSync(const [1, 2]);
-      throw PlatformException(code: 'SHA_MISMATCH', message: 'corrupt asset');
-    });
-
-    await expectLater(
-      ensureContentDbExtracted(
-        contentDb,
-        prefs,
-        bundle: bundle,
-        channel: channel,
-        useAndroidChannel: true,
-      ),
-      throwsA(isA<PlatformException>()),
-    );
-    expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
-    expect(contentDb.existsSync(), isFalse);
-  });
+      expect(bundle.contentLoadCount, 0);
+      expect(contentDb.readAsBytesSync(), payload);
+      expect(prefs.getString('content_db_sha256'), expectedSha);
+      expect(prefs.getInt('content_db_bytes'), payload.length);
+    },
+  );
 }

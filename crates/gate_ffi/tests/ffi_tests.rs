@@ -5,7 +5,7 @@ use gate_ffi::api::{
     get_topic_question_ids, get_topic_titles, init_engine, search_offline, set_exam_date,
     submit_attempt, tag_attempt_error,
 };
-use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use std::path::Path;
@@ -14,13 +14,7 @@ use std::path::Path;
 static RUNTIME_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn seed_edge_content_db(path: &Path) {
-    let conn = StorageEngine::create_content_db(path).unwrap();
-    conn.execute(
-        "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
-         VALUES ('ffi-fx', ?1, 'test', 1766000000000)",
-        params![CONTENT_SCHEMA_VERSION],
-    )
-    .unwrap();
+    let conn = StorageEngine::create_content_db(path, "ffi-fx", "test", 1_766_000_000_000).unwrap();
     conn.execute(
         "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
          VALUES ('coa.cache_mem','coa','Cache',3.0,60,0),
@@ -185,8 +179,22 @@ async fn init_engine_validation_and_reinit() {
         .is_err()
     );
 
+    let empty_meta = dir.path().join("empty_meta.db");
+    let conn = StorageEngine::create_uninitialized_content_db(&empty_meta).unwrap();
+    drop(conn);
+    assert!(
+        init_engine(
+            user_path.to_string_lossy().into_owned(),
+            empty_meta.to_string_lossy().into_owned(),
+            "dev_val".into(),
+            "2027-02-07".into(),
+        )
+        .await
+        .is_err()
+    );
+
     let bad_schema = dir.path().join("bad_schema.db");
-    let conn = StorageEngine::create_content_db(&bad_schema).unwrap();
+    let conn = StorageEngine::create_uninitialized_content_db(&bad_schema).unwrap();
     conn.execute(
         "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
          VALUES ('bad', 99, 'x', 0)",
@@ -336,6 +344,7 @@ async fn error_paths_and_guardrails() {
     let bc = Connection::open(&bad_enc_db).unwrap();
     bc.execute_batch(
         "CREATE TABLE pack_meta (pack_id TEXT PRIMARY KEY, schema_ver INTEGER NOT NULL, content_ver TEXT NOT NULL, built_at_ms INTEGER NOT NULL);
+         INSERT INTO pack_meta VALUES ('bad_enc', 1, 'test', 0);
          CREATE TABLE assets (asset_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, encoding TEXT NOT NULL, data BLOB NOT NULL);
          INSERT INTO assets VALUES ('a_bad_enc', 'image/webp', 'brotli', X'01020304');",
     )
@@ -519,4 +528,33 @@ async fn topic_titles_are_human_readable() {
     assert!(titles.len() >= 54);
     let verbal = titles.iter().find(|t| t.id == "ga.verbal").unwrap();
     assert_eq!(verbal.title, "Verbal Aptitude");
+}
+
+#[tokio::test]
+async fn search_offline_orders_by_bm25_rank() {
+    let _guard = RUNTIME_TEST_LOCK.lock().await;
+    let dir = TempDirGuard::new("ffi_bm25");
+    let content_path = dir.path().join("content.db");
+    let conn = StorageEngine::create_content_db(&content_path, "ffi-bm25", "test", 0).unwrap();
+    conn.execute(
+        "INSERT INTO search_fts (entity_type, entity_id, topic_id, title, body) VALUES
+            ('QUESTION', 'A_WEAK', 'os.mem', 'General overview', 'paging appears once among many unrelated filler words alpha beta gamma delta epsilon zeta'),
+            ('QUESTION', 'Z_STRONG', 'os.mem', 'Paging paging', 'paging paging demand paging page fault')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    init_engine(
+        dir.path().join("user.db").to_string_lossy().into_owned(),
+        content_path.to_string_lossy().into_owned(),
+        "dev_bm25".into(),
+        "".into(),
+    )
+    .await
+    .unwrap();
+    let hits = search_offline("paging".into(), 10).await.unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].entity_id, "Z_STRONG");
+    assert_eq!(hits[1].entity_id, "A_WEAK");
 }

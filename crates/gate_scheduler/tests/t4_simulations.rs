@@ -7,9 +7,10 @@
 use fsrs::FSRS;
 use gate_domain::{ConfidenceLevel, ErrorCategory, MS_PER_DAY_MS, SyncEventPayload};
 use gate_scheduler::{
-    DailyPlan, PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule, target_retention,
+    AttemptRequest, DailyPlan, PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule,
+    target_retention,
 };
-use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
+use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, XorShift64, repo_root};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
@@ -17,14 +18,9 @@ use std::path::Path;
 use std::time::Instant;
 
 fn build_fixture_content_db(path: &Path) {
-    let conn = StorageEngine::create_content_db(path).unwrap();
+    let conn =
+        StorageEngine::create_content_db(path, "t4-fixture", "test", 1_766_000_000_000).unwrap();
     let tx = conn.unchecked_transaction().unwrap();
-    tx.execute(
-        "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms)
-         VALUES ('t4-fixture', ?1, 'test', 1766000000000)",
-        params![CONTENT_SCHEMA_VERSION],
-    )
-    .unwrap();
     for (id, domain, title, weight, mins, dep) in [
         ("coa.cache_mem", "coa", "Cache", 25.0, 60, 0),
         ("os.proc_threads", "os", "Processes", 20.0, 40, 0),
@@ -275,13 +271,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             evaluate_and_schedule(
                 &eng.conn,
                 &fsrs,
-                None,
-                bad_id,
-                &UserResponse::Skipped,
-                ConfidenceLevel::Sure,
-                0,
-                now,
-                exam,
+                &AttemptRequest {
+                    session_id: None,
+                    item_id: bad_id,
+                    response: &UserResponse::Skipped,
+                    confidence: ConfidenceLevel::Sure,
+                    elapsed_ms: 0,
+                    now_ms: now,
+                    exam_ms: exam,
+                },
             )
             .is_err(),
             "expected error for {bad_id}"
@@ -291,13 +289,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
         evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            "FX-0-00", // MCQ
-            &UserResponse::Nat { value: 4.0 },
-            ConfidenceLevel::Sure,
-            60_000,
-            now,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: "FX-0-00", // MCQ
+                response: &UserResponse::Nat { value: 4.0 },
+                confidence: ConfidenceLevel::Sure,
+                elapsed_ms: 60_000,
+                now_ms: now,
+                exam_ms: exam,
+            },
         )
         .is_err()
     );
@@ -306,13 +306,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     let (v_guess, p_guess) = evaluate_and_schedule(
         &eng.conn,
         &fsrs,
-        None,
-        "FX-0-00", // MCQ alt=[1]
-        &UserResponse::Mcq { idx: 1 },
-        ConfidenceLevel::Guess,
-        20_000,
-        now,
-        exam,
+        &AttemptRequest {
+            session_id: None,
+            item_id: "FX-0-00", // MCQ alt=[1]
+            response: &UserResponse::Mcq { idx: 1 },
+            confidence: ConfidenceLevel::Guess,
+            elapsed_ms: 20_000,
+            now_ms: now,
+            exam_ms: exam,
+        },
     )
     .unwrap();
     assert_eq!(v_guess.fsrs_rating, 1);
@@ -322,13 +324,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     let (_, p_master) = evaluate_and_schedule(
         &eng.conn,
         &fsrs,
-        None,
-        "FX-1-00",
-        &UserResponse::Mcq { idx: 1 },
-        ConfidenceLevel::Sure,
-        80_000,
-        now + 1000,
-        exam,
+        &AttemptRequest {
+            session_id: None,
+            item_id: "FX-1-00",
+            response: &UserResponse::Mcq { idx: 1 },
+            confidence: ConfidenceLevel::Sure,
+            elapsed_ms: 80_000,
+            now_ms: now + 1000,
+            exam_ms: exam,
+        },
     )
     .unwrap();
     eng.record_event(now + 1000, &p_master).unwrap();
@@ -337,13 +341,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     let (v_gap, p_gap) = evaluate_and_schedule(
         &eng.conn,
         &fsrs,
-        None,
-        "FX-2-00",
-        &UserResponse::Mcq { idx: 0 },
-        ConfidenceLevel::Sure,
-        90_000,
-        now + 2000,
-        exam,
+        &AttemptRequest {
+            session_id: None,
+            item_id: "FX-2-00",
+            response: &UserResponse::Mcq { idx: 0 },
+            confidence: ConfidenceLevel::Sure,
+            elapsed_ms: 90_000,
+            now_ms: now + 2000,
+            exam_ms: exam,
+        },
     )
     .unwrap();
     assert!(v_gap.false_mastery);
@@ -397,13 +403,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
         let (v, p) = evaluate_and_schedule(
             &eng.conn,
             &fsrs,
-            None,
-            &qid,
-            &UserResponse::Mcq { idx: 0 },
-            ConfidenceLevel::Fifty,
-            90_000,
-            now + 10_000 + i as i64 * 1000,
-            exam,
+            &AttemptRequest {
+                session_id: None,
+                item_id: &qid,
+                response: &UserResponse::Mcq { idx: 0 },
+                confidence: ConfidenceLevel::Fifty,
+                elapsed_ms: 90_000,
+                now_ms: now + 10_000 + i as i64 * 1000,
+                exam_ms: exam,
+            },
         )
         .unwrap();
         eng.record_event(now + 10_000 + i as i64 * 1000, &p)
@@ -437,13 +445,15 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     let (_, p_detox_done) = evaluate_and_schedule(
         &eng.conn,
         &fsrs,
-        None,
-        &first_detox_id,
-        &UserResponse::Nat { value: 4.0 },
-        ConfidenceLevel::Sure,
-        80_000,
-        now + 30_000,
-        exam,
+        &AttemptRequest {
+            session_id: None,
+            item_id: &first_detox_id,
+            response: &UserResponse::Nat { value: 4.0 },
+            confidence: ConfidenceLevel::Sure,
+            elapsed_ms: 80_000,
+            now_ms: now + 30_000,
+            exam_ms: exam,
+        },
     )
     .unwrap();
     eng.record_event(now + 30_000, &p_detox_done).unwrap();
@@ -573,13 +583,15 @@ fn sim_47_day_exam_countdown() {
             let (verdict, payload) = evaluate_and_schedule(
                 &eng.conn,
                 &fsrs,
-                Some(format!("day_{day:02}")),
-                &item.item_id,
-                &response,
-                conf,
-                elapsed_ms,
-                ts,
-                exam_ms,
+                &AttemptRequest {
+                    session_id: Some(format!("day_{day:02}")),
+                    item_id: &item.item_id,
+                    response: &response,
+                    confidence: conf,
+                    elapsed_ms,
+                    now_ms: ts,
+                    exam_ms,
+                },
             )
             .unwrap();
             assert!(verdict.next_interval_days.is_finite() && verdict.next_interval_days >= 0.5);

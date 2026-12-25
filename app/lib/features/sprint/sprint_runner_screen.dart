@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../render/ast_renderer.dart';
@@ -18,12 +18,48 @@ const _errorTags = [
   ('TIME_PRESSURE', 'Time'),
 ];
 
+class _SavedAttempt {
+  final int? mcqSelected;
+  final int msqMask;
+  final String natText;
+  final String confidence;
+  final Duration elapsed;
+  final rust_api.AttemptVerdictDto verdict;
+  final String? taggedError;
+  final bool showSolution;
+
+  const _SavedAttempt({
+    required this.mcqSelected,
+    required this.msqMask,
+    required this.natText,
+    required this.confidence,
+    required this.elapsed,
+    required this.verdict,
+    required this.taggedError,
+    required this.showSolution,
+  });
+
+  _SavedAttempt copyWith({String? taggedError, bool? showSolution}) =>
+      _SavedAttempt(
+        mcqSelected: mcqSelected,
+        msqMask: msqMask,
+        natText: natText,
+        confidence: confidence,
+        elapsed: elapsed,
+        verdict: verdict,
+        taggedError: taggedError ?? this.taggedError,
+        showSolution: showSolution ?? this.showSolution,
+      );
+}
+
 class SprintRunnerScreen extends ConsumerStatefulWidget {
   final List<String> questionIds;
+  final int initialIndex;
   final bool isActive;
   const SprintRunnerScreen({
     super.key,
     required this.questionIds,
+    this.initialIndex = 0,
     this.isActive = true,
   });
 
@@ -31,12 +67,15 @@ class SprintRunnerScreen extends ConsumerStatefulWidget {
   ConsumerState<SprintRunnerScreen> createState() => _SprintRunnerScreenState();
 }
 
-class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
+class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
+    with WidgetsBindingObserver {
   int _index = 0;
   int _loadSeq = 0;
   rust_api.QuestionDetailDto? _q;
   final Stopwatch _watch = Stopwatch();
+  Duration _frozenElapsed = Duration.zero;
   Timer? _tickTimer;
+  bool _appResumed = true;
   int? _mcqSelected;
   int _msqMask = 0;
   final TextEditingController _natCtrl = TextEditingController();
@@ -46,21 +85,50 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
   rust_api.AttemptVerdictDto? _verdict;
   String? _taggedError;
   String? _error;
+  final Map<String, _SavedAttempt> _savedAttempts = {};
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _index = _clampedInitialIndex();
     _loadCurrent();
+  }
+
+  int _clampedInitialIndex() {
+    if (widget.questionIds.isEmpty) return 0;
+    return widget.initialIndex.clamp(0, widget.questionIds.length - 1);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    if (resumed) {
+      _resumeTimer();
+    } else {
+      _stopTimer();
+    }
   }
 
   @override
   void didUpdateWidget(covariant SprintRunnerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     // AppShell mounts SprintRunnerScreen inside an IndexedStack, so launching
-    // a new daily sprint or topic drill updates questionIds in place.
-    if (!listEquals(oldWidget.questionIds, widget.questionIds)) {
-      _index = 0;
+    // a new daily sprint, queue item, or topic drill updates props in place.
+    final queueChanged = !listEquals(oldWidget.questionIds, widget.questionIds);
+    final indexChanged = oldWidget.initialIndex != widget.initialIndex;
+    if (queueChanged) {
+      _savedAttempts.clear();
+      _index = _clampedInitialIndex();
       _loadCurrent();
+    } else if (indexChanged) {
+      final target = _clampedInitialIndex();
+      if (target != _index) {
+        _index = target;
+        _loadCurrent();
+      }
     } else if (oldWidget.isActive != widget.isActive) {
       if (widget.isActive) {
         _resumeTimer();
@@ -72,10 +140,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _stopTimer();
     _natCtrl.dispose();
     super.dispose();
   }
+
+  bool _isReadOnly(rust_api.QuestionDetailDto q) =>
+      !q.gradeable || q.deprecated2027;
 
   void _startTickTimer() {
     _tickTimer?.cancel();
@@ -87,16 +159,20 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
   void _startTimer() {
     _stopTimer();
     _watch.reset();
-    if (widget.isActive) {
+    _frozenElapsed = Duration.zero;
+    if (widget.isActive && _appResumed) {
       _watch.start();
       _startTickTimer();
     }
   }
 
   void _resumeTimer() {
+    final q = _q;
     if (_tickTimer == null &&
         widget.isActive &&
-        _q != null &&
+        _appResumed &&
+        q != null &&
+        !_isReadOnly(q) &&
         _verdict == null &&
         !_submitting &&
         _error == null) {
@@ -111,7 +187,44 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
     _watch.stop();
   }
 
-  Future<void> _loadCurrent() async {
+  Duration get _displayElapsed =>
+      _verdict != null ? _frozenElapsed : _watch.elapsed;
+
+  String _formatDuration(Duration d) {
+    final mins = d.inMinutes.toString().padLeft(2, '0');
+    final secs = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  String _answerSourceLabel(String raw) => switch (raw) {
+    'OFFICIAL' => 'Official key',
+    'DERIVED' => 'Derived',
+    'DISCREPANCY' => 'Disputed',
+    'EXCLUDED' => 'Excluded',
+    _ => raw,
+  };
+
+  (String?, String?) _splitPromptAst(String astJson) {
+    try {
+      final decoded = jsonDecode(astJson);
+      if (decoded is! List) return (null, astJson);
+      final images = <dynamic>[];
+      final rest = <dynamic>[];
+      for (final block in decoded) {
+        if (block is Map<String, dynamic> && block['t'] == 'asset_image') {
+          images.add(block);
+        } else {
+          rest.add(block);
+        }
+      }
+      if (images.isEmpty) return (null, astJson);
+      return (jsonEncode(images), rest.isEmpty ? null : jsonEncode(rest));
+    } catch (_) {
+      return (null, astJson);
+    }
+  }
+
+  Future<void> _loadCurrent({bool forceFresh = false}) async {
     final seq = ++_loadSeq;
     _stopTimer();
     setState(() {
@@ -125,16 +238,40 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
       _msqMask = 0;
       _natCtrl.clear();
       _confidence = 'SURE';
+      _frozenElapsed = Duration.zero;
     });
     if (widget.questionIds.isEmpty) return;
     final targetId = widget.questionIds[_index];
+    if (forceFresh) {
+      _savedAttempts.remove(targetId);
+    }
     try {
       final q = await ref
           .read(bridgeProvider)
           .getQuestionDetail(questionId: targetId);
       if (!mounted || seq != _loadSeq) return;
-      setState(() => _q = q);
-      _startTimer();
+      final saved = _savedAttempts[q.id];
+      if (saved != null) {
+        _natCtrl.text = saved.natText;
+        setState(() {
+          _q = q;
+          _mcqSelected = saved.mcqSelected;
+          _msqMask = saved.msqMask;
+          _confidence = saved.confidence;
+          _frozenElapsed = saved.elapsed;
+          _verdict = saved.verdict;
+          _taggedError = saved.taggedError;
+          _showSolution = saved.showSolution;
+        });
+        return;
+      }
+      setState(() {
+        _q = q;
+        _showSolution = _isReadOnly(q);
+      });
+      if (!_isReadOnly(q)) {
+        _startTimer();
+      }
     } catch (e) {
       if (!mounted || seq != _loadSeq) return;
       setState(() => _error = '$e');
@@ -142,6 +279,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
   }
 
   bool _canSubmit(rust_api.QuestionDetailDto q) {
+    if (_isReadOnly(q)) return false;
     return switch (q.qType) {
       'MCQ' => _mcqSelected != null,
       'MSQ' => _msqMask != 0,
@@ -160,44 +298,60 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
 
   String? _buildResponseJson(String qType) {
     return switch (qType) {
-      'MCQ' => _mcqSelected == null
-          ? null
-          : jsonEncode({'mode': 'mcq', 'idx': _mcqSelected}),
+      'MCQ' =>
+        _mcqSelected == null
+            ? null
+            : jsonEncode({'mode': 'mcq', 'idx': _mcqSelected}),
       'MSQ' =>
         _msqMask == 0 ? null : jsonEncode({'mode': 'msq', 'mask': _msqMask}),
       'NAT' => () {
-          final v = _parseNat();
-          return v == null ? null : jsonEncode({'mode': 'nat', 'value': v});
-        }(),
+        final v = _parseNat();
+        return v == null ? null : jsonEncode({'mode': 'nat', 'value': v});
+      }(),
       _ => null,
     };
   }
 
   Future<void> _submit({bool skip = false}) async {
     final q = _q;
-    if (q == null || _verdict != null || _submitting) return;
-    final responseJson =
-        skip ? jsonEncode({'mode': 'skipped'}) : _buildResponseJson(q.qType);
+    if (q == null || _isReadOnly(q) || _verdict != null || _submitting) return;
+    final responseJson = skip
+        ? jsonEncode({'mode': 'skipped'})
+        : _buildResponseJson(q.qType);
     if (responseJson == null) {
       setState(() => _error = 'Enter or select an answer, or tap Skip.');
       return;
     }
     _stopTimer();
+    final elapsed = _watch.elapsed;
     setState(() {
       _submitting = true;
       _error = null;
     });
     final seq = _loadSeq;
     try {
-      final verdict = await ref.read(bridgeProvider).submitAttempt(
+      final verdict = await ref
+          .read(bridgeProvider)
+          .submitAttempt(
             itemId: q.id,
             responseJson: responseJson,
             confidenceStr: _confidence,
-            elapsedMs: BigInt.from(_watch.elapsedMilliseconds),
+            elapsedMs: BigInt.from(elapsed.inMilliseconds),
           );
       if (!mounted || seq != _loadSeq) return;
+      _savedAttempts[q.id] = _SavedAttempt(
+        mcqSelected: _mcqSelected,
+        msqMask: _msqMask,
+        natText: _natCtrl.text,
+        confidence: _confidence,
+        elapsed: elapsed,
+        verdict: verdict,
+        taggedError: null,
+        showSolution: false,
+      );
       setState(() {
         _verdict = verdict;
+        _frozenElapsed = elapsed;
         _submitting = false;
       });
       // Keep Today & Analytics fresh inside IndexedStack.
@@ -214,12 +368,17 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
 
   Future<void> _tagError(String tag) async {
     final verdict = _verdict;
-    if (verdict == null) return;
+    final q = _q;
+    if (verdict == null || q == null) return;
     try {
       await ref
           .read(bridgeProvider)
           .tagAttemptError(attemptId: verdict.attemptId, errorTag: tag);
       if (!mounted) return;
+      final prev = _savedAttempts[q.id];
+      if (prev != null) {
+        _savedAttempts[q.id] = prev.copyWith(taggedError: tag);
+      }
       setState(() {
         _taggedError = tag;
         _error = null;
@@ -229,6 +388,18 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
       if (!mounted) return;
       setState(() => _error = 'Failed to tag error: $e');
     }
+  }
+
+  void _toggleSolution() {
+    final next = !_showSolution;
+    final q = _q;
+    if (q != null) {
+      final prev = _savedAttempts[q.id];
+      if (prev != null) {
+        _savedAttempts[q.id] = prev.copyWith(showSolution: next);
+      }
+    }
+    setState(() => _showSolution = next);
   }
 
   void _next() {
@@ -245,9 +416,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
     }
   }
 
+  void _retryCurrent() {
+    _loadCurrent(forceFresh: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final bridge = ref.watch(bridgeProvider);
+    final assetCache = ref.watch(astAssetCacheProvider);
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
 
     if (widget.questionIds.isEmpty) {
@@ -272,6 +448,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
     }
 
     final q = _q;
+    final readOnly = q != null && _isReadOnly(q);
+    final elapsed = _displayElapsed;
+    final overTime =
+        q != null &&
+        !readOnly &&
+        _verdict == null &&
+        elapsed.inSeconds > q.expectedSecs;
+
     final questionPane = q == null
         ? Center(
             child: _error == null
@@ -297,24 +481,85 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                   child: Text(
                                     '${titles[q.topicId] ?? q.topicId} · ${q.qType}'
                                     '${q.marks != null ? ' · ${q.marks}m' : ''}',
-                                    style:
-                                        Theme.of(context).textTheme.titleMedium,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
                                   ),
                                 ),
-                                Chip(label: Text(q.answerSource)),
+                                Chip(
+                                  label: Text(
+                                    _answerSourceLabel(q.answerSource),
+                                  ),
+                                ),
                               ],
                             ),
                             Text(
-                              q.sourceLabel,
+                              '${q.sourceLabel}'
+                              '${q.negMarks < 0 ? ' · ${q.negMarks.toStringAsFixed(2)} neg' : ''}'
+                              ' · target ${_formatDuration(Duration(seconds: q.expectedSecs.toInt()))}',
                               style: Theme.of(context).textTheme.labelMedium,
                             ),
+                            if (readOnly) ...[
+                              const SizedBox(height: 10),
+                              Card(
+                                color: Colors.orange.withValues(alpha: 0.14),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.info_outline, size: 20),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          q.deprecated2027
+                                              ? 'Deprecated for GATE 2027 — read-only'
+                                              : 'No verified official key — read-only',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                             const Divider(height: 20),
-                            AstView(
-                              astJson: q.promptAst,
-                              assetLoader: (id) =>
-                                  bridge.getAssetBytes(assetId: id),
-                            ),
-                            if (_verdict == null) ...[
+                            () {
+                              final (imagesAst, textAst) = _splitPromptAst(
+                                q.promptAst,
+                              );
+                              if (imagesAst == null) {
+                                return AstView(
+                                  astJson: q.promptAst,
+                                  assetLoader: (id) =>
+                                      bridge.getAssetBytes(assetId: id),
+                                  assetCache: assetCache,
+                                );
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AstView(
+                                    astJson: imagesAst,
+                                    assetLoader: (id) =>
+                                        bridge.getAssetBytes(assetId: id),
+                                    assetCache: assetCache,
+                                  ),
+                                  if (textAst != null)
+                                    ExpansionTile(
+                                      tilePadding: EdgeInsets.zero,
+                                      title: const Text('Show question text'),
+                                      children: [
+                                        AstView(
+                                          astJson: textAst,
+                                          assetLoader: (id) =>
+                                              bridge.getAssetBytes(assetId: id),
+                                          assetCache: assetCache,
+                                        ),
+                                      ],
+                                    ),
+                                ],
+                              );
+                            }(),
+                            if (_verdict == null && !readOnly) ...[
                               const SizedBox(height: 12),
                               if (q.qType == 'MCQ')
                                 RadioGroup<int>(
@@ -349,9 +594,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                     onChanged: _submitting
                                         ? null
                                         : (_) => setState(() {
-                                              _msqMask ^= (1 << i);
-                                              _error = null;
-                                            }),
+                                            _msqMask ^= (1 << i);
+                                            _error = null;
+                                          }),
                                   ),
                               if (q.qType == 'NAT')
                                 TextField(
@@ -361,9 +606,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                       setState(() => _error = null),
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                    signed: true,
-                                  ),
+                                        decimal: true,
+                                        signed: true,
+                                      ),
                                   decoration: const InputDecoration(
                                     labelText: 'Numerical Answer (NAT)',
                                     border: OutlineInputBorder(),
@@ -376,27 +621,50 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                 color: _verdict!.isSkipped
                                     ? Colors.amber.withValues(alpha: 0.14)
                                     : _verdict!.isCorrect
-                                        ? Colors.green.withValues(alpha: 0.12)
-                                        : Colors.red.withValues(alpha: 0.12),
+                                    ? Colors.green.withValues(alpha: 0.12)
+                                    : Colors.red.withValues(alpha: 0.12),
                                 child: Padding(
                                   padding: const EdgeInsets.all(12),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        _verdict!.isSkipped
-                                            ? 'Skipped (0.0 marks)'
-                                            : _verdict!.isCorrect
-                                                ? 'Correct (+${_verdict!.scoreDelta.toStringAsFixed(2)}) · next in ${_verdict!.nextIntervalDays.toStringAsFixed(1)}d'
-                                                : 'Incorrect (${_verdict!.scoreDelta.toStringAsFixed(2)})'
-                                                    '${_verdict!.falseMastery ? ' · FALSE MASTERY' : ''}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _verdict!.isSkipped
+                                                  ? 'Skipped (0.0 marks)'
+                                                  : _verdict!.isCorrect
+                                                  ? 'Correct (+${_verdict!.scoreDelta.toStringAsFixed(2)}) · next in ${_verdict!.nextIntervalDays.toStringAsFixed(1)}d'
+                                                  : 'Incorrect (${_verdict!.scoreDelta.toStringAsFixed(2)})'
+                                                        '${_verdict!.falseMastery ? ' · FALSE MASTERY' : ''}',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            onPressed: _retryCurrent,
+                                            icon: const Icon(
+                                              Icons.refresh,
+                                              size: 16,
+                                            ),
+                                            label: const Text('Retry'),
+                                          ),
+                                        ],
                                       ),
                                       if (!_verdict!.isCorrect) ...[
-                                        const SizedBox(height: 8),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          _verdict!.isSkipped
+                                              ? 'Why did you skip?'
+                                              : 'Tag mistake:',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.labelMedium,
+                                        ),
+                                        const SizedBox(height: 6),
                                         Wrap(
                                           spacing: 6,
                                           runSpacing: 6,
@@ -416,19 +684,20 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                   ),
                                 ),
                               ),
+                            ],
+                            if (_verdict != null || readOnly) ...[
                               const SizedBox(height: 12),
                               Row(
                                 children: [
                                   Text(
                                     'Solution',
-                                    style:
-                                        Theme.of(context).textTheme.titleMedium,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
                                   ),
                                   const Spacer(),
                                   TextButton(
-                                    onPressed: () => setState(
-                                      () => _showSolution = !_showSolution,
-                                    ),
+                                    onPressed: _toggleSolution,
                                     child: Text(
                                       _showSolution ? 'Hide' : 'Show solution',
                                     ),
@@ -440,6 +709,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                                   astJson: q.solutionAst,
                                   assetLoader: (id) =>
                                       bridge.getAssetBytes(assetId: id),
+                                  assetCache: assetCache,
                                 ),
                             ],
                             if (_error != null)
@@ -465,7 +735,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_verdict == null)
+                      if (_verdict == null && !readOnly)
                         SegmentedButton<String>(
                           segments: const [
                             ButtonSegment(value: 'SURE', label: Text('Sure')),
@@ -485,7 +755,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                             icon: const Icon(Icons.chevron_left),
                           ),
                           const Spacer(),
-                          if (_verdict == null) ...[
+                          if (_verdict == null && !readOnly) ...[
                             OutlinedButton(
                               onPressed: _submitting
                                   ? null
@@ -504,8 +774,8 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
                               onPressed: _index + 1 < widget.questionIds.length
                                   ? _next
                                   : () => ref
-                                      .read(tabIndexProvider.notifier)
-                                      .set(0),
+                                        .read(tabIndexProvider.notifier)
+                                        .set(0),
                               icon: Icon(
                                 _index + 1 < widget.questionIds.length
                                     ? Icons.arrow_forward
@@ -534,8 +804,13 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Center(
               child: Text(
-                '${_watch.elapsed.inMinutes.toString().padLeft(2, '0')}:'
-                '${(_watch.elapsed.inSeconds % 60).toString().padLeft(2, '0')}',
+                _formatDuration(elapsed),
+                style: overTime
+                    ? TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontWeight: FontWeight.bold,
+                      )
+                    : null,
               ),
             ),
           ),
