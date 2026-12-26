@@ -181,6 +181,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   bool _ready = false;
   bool _showOnboarding = false;
   String? _error;
+  ProviderContainer? _container;
 
   @override
   void initState() {
@@ -188,8 +189,15 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
     _bootstrap();
   }
 
+  @override
+  void dispose() {
+    _container?.dispose();
+    super.dispose();
+  }
+
   Future<void> _bootstrap() async {
     try {
+      if (mounted) setState(() => _error = null);
       await RustLib.init();
 
       final supportDir = await getApplicationSupportDirectory();
@@ -223,8 +231,39 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
           userPrefs.any(
             (p) => p.key == 'onboarding_done' && p.valJson == 'true',
           );
-      if (!mounted) return;
+      final map = <String, String>{
+        for (final row in userPrefs) row.key: row.valJson,
+      };
+      final restoredContainer = ProviderContainer(
+        overrides: [
+          if (int.tryParse(map['budget_mins'] ?? '') case final int budget?)
+            budgetMinsProvider.overrideWith(() => IntSettingNotifier(budget)),
+          themeModeProvider.overrideWith(
+            () => ThemeModeNotifier(switch (map['theme_mode']) {
+              'light' => ThemeMode.light,
+              'dark' => ThemeMode.dark,
+              'system' => ThemeMode.system,
+              _ => ThemeMode.system,
+            }),
+          ),
+          showStopwatchProvider.overrideWith(
+            () => BoolSettingNotifier(map['show_stopwatch'] != 'false'),
+          ),
+          hapticsEnabledProvider.overrideWith(
+            () => BoolSettingNotifier(map['haptics_enabled'] != 'false'),
+          ),
+          soundEnabledProvider.overrideWith(
+            () => BoolSettingNotifier(map['sound_enabled'] == 'true'),
+          ),
+        ],
+      );
+      if (!mounted) {
+        restoredContainer.dispose();
+        return;
+      }
+      _container?.dispose();
       setState(() {
+        _container = restoredContainer;
         _showOnboarding = !onboardingDone;
         _ready = true;
       });
@@ -237,12 +276,14 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   @override
   Widget build(BuildContext context) {
     if (_ready) {
-      return ProviderScope(
-        child: GraterApp(
-          showOnboarding: _showOnboarding,
-          onOnboardingFinished: () => setState(() => _showOnboarding = false),
-        ),
+      final container = _container;
+      final app = GraterApp(
+        showOnboarding: _showOnboarding,
+        onOnboardingFinished: () => setState(() => _showOnboarding = false),
       );
+      return container == null
+          ? ProviderScope(child: app)
+          : UncontrolledProviderScope(container: container, child: app);
     }
     if (_error != null) {
       return StartupErrorScreen(error: _error!, onRetry: _bootstrap);

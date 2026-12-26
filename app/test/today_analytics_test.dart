@@ -84,7 +84,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('90m'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back to Today'));
+      await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(bridge.lastBudgetMins, 90);
 

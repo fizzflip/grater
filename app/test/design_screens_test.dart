@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
@@ -372,6 +373,119 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cache Q1'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Restored user prefs apply budget, theme and stopwatch toggle', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        budgetMinsProvider.overrideWith(() => IntSettingNotifier(90)),
+        themeModeProvider.overrideWith(() => ThemeModeNotifier(ThemeMode.dark)),
+        showStopwatchProvider.overrideWith(() => BoolSettingNotifier(false)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
+    );
+    await tester.pumpAndSettle();
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.dark);
+    expect(container.read(budgetMinsProvider), 90);
+    expect(find.text('00:00'), findsNothing);
+  });
+
+  testWidgets('Sprint stopwatch obeys toggle and emits haptic/sound cues', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final taps = <String>[];
+    Haptics.overrideTap = () async => taps.add('haptic');
+    Sounds.overridePlay = (name) async => taps.add('sound:$name');
+    addTearDown(() {
+      Haptics.overrideTap = null;
+      Sounds.overridePlay = null;
+    });
+
+    final q = rust_api.QuestionDetailDto(
+      id: 'Q1',
+      topicId: 'coa.cache_mem',
+      qType: 'MCQ',
+      marks: 2,
+      negMarks: -0.6667,
+      expectedSecs: 165,
+      sourceLabel: 'GATE Q1',
+      year: 2026,
+      answerSource: 'OFFICIAL',
+      gradeable: true,
+      deprecated2027: false,
+      promptAst: '[{"t":"paragraph","inlines":[{"t":"text","v":"Cache Q1"}]}]',
+      solutionAst: '[]',
+    );
+    final bridge = FakeGraterBridge(questions: {'Q1': q});
+    final container = ProviderContainer(
+      overrides: [
+        bridgeProvider.overrideWithValue(bridge),
+        soundEnabledProvider.overrideWith(() => BoolSettingNotifier(true)),
+        showStopwatchProvider.overrideWith(() => BoolSettingNotifier(false)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsNothing);
+    await tester.tap(find.text('Option A'));
+    await tester.pumpAndSettle();
+    expect(taps, contains('haptic'));
+    expect(taps, contains('sound:tap'));
+    await tester.tap(find.text('Submit'));
+    await tester.pumpAndSettle();
+    expect(taps, contains('sound:success'));
+  });
+
+  testWidgets('FocusSubjects waits for async prefs before enabling Save', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final bridge = FakeGraterBridge();
+    final container = ProviderContainer(
+      overrides: [
+        bridgeProvider.overrideWithValue(bridge),
+        userPrefsProvider.overrideWith((ref) async {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          return {'focus_subjects': '["coa","algo"]'};
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: FocusSubjectsScreen()),
+      ),
+    );
+    await tester.pump();
+    final saveBtn = find.widgetWithText(FilledButton, 'Save subjects');
+    expect(tester.widget<FilledButton>(saveBtn).onPressed, isNull);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(saveBtn).onPressed, isNotNull);
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+    expect(
+      jsonDecode(bridge.userPrefs['focus_subjects']!) as List<dynamic>,
+      containsAll(['coa', 'algo']),
+    );
   });
 }
 

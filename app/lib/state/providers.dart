@@ -254,7 +254,7 @@ class StringSettingNotifier extends Notifier<String?> {
 
 class BoolSettingNotifier extends Notifier<bool> {
   final bool initial;
-  BoolSettingNotifier(this.initial);
+  BoolSettingNotifier([this.initial = false]);
 
   @override
   bool build() => initial;
@@ -277,25 +277,13 @@ final soundEnabledProvider = NotifierProvider<BoolSettingNotifier, bool>(
 );
 
 class ThemeModeNotifier extends Notifier<ThemeMode> {
+  final ThemeMode initial;
+  ThemeModeNotifier([this.initial = ThemeMode.system]);
   @override
-  ThemeMode build() => ThemeMode.system;
+  ThemeMode build() => initial;
   void set(ThemeMode mode) => state = mode;
 }
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,
 );
-
-/// In-session sprint verdict records used by Sprint Summary.
-class SprintSessionNotifier extends Notifier<List<rust_api.AttemptVerdictDto>> {
-  @override
-  List<rust_api.AttemptVerdictDto> build() => const [];
-
-  void add(rust_api.AttemptVerdictDto verdict) => state = [...state, verdict];
-  void clear() => state = const [];
-}
-
-final sprintVerdictsProvider =
-    NotifierProvider<SprintSessionNotifier, List<rust_api.AttemptVerdictDto>>(
-      SprintSessionNotifier.new,
-    );

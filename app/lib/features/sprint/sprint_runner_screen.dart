@@ -304,6 +304,11 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     }
   }
 
+  void _cueTap() => FeedbackCue.tap(
+    haptics: ref.read(hapticsEnabledProvider),
+    sound: ref.read(soundEnabledProvider),
+  );
+
   String _optionLabel(rust_api.QuestionDetailDto q, int i) {
     final raw = q.optionsJson;
     if (raw != null && raw.isNotEmpty) {
@@ -402,6 +407,10 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         _frozenElapsed = elapsed;
         _submitting = false;
       });
+      FeedbackCue.success(
+        haptics: ref.read(hapticsEnabledProvider),
+        sound: ref.read(soundEnabledProvider),
+      );
       // Keep Today & Analytics fresh inside IndexedStack.
       ref.invalidate(diagnosticsProvider);
       ref.invalidate(dailyPlanProvider);
@@ -640,6 +649,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                                 _mcqSelected = v;
                                                 _error = null;
                                               });
+                                              _cueTap();
                                             },
                                             child: Column(
                                               children: [
@@ -661,10 +671,13 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                               title: Text(_optionLabel(q, i)),
                                               onChanged: _submitting
                                                   ? null
-                                                  : (_) => setState(() {
-                                                      _msqMask ^= (1 << i);
-                                                      _error = null;
-                                                    }),
+                                                  : (_) {
+                                                      setState(() {
+                                                        _msqMask ^= (1 << i);
+                                                        _error = null;
+                                                      });
+                                                      _cueTap();
+                                                    },
                                             ),
                                       ],
                                     );
@@ -991,7 +1004,10 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                     : null,
                                 onPressed: _submitting
                                     ? null
-                                    : () => _submit(confidence: code),
+                                    : () {
+                                        _cueTap();
+                                        _submit(confidence: code);
+                                      },
                               ),
                           ],
                         ),
@@ -1048,17 +1064,18 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       appBar: AppBar(
         title: Text('Sprint (${_index + 1}/${widget.questionIds.length})'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: GraterTokens.sm),
-            child: Center(
-              child: Text(
-                _formatDuration(elapsed),
-                style: overTime
-                    ? GraterTokens.captionMono.copyWith(color: cs.error)
-                    : GraterTokens.captionMono,
+          if (ref.watch(showStopwatchProvider))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: GraterTokens.sm),
+              child: Center(
+                child: Text(
+                  _formatDuration(elapsed),
+                  style: overTime
+                      ? GraterTokens.captionMono.copyWith(color: cs.error)
+                      : GraterTokens.captionMono,
+                ),
               ),
             ),
-          ),
           IconButton(
             tooltip: 'Sprint questions',
             icon: PhosphorIcon(PhosphorIconsFill.listChecks, size: 20),
@@ -1220,10 +1237,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           verdict: a.verdict,
         ),
     ];
-    ref.read(sprintVerdictsProvider.notifier).clear();
-    for (final v in verdicts) {
-      ref.read(sprintVerdictsProvider.notifier).add(v);
-    }
     final elapsed = _savedAttempts.values.fold<int>(
       0,
       (sum, a) => sum + a.elapsed.inMilliseconds,
@@ -1272,7 +1285,18 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                         assetLoader: (id) =>
                             bridgeRef.getAssetBytes(assetId: id),
                         assetCache: ref.read(astAssetCacheProvider),
-                        onTag: _tagError,
+                        onTag: (tag) async {
+                          await bridgeRef.tagAttemptError(
+                            attemptId: first.verdict.attemptId,
+                            errorTag: tag,
+                          );
+                          final prev = _savedAttempts[first.itemId];
+                          if (prev != null) {
+                            _savedAttempts[first.itemId] = prev.copyWith(
+                              taggedError: tag,
+                            );
+                          }
+                        },
                       ),
                     ),
                   );

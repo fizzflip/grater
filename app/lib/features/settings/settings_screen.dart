@@ -128,7 +128,7 @@ class SettingsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Back to Today',
+          tooltip: 'Back',
           icon: PhosphorIcon(PhosphorIconsFill.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
@@ -384,20 +384,34 @@ class FocusSubjectsScreen extends ConsumerStatefulWidget {
 }
 
 class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
-  late final Set<String> _selected;
+  Set<String> _selected = <String>{};
+  bool _loaded = false;
+
+  Future<void> _loadSubjects() async {
+    final async = ref.read(userPrefsProvider);
+    final map = async.hasValue
+        ? async.value!
+        : await ref.read(userPrefsProvider.future);
+    final raw = map['focus_subjects'];
+    final selected = <String>{};
+    if (raw != null) {
+      try {
+        for (final s in jsonDecode(raw) as List<dynamic>) {
+          selected.add(s.toString());
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _selected = selected;
+      _loaded = true;
+    });
+  }
 
   @override
   void initState() {
     super.initState();
-    final raw = ref.read(userPrefsProvider).value?['focus_subjects'];
-    _selected = <String>{};
-    if (raw != null) {
-      try {
-        for (final s in jsonDecode(raw) as List<dynamic>) {
-          _selected.add(s.toString());
-        }
-      } catch (_) {}
-    }
+    _loadSubjects();
   }
 
   @override
@@ -468,16 +482,18 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
               ),
             const SizedBox(height: GraterTokens.lg),
             FilledButton(
-              onPressed: () async {
-                await ref
-                    .read(bridgeProvider)
-                    .setUserPref(
-                      key: 'focus_subjects',
-                      valJson: jsonEncode(_selected.toList()..sort()),
-                    );
-                ref.invalidate(userPrefsProvider);
-                if (context.mounted) Navigator.pop(context);
-              },
+              onPressed: !_loaded
+                  ? null
+                  : () async {
+                      await ref
+                          .read(bridgeProvider)
+                          .setUserPref(
+                            key: 'focus_subjects',
+                            valJson: jsonEncode(_selected.toList()..sort()),
+                          );
+                      ref.invalidate(userPrefsProvider);
+                      if (context.mounted) Navigator.pop(context);
+                    },
               child: const Text('Save subjects'),
             ),
             const SizedBox(height: GraterTokens.section),

@@ -24,20 +24,27 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
   final Set<String> _subjects = {'coa', 'os'};
 
   Future<void> _finish({bool savePrefs = true}) async {
+    // Keep choices already made before Skip; Skip only omits focus subjects.
+    if (_examDate != null) {
+      await ref.read(bridgeProvider).setExamDate(examDateIso: _examDate!);
+    }
+    await ref
+        .read(bridgeProvider)
+        .setUserPref(
+          key: 'budget_mins',
+          valJson: '${ref.read(budgetMinsProvider)}',
+        );
     if (savePrefs) {
-      if (_examDate != null) {
-        await ref.read(bridgeProvider).setExamDate(examDateIso: _examDate!);
-      }
       await ref
           .read(bridgeProvider)
           .setUserPref(
             key: 'focus_subjects',
             valJson: jsonEncode(_subjects.toList()..sort()),
           );
-      ref.invalidate(examDateProvider);
-      ref.invalidate(userPrefsProvider);
-      ref.invalidate(dailyPlanProvider);
     }
+    ref.invalidate(examDateProvider);
+    ref.invalidate(userPrefsProvider);
+    ref.invalidate(dailyPlanProvider);
     await ref
         .read(bridgeProvider)
         .setUserPref(key: 'onboarding_done', valJson: 'true');
