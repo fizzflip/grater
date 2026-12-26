@@ -217,7 +217,12 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
         examDateIso: '',
       );
 
-      final onboardingDone = prefs.getBool('onboarding_done') ?? false;
+      final userPrefs = await rust_api.getUserPrefs();
+      final onboardingDone =
+          (prefs.getBool('onboarding_done') ?? false) ||
+          userPrefs.any(
+            (p) => p.key == 'onboarding_done' && p.valJson == 'true',
+          );
       if (!mounted) return;
       setState(() {
         _showOnboarding = !onboardingDone;
@@ -232,10 +237,15 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   @override
   Widget build(BuildContext context) {
     if (_ready) {
-      return ProviderScope(child: GraterApp(showOnboarding: _showOnboarding));
+      return ProviderScope(
+        child: GraterApp(
+          showOnboarding: _showOnboarding,
+          onOnboardingFinished: () => setState(() => _showOnboarding = false),
+        ),
+      );
     }
     if (_error != null) {
-      return StartupErrorScreen(error: _error!);
+      return StartupErrorScreen(error: _error!, onRetry: _bootstrap);
     }
     return MaterialApp(
       title: 'grater · Starting',
@@ -354,7 +364,12 @@ class StartupErrorScreen extends StatelessWidget {
 
 class GraterApp extends ConsumerWidget {
   final bool showOnboarding;
-  const GraterApp({super.key, this.showOnboarding = false});
+  final VoidCallback? onOnboardingFinished;
+  const GraterApp({
+    super.key,
+    this.showOnboarding = false,
+    this.onOnboardingFinished,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -365,7 +380,9 @@ class GraterApp extends ConsumerWidget {
       theme: graterTheme(Brightness.light),
       darkTheme: graterTheme(Brightness.dark),
       themeMode: themeMode,
-      home: showOnboarding ? const OnboardingFlow() : const AppShell(),
+      home: showOnboarding
+          ? OnboardingFlow(onFinished: onOnboardingFinished)
+          : const AppShell(),
     );
   }
 }

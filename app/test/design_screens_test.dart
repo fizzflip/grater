@@ -7,6 +7,7 @@ import 'package:grater/features/sprint/sprint_runner_screen.dart';
 import 'package:grater/render/ast_renderer.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
 import 'package:grater/features/settings/settings_screen.dart';
+import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
@@ -31,7 +32,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(home: OnboardingFlow()),
+        child: MaterialApp(home: _OnboardingHost(bridge: bridge)),
       ),
     );
     await tester.pumpAndSettle();
@@ -52,7 +53,7 @@ void main() {
     await tester.tap(find.text('Start revising'));
     await tester.pumpAndSettle();
     expect(bridge.userPrefs.containsKey('focus_subjects'), isTrue);
-    // expect(tester.takeException(), isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Onboarding Skip completes without saving exam date', (
@@ -66,14 +67,15 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(home: OnboardingFlow()),
+        child: MaterialApp(home: _OnboardingHost(bridge: bridge)),
       ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
     expect(bridge.examDate, isNull);
-    // expect(tester.takeException(), isNull);
+    expect(find.byType(AppShell), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -113,7 +115,7 @@ void main() {
       await tester.scrollUntilVisible(find.text('Export JSON'), 300);
       await tester.tap(find.text('Export JSON'));
       await tester.pumpAndSettle();
-      // expect(tester.takeException(), isNull);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -222,7 +224,7 @@ void main() {
       find.textContaining('8 right · 2 skipped · 2 wrong'),
       findsOneWidget,
     );
-    // expect(tester.takeException(), isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Design tokens use Manrope and Indigo in both themes', (
@@ -371,4 +373,26 @@ void main() {
     expect(find.text('Cache Q1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _OnboardingHost extends StatefulWidget {
+  final GraterBridge bridge;
+  const _OnboardingHost({required this.bridge});
+
+  @override
+  State<_OnboardingHost> createState() => _OnboardingHostState();
+}
+
+class _OnboardingHostState extends State<_OnboardingHost> {
+  bool _done = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return ProviderScope(
+      overrides: [bridgeProvider.overrideWithValue(widget.bridge)],
+      child: _done
+          ? const AppShell()
+          : OnboardingFlow(onFinished: () => setState(() => _done = true)),
+    );
+  }
 }

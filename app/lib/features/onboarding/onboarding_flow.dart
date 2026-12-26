@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
@@ -12,7 +11,8 @@ import '../../widgets/grater_widgets.dart';
 /// 3-step first-run flow copied from the Stitch design:
 /// Welcome → Schedule (exam date + daily budget) → Focus Topics → Today.
 class OnboardingFlow extends ConsumerStatefulWidget {
-  const OnboardingFlow({super.key});
+  final VoidCallback? onFinished;
+  const OnboardingFlow({super.key, this.onFinished});
 
   @override
   ConsumerState<OnboardingFlow> createState() => _OnboardingFlowState();
@@ -38,10 +38,17 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
       ref.invalidate(userPrefsProvider);
       ref.invalidate(dailyPlanProvider);
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('onboarding_done', true);
+    await ref
+        .read(bridgeProvider)
+        .setUserPref(key: 'onboarding_done', valJson: 'true');
     if (!mounted) return;
     ref.read(tabIndexProvider.notifier).set(0);
+    final done = widget.onFinished;
+    if (done != null) {
+      done();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _pickExamDate() async {
@@ -247,16 +254,30 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                   style: tt.bodyMedium,
                 ),
                 const SizedBox(height: GraterTokens.lg),
-                Text(
-                  'GATE CS subjects · ${_subjects.length} selected',
-                  style: tt.titleSmall,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'GATE CS subjects',
+                      style: tt.labelMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Text(
+                      '${_subjects.length} selected',
+                      style: GraterTokens.captionMono.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: GraterTokens.sm),
-                Wrap(
-                  spacing: GraterTokens.sm,
-                  runSpacing: GraterTokens.sm,
-                  children: [
-                    for (final s in const [
+                LayoutBuilder(
+                  builder: (ctx, box) {
+                    final columns = box.maxWidth >= 640 ? 2 : 1;
+                    final gap = GraterTokens.sm;
+                    final cell = (box.maxWidth - gap * (columns - 1)) / columns;
+                    const subjects = [
                       ('coa', 'COA', 'Cache, pipelining, ISA'),
                       ('os', 'Operating Systems', 'Sync, deadlocks, paging'),
                       ('algo', 'Algorithms', 'DP, graphs, recurrences'),
@@ -265,32 +286,30 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                       ('toc', 'TOC & Compilers', 'DFA, decidability, parsing'),
                       ('ds', 'Data Structures', 'Trees, heaps, hashing'),
                       ('em', 'Discrete Math', 'Logic, combinatorics, groups'),
-                    ])
-                      InputChip(
-                        label: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              s.$2,
-                              style: Theme.of(context).textTheme.titleSmall,
+                    ];
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (final sub in subjects)
+                          SizedBox(
+                            width: cell,
+                            child: _SubjectCard(
+                              selected: _subjects.contains(sub.$1),
+                              title: sub.$2,
+                              subtitle: sub.$3,
+                              onTap: () => setState(() {
+                                if (_subjects.contains(sub.$1)) {
+                                  _subjects.remove(sub.$1);
+                                } else {
+                                  _subjects.add(sub.$1);
+                                }
+                              }),
                             ),
-                            Text(
-                              s.$3,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                        selected: _subjects.contains(s.$1),
-                        onSelected: (v) => setState(() {
-                          if (v) {
-                            _subjects.add(s.$1);
-                          } else {
-                            _subjects.remove(s.$1);
-                          }
-                        }),
-                      ),
-                  ],
+                          ),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: GraterTokens.xl),
                 Wrap(
@@ -309,6 +328,86 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SubjectCard extends StatelessWidget {
+  final bool selected;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _SubjectCard({
+    required this.selected,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+          child: Container(
+            padding: const EdgeInsets.all(GraterTokens.md),
+            decoration: BoxDecoration(
+              color: selected ? cs.secondaryContainer : cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+              border: Border.all(
+                color: selected ? cs.primary : cs.outlineVariant,
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: tt.titleSmall?.copyWith(
+                          color: selected
+                              ? cs.onSecondaryContainer
+                              : cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(
+                        subtitle,
+                        style: tt.bodySmall?.copyWith(
+                          color: selected
+                              ? cs.onSecondaryContainer.withValues(alpha: 0.8)
+                              : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (selected) ...[
+                  const SizedBox(width: GraterTokens.sm),
+                  PhosphorIcon(
+                    PhosphorIconsFill.checkCircle,
+                    size: 20,
+                    color: cs.onSecondaryContainer,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
