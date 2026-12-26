@@ -7,7 +7,7 @@ import '../bridge/api.dart' as rust_api;
 import '../theme/grater_theme.dart';
 import '../widgets/grater_widgets.dart';
 
-typedef AstAssetLoader = Future<(String, Uint8List)> Function(String assetId);
+typedef AstAssetLoader = Future<Uint8List> Function(String assetId);
 
 /// Decodes a JSON-encoded list of AST block maps, returning `null` if invalid.
 List<Map<String, dynamic>>? decodeAstBlocks(String astJson) {
@@ -104,7 +104,7 @@ class AstView extends StatelessWidget {
   Widget build(BuildContext context) {
     final blocks = predecodedBlocks ?? decodeAstBlocks(astJson);
     if (blocks == null) {
-      return SelectableText(
+      return Text(
         astJson,
         style: const TextStyle(
           fontFamily: GraterTokens.fontMono,
@@ -115,19 +115,21 @@ class AstView extends StatelessWidget {
     final style =
         baseStyle ??
         Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final raw in blocks)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _buildBlock(
-              context,
-              raw,
-              style ?? const TextStyle(height: 1.55),
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final raw in blocks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _buildBlock(
+                context,
+                raw,
+                style ?? const TextStyle(height: 1.55),
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -161,7 +163,7 @@ class AstView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SelectableText(
+            child: Text(
               b['tex']?.toString() ?? '',
               style: style.copyWith(fontFamily: GraterTokens.fontMono),
             ),
@@ -179,7 +181,7 @@ class AstView extends StatelessWidget {
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SelectableText(
+            child: Text(
               (b['code']?.toString() ?? '').trimRight(),
               style: const TextStyle(
                 fontFamily: GraterTokens.fontMono,
@@ -378,7 +380,7 @@ class AstView extends StatelessWidget {
   }
 }
 
-Future<(String, Uint8List)> _defaultAssetLoader(String assetId) =>
+Future<Uint8List> _defaultAssetLoader(String assetId) =>
     rust_api.getAssetBytes(assetId: assetId);
 
 /// Maximum number of decoded image asset futures retained in memory.
@@ -390,7 +392,7 @@ const int kAstAssetCacheMaxBytes = 24 * 1024 * 1024;
 final Object _defaultCacheScope = Object();
 
 class _CachedAssetEntry {
-  final Future<(String, Uint8List)> future;
+  final Future<Uint8List> future;
   int bytes = 0;
   _CachedAssetEntry(this.future);
 }
@@ -412,7 +414,7 @@ class AstAssetCache {
   int get length => _entries.length;
   int get totalBytes => _totalBytes;
 
-  Future<(String, Uint8List)> load(
+  Future<Uint8List> load(
     String assetId,
     AstAssetLoader loader, {
     Object? scope,
@@ -429,16 +431,16 @@ class AstAssetCache {
     }
     late final _CachedAssetEntry entry;
     final future = loader(assetId)
-        .then((value) {
+        .then((bytes) {
           if (identical(_entries[key], entry)) {
-            final len = value.$2.lengthInBytes;
+            final len = bytes.lengthInBytes;
             entry.bytes = len;
             _totalBytes += len;
             while (_totalBytes > maxBytes && _entries.length > 1) {
               _evictOldest(preserveKey: key);
             }
           }
-          return value;
+          return bytes;
         })
         .catchError((Object err, StackTrace st) {
           // Evict failed loads so transient errors can retry on next render.
@@ -478,7 +480,7 @@ void clearAstAssetCache() => _defaultAssetCache.clear();
 @visibleForTesting
 int get astAssetCacheLength => _defaultAssetCache.length;
 
-class _CompressedAssetImage extends StatelessWidget {
+class _CompressedAssetImage extends StatefulWidget {
   final String assetId;
   final String alt;
   final AstAssetLoader loader;
@@ -493,17 +495,50 @@ class _CompressedAssetImage extends StatelessWidget {
   });
 
   @override
+  State<_CompressedAssetImage> createState() => _CompressedAssetImageState();
+}
+
+class _CompressedAssetImageState extends State<_CompressedAssetImage> {
+  Future<Uint8List>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompressedAssetImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.assetId != widget.assetId ||
+        oldWidget.cache != widget.cache ||
+        oldWidget.cacheScope != widget.cacheScope) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    _future = widget.assetId.isEmpty
+        ? null
+        : widget.cache.load(
+            widget.assetId,
+            widget.loader,
+            scope: widget.cacheScope,
+          );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (assetId.isEmpty) return const SizedBox.shrink();
-    final future = cache.load(assetId, loader, scope: cacheScope);
-    return FutureBuilder<(String, Uint8List)>(
+    final future = _future;
+    if (future == null) return const SizedBox.shrink();
+    return FutureBuilder<Uint8List>(
       future: future,
       builder: (ctx, snap) {
         if (snap.hasError) {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(
-              '[image unavailable: $alt]',
+              '[image unavailable: ${widget.alt}]',
               style: TextStyle(
                 fontSize: 12,
                 color: Theme.of(ctx).colorScheme.error,
@@ -517,25 +552,36 @@ class _CompressedAssetImage extends StatelessWidget {
             child: Center(child: CircularProgressIndicator()),
           );
         }
-        final (_, bytes) = snap.data!;
+        final bytes = snap.data!;
+        final dpr = MediaQuery.devicePixelRatioOf(ctx);
         // White rounded framing keeps dark-mode diagrams readable without
-        // inverting colored lines or plots.
-        return CropPaperFrame(
-          child: Image.memory(
-            bytes,
-            semanticLabel: alt,
-            fit: BoxFit.scaleDown,
-            errorBuilder: (ctx, _, _) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                '[image unavailable: $alt]',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(ctx).colorScheme.error,
+        // inverting colored lines or plots; cacheWidth bounds RGBA bitmap RAM.
+        return LayoutBuilder(
+          builder: (_, constraints) {
+            final maxLogical = constraints.maxWidth.isFinite
+                ? constraints.maxWidth.clamp(1.0, GraterTokens.sprintMaxWidth)
+                : GraterTokens.sprintMaxWidth;
+            final cacheWidth = (maxLogical * dpr).round().clamp(1, 2048);
+            return CropPaperFrame(
+              child: Image.memory(
+                bytes,
+                semanticLabel: widget.alt,
+                fit: BoxFit.scaleDown,
+                gaplessPlayback: true,
+                cacheWidth: cacheWidth,
+                errorBuilder: (errCtx, _, _) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    '[image unavailable: ${widget.alt}]',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(errCtx).colorScheme.error,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );

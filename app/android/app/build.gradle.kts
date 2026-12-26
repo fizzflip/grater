@@ -38,6 +38,12 @@ android {
         }
     }
 
+    androidResources {
+        // Keep assets.bin uncompressed so Rust reads WebP crops via zero-copy pread from the APK.
+        noCompress += listOf("bin")
+        localeFilters += listOf("en")
+    }
+
     packaging {
         jniLibs {
             // Transitive plugin libs (jni, androidx.datastore) ignore ndk.abiFilters
@@ -47,6 +53,11 @@ android {
                 "lib/armeabi-v7a/**",
                 "lib/x86/**",
                 "lib/x86_64/**",
+            )
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/androidx/**/LICENSE.txt",
             )
         }
     }

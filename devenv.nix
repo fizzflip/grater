@@ -23,6 +23,7 @@
     pkgs.lefthook
     pkgs.ruff
     pkgs.shellcheck
+    pkgs.imagemagick
     pkgs.python3Packages.pyyaml
   ];
 
@@ -32,6 +33,7 @@
     export SCCACHE_CACHE_SIZE="10G"
     export SCCACHE_BASEDIRS="$PWD"
     export RUSTC_WRAPPER="sccache"
+    export CARGO_INCREMENTAL="0"
     # Keep temp files in-project: avoids stale /tmp/nix-shell-* TMPDIR baked into
     # devenv's cached shell when entering via nix-shell.
     export TMPDIR="$PWD/target/test-tmp"

@@ -431,7 +431,7 @@ void main() {
     'collapsible OCR transcript hides text beneath crop until expanded',
     (tester) async {
       final bridge = FakeGraterBridge(
-        assets: {'img1': ('image/png', kTestPngBytes)},
+        assets: {'img1': kTestPngBytes},
         questions: {
           'Q1': const rust_api.QuestionDetailDto(
             id: 'Q1',

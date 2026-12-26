@@ -6,6 +6,7 @@
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 pub use gate_domain::DetoxPrescription;
 use gate_domain::{DETOX_METRICS_SQL, MS_PER_DAY_MS, ROI_SCORE_SQL, classify_detox};
@@ -52,6 +53,8 @@ pub struct DiagnosticDashboard {
     pub top_roi: Vec<RoiRow>,
     pub recommended_detox: DetoxPrescription,
     pub detox_reason: String,
+    pub mistakes_count: u32,
+    pub sprints_count: u32,
 }
 
 fn to_u32(col: usize, v: i64) -> rusqlite::Result<u32> {
@@ -62,7 +65,7 @@ fn to_u32(col: usize, v: i64) -> rusqlite::Result<u32> {
 
 /// Negative-marking bleed per topic over a rolling window.
 pub fn query_bleed(conn: &Connection, since_ms: i64) -> Result<Vec<BleedRow>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT
             topic_id,
             COUNT(*) FILTER (WHERE score_delta < 0) AS neg_mistakes,
@@ -89,7 +92,7 @@ pub fn query_bleed(conn: &Connection, since_ms: i64) -> Result<Vec<BleedRow>> {
 
 /// Speed x Accuracy quadrants per topic (min 3 non-skipped attempts).
 pub fn query_quadrants(conn: &Connection, since_ms: i64) -> Result<Vec<QuadrantRow>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "WITH stats AS (
             SELECT topic_id, COUNT(*) AS n, AVG(is_correct) AS acc,
                    AVG(CAST(elapsed_ms AS REAL) / NULLIF(expected_ms, 0)) AS speed_ratio
@@ -126,7 +129,7 @@ pub fn query_quadrants(conn: &Connection, since_ms: i64) -> Result<Vec<QuadrantR
 
 /// Confidence calibration and false-mastery hits (Sure + wrong).
 pub fn query_calibration(conn: &Connection, since_ms: i64) -> Result<Vec<CalibrationRow>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT confidence, COUNT(*) AS total,
                 ROUND(AVG(is_correct) * 100.0, 1) AS actual_acc_pct,
                 SUM(CASE WHEN confidence = 'SURE' AND is_correct = 0 THEN 1 ELSE 0 END) AS false_mastery
@@ -170,7 +173,7 @@ pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec
                   t.id ASC
          LIMIT ?2"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt
         .query_map(params![since_30d_ms, i64::from(limit)], |r| {
             Ok(RoiRow {
@@ -185,17 +188,15 @@ pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec
     Ok(rows)
 }
 
-/// Picks the single highest-impact detox drill over a rolling 7-day window.
-///
-/// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
-/// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder` fallback.
-pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPrescription, String)> {
-    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) = conn
-        .query_row(DETOX_METRICS_SQL, params![since_7d_ms], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?;
-    let prescription = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
-    let reason = match prescription {
+fn format_detox_reason(
+    prescription: DetoxPrescription,
+    total_bleed: f64,
+    msq_n: i64,
+    msq_acc: f64,
+    wrong_n: i64,
+    calc_errs: i64,
+) -> String {
+    match prescription {
         DetoxPrescription::SkipDiscipline => {
             format!("Lost {total_bleed:.2} marks to negative marking in the last 7 days.")
         }
@@ -213,10 +214,36 @@ pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPres
         DetoxPrescription::SpeedLadder => {
             "No acute bleed or trap alert; optimizing solve speed on familiar topics.".into()
         }
-    };
+    }
+}
+
+/// Picks the single highest-impact detox drill over a rolling 7-day window.
+///
+/// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
+/// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder` fallback.
+pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPrescription, String)> {
+    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) = conn
+        .query_row(DETOX_METRICS_SQL, params![since_7d_ms], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
+    let prescription = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
+    let reason = format_detox_reason(
+        prescription,
+        total_bleed,
+        msq_n,
+        msq_acc,
+        wrong_n,
+        calc_errs,
+    );
     Ok((prescription, reason))
 }
 
+fn round_to(val: f64, decimals: i32) -> f64 {
+    let factor = 10f64.powi(decimals);
+    (val * factor).round() / factor
+}
+
+/// Builds the full dashboard in a single indexed pass over `attempts` (instead of 5 separate scans).
 pub fn build_dashboard(
     conn: &Connection,
     now_ms: i64,
@@ -225,14 +252,257 @@ pub fn build_dashboard(
     let since_ms = now_ms.saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
     let since_7d_ms = now_ms.saturating_sub(7 * MS_PER_DAY_MS);
     let since_30d_ms = now_ms.saturating_sub(30 * MS_PER_DAY_MS);
-    let (recommended_detox, detox_reason) = recommend_detox(conn, since_7d_ms)?;
+    let min_since = since_ms.min(since_7d_ms).min(since_30d_ms);
+
+    #[derive(Default)]
+    struct TopicWin {
+        neg_mistakes: u32,
+        neg_sum: f64,
+        reckless_guesses: u32,
+        n: u32,
+        correct_n: u64,
+        speed_sum: f64,
+        speed_n: u64,
+    }
+    #[derive(Default)]
+    struct CalWin {
+        total: u32,
+        correct_n: u64,
+        false_mastery: u32,
+    }
+    #[derive(Default)]
+    struct MasteryWin {
+        sum: f64,
+        n: u64,
+    }
+
+    let mut topic_wins: HashMap<String, TopicWin> = HashMap::new();
+    let mut cal_wins: BTreeMap<String, CalWin> = BTreeMap::new();
+    let mut roi_mastery: HashMap<String, MasteryWin> = HashMap::new();
+
+    let mut total_bleed = 0.0f64;
+    let mut msq_n = 0i64;
+    let mut msq_correct = 0i64;
+    let mut wrong_n = 0i64;
+    let mut calc_errs = 0i64;
+    let mut mistakes_count = 0u32;
+
+    {
+        let mut stmt = conn.prepare_cached(
+            "SELECT topic_id, q_type, score_delta, is_correct, is_skipped,
+                    elapsed_ms, expected_ms, confidence, error_tag, fsrs_rating,
+                    attempted_at_ms
+             FROM attempts
+             WHERE attempted_at_ms >= ?1",
+        )?;
+        let mut rows = stmt.query(params![min_since])?;
+        while let Some(r) = rows.next()? {
+            let topic_id: String = r.get(0)?;
+            let q_type: String = r.get(1)?;
+            let score_delta: f64 = r.get(2)?;
+            let is_correct: i64 = r.get(3)?;
+            let is_skipped: i64 = r.get(4)?;
+            let elapsed_ms: i64 = r.get(5)?;
+            let expected_ms: i64 = r.get(6)?;
+            let confidence: String = r.get(7)?;
+            let error_tag: Option<String> = r.get(8)?;
+            let fsrs_rating: i64 = r.get(9)?;
+            let ts: i64 = r.get(10)?;
+
+            if ts >= since_ms && (is_correct == 0 || error_tag.is_some()) {
+                mistakes_count = mistakes_count.saturating_add(1);
+            }
+            if is_skipped != 0 {
+                continue;
+            }
+
+            if ts >= since_7d_ms {
+                if score_delta < 0.0 {
+                    total_bleed += -score_delta;
+                }
+                if q_type == "MSQ" {
+                    msq_n += 1;
+                    if is_correct != 0 {
+                        msq_correct += 1;
+                    }
+                }
+                if is_correct == 0 {
+                    wrong_n += 1;
+                    if error_tag.as_deref() == Some("SILLY_CALC") {
+                        calc_errs += 1;
+                    }
+                }
+            }
+
+            if ts >= since_30d_ms {
+                let m = roi_mastery.entry(topic_id.clone()).or_default();
+                m.sum += if fsrs_rating == 1 {
+                    0.0
+                } else {
+                    is_correct as f64
+                };
+                m.n += 1;
+            }
+
+            if ts >= since_ms {
+                let tw = topic_wins.entry(topic_id).or_default();
+                tw.n += 1;
+                tw.correct_n += u64::from(is_correct != 0);
+                if score_delta < 0.0 {
+                    tw.neg_mistakes += 1;
+                    tw.neg_sum += score_delta;
+                    if confidence == "GUESS" {
+                        tw.reckless_guesses += 1;
+                    }
+                }
+                if expected_ms != 0 {
+                    tw.speed_sum += (elapsed_ms as f64) / (expected_ms as f64);
+                    tw.speed_n += 1;
+                }
+
+                let is_sure_wrong = confidence == "SURE" && is_correct == 0;
+                let cw = cal_wins.entry(confidence).or_default();
+                cw.total += 1;
+                if is_correct != 0 {
+                    cw.correct_n += 1;
+                } else if is_sure_wrong {
+                    cw.false_mastery += 1;
+                }
+            }
+        }
+    }
+
+    let mut bleed = Vec::new();
+    let mut quadrants = Vec::new();
+    for (topic_id, tw) in topic_wins {
+        let marks_bled = round_to(tw.neg_sum.abs(), 2);
+        if marks_bled > 0.0 {
+            bleed.push(BleedRow {
+                topic_id: topic_id.clone(),
+                neg_mistakes: tw.neg_mistakes,
+                marks_bled,
+                reckless_guesses: tw.reckless_guesses,
+            });
+        }
+        if tw.n >= 3 {
+            let acc = (tw.correct_n as f64) / f64::from(tw.n);
+            let sr = if tw.speed_n > 0 {
+                tw.speed_sum / (tw.speed_n as f64)
+            } else {
+                1.0
+            };
+            let quadrant = if acc >= 0.70 && sr <= 1.10 {
+                "FAST_RIGHT"
+            } else if acc >= 0.70 {
+                "SLOW_RIGHT"
+            } else if sr <= 1.10 {
+                "FAST_WRONG"
+            } else {
+                "SLOW_WRONG"
+            };
+            quadrants.push(QuadrantRow {
+                topic_id,
+                attempts_n: tw.n,
+                accuracy_pct: round_to(acc * 100.0, 1),
+                speed_ratio: round_to(sr, 2),
+                quadrant: quadrant.into(),
+            });
+        }
+    }
+    bleed.sort_by(|a, b| {
+        b.marks_bled
+            .total_cmp(&a.marks_bled)
+            .then_with(|| a.topic_id.cmp(&b.topic_id))
+    });
+    quadrants.sort_by(|a, b| {
+        a.accuracy_pct
+            .total_cmp(&b.accuracy_pct)
+            .then_with(|| a.topic_id.cmp(&b.topic_id))
+    });
+
+    let calibration: Vec<CalibrationRow> = cal_wins
+        .into_iter()
+        .map(|(confidence, cw)| CalibrationRow {
+            confidence,
+            total: cw.total,
+            actual_acc_pct: round_to(((cw.correct_n as f64) / f64::from(cw.total)) * 100.0, 1),
+            false_mastery_hits: cw.false_mastery,
+        })
+        .collect();
+
+    let mut roi_scored: Vec<(f64, RoiRow)> = Vec::new();
+    {
+        let mut tstmt = conn.prepare_cached(
+            "SELECT id, domain, cs_weight, est_study_mins
+             FROM content.topics
+             WHERE deprecated_2027 = 0 AND cs_weight > 0",
+        )?;
+        let mut trows = tstmt.query([])?;
+        while let Some(r) = trows.next()? {
+            let id: String = r.get(0)?;
+            let domain: String = r.get(1)?;
+            let cs_weight: f64 = r.get(2)?;
+            let est_mins: f64 = r.get(3)?;
+            let mastery = roi_mastery.get(&id).map_or(0.0, |m| m.sum / (m.n as f64));
+            let raw_roi = if est_mins > 0.0 {
+                (cs_weight * (1.0 - mastery)) / (est_mins / 60.0)
+            } else {
+                0.0
+            };
+            roi_scored.push((
+                raw_roi,
+                RoiRow {
+                    topic_id: id,
+                    domain,
+                    cs_weight,
+                    mastery,
+                    roi_marks_per_hr: round_to(raw_roi, 3),
+                },
+            ));
+        }
+    }
+    roi_scored.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.topic_id.cmp(&b.1.topic_id))
+    });
+    let top_roi: Vec<RoiRow> = roi_scored
+        .into_iter()
+        .take(10)
+        .map(|(_, row)| row)
+        .collect();
+
+    let msq_acc = if msq_n > 0 {
+        (msq_correct as f64) / (msq_n as f64)
+    } else {
+        0.0
+    };
+    let recommended_detox = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
+    let detox_reason = format_detox_reason(
+        recommended_detox,
+        total_bleed,
+        msq_n,
+        msq_acc,
+        wrong_n,
+        calc_errs,
+    );
+
+    let sprints_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM mock_sessions s
+         WHERE s.finished_at_ms IS NOT NULL
+           AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.session_id)",
+        [],
+        |r| r.get(0),
+    )?;
+
     Ok(DiagnosticDashboard {
-        bleed: query_bleed(conn, since_ms)?,
-        quadrants: query_quadrants(conn, since_ms)?,
-        calibration: query_calibration(conn, since_ms)?,
-        top_roi: query_roi(conn, since_30d_ms, 10)?,
+        bleed,
+        quadrants,
+        calibration,
+        top_roi,
         recommended_detox,
         detox_reason,
+        mistakes_count,
+        sprints_count: to_u32(0, sprints_count)?,
     })
 }
 

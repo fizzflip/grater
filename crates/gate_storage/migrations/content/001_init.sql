@@ -28,8 +28,7 @@ CREATE TABLE concept_cards (
   card_category   TEXT NOT NULL CHECK (card_category IN ('CONCEPT','FORMULA_CLOZE','TRAP')),
   title           TEXT NOT NULL,
   ast_json        TEXT NOT NULL,
-  code_c          TEXT,
-  search_text     TEXT NOT NULL
+  code_c          TEXT
 );
 
 CREATE TABLE questions (
@@ -46,12 +45,11 @@ CREATE TABLE questions (
   deprecated_2027 INTEGER NOT NULL DEFAULT 0,
   answer_source   TEXT NOT NULL CHECK (answer_source IN ('OFFICIAL','DERIVED','DISCREPANCY','EXCLUDED')),
   discrepancy_ids TEXT,
+  answer_json     TEXT,
   prompt_ast      TEXT NOT NULL,
   options_json    TEXT,
-  answer_json     TEXT,
   hints_ast       TEXT,
   solution_ast    TEXT NOT NULL,
-  search_text     TEXT NOT NULL,
   CHECK (
     gradeable = 0 OR (
       q_type IN ('MCQ','MSQ','NAT')
@@ -63,11 +61,13 @@ CREATE TABLE questions (
   )
 );
 
+-- Offset index into the companion uncompressed `assets.bin` pack (read via pread).
 CREATE TABLE assets (
-  asset_id        TEXT PRIMARY KEY, -- sha256 hex
+  asset_id        TEXT PRIMARY KEY, -- source sha256 hex (referenced by prompt_ast)
   mime_type       TEXT NOT NULL,
   encoding        TEXT NOT NULL CHECK (encoding IN ('raw','zstd')),
-  data            BLOB NOT NULL
+  byte_offset     INTEGER NOT NULL CHECK (byte_offset >= 0),
+  byte_len        INTEGER NOT NULL CHECK (byte_len > 0)
 );
 
 CREATE VIRTUAL TABLE search_fts USING fts5(
@@ -75,7 +75,8 @@ CREATE VIRTUAL TABLE search_fts USING fts5(
   tokenize = 'porter unicode61'
 );
 
-CREATE INDEX idx_q_topic_active   ON questions(topic_id, deprecated_2027);
-CREATE INDEX idx_q_type_active    ON questions(q_type, deprecated_2027);
-CREATE INDEX idx_q_answer_source  ON questions(answer_source, deprecated_2027);
-CREATE INDEX idx_cards_topic      ON concept_cards(topic_id);
+CREATE INDEX idx_q_topic_gradeable ON questions(topic_id, year DESC, id ASC)
+  WHERE gradeable = 1 AND deprecated_2027 = 0;
+CREATE INDEX idx_q_type_gradeable  ON questions(q_type, year DESC, id ASC)
+  WHERE gradeable = 1 AND deprecated_2027 = 0;
+CREATE INDEX idx_cards_topic       ON concept_cards(topic_id);

@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import '../theme/app_icons.dart';
 
 import '../bridge/api.dart' as rust_api;
 import '../core/app_constants.dart';
@@ -74,23 +74,14 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final windowDays = ref.watch(diagnosticsWindowProvider);
-    final allMistakes = ref.watch(allMistakesProvider).value ?? const [];
-    final mistakesAsync = ref.watch(mistakesProvider);
-    final historyAsync = ref.watch(sprintHistoryProvider);
     final selectedTag = ref.watch(mistakeTagFilterProvider);
-    final loadedMistakes = mistakesAsync.value ?? const [];
-    final historyRows = historyAsync.value ?? const [];
-    final hasMistakes = loadedMistakes.isNotEmpty;
-    final filterTags = <(String?, String)>[(null, 'All'), ...kErrorTags];
-
-    String chipLabel(String? code, String label) {
-      final count = code == null
-          ? allMistakes.length
-          : allMistakes.where((m) => m.errorTag == code).length;
-      return '$label ($count)';
-    }
+    final mistakesCount = ref.watch(
+      mistakesProvider.select((a) => a.value?.length ?? 0),
+    );
+    final sprintsCount = ref.watch(
+      sprintHistoryProvider.select((a) => a.value?.length ?? 0),
+    );
 
     return Scaffold(
       body: Column(
@@ -136,8 +127,8 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
                                   Text('Mistakes', style: tt.headlineMedium),
                                   Text(
                                     'Last $windowDays days · '
-                                    '${loadedMistakes.length} ${selectedTag == null ? 'missed' : 'matching'} · '
-                                    '${historyRows.length} sprints',
+                                    '$mistakesCount ${selectedTag == null ? 'missed' : 'matching'} · '
+                                    '$sprintsCount sprints',
                                     style: tt.bodySmall?.copyWith(
                                       fontFeatures: const [
                                         FontFeature.tabularFigures(),
@@ -155,8 +146,8 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
                           child: GraterSegmentedControl<int>(
                             semanticLabel: 'History view',
                             segments: [
-                              (0, 'Mistakes (${loadedMistakes.length})'),
-                              (1, 'Sprint History (${historyRows.length})'),
+                              (0, 'Mistakes ($mistakesCount)'),
+                              (1, 'Sprint History ($sprintsCount)'),
                             ],
                             selected: _tab,
                             onChanged: (v) => setState(() => _tab = v),
@@ -171,377 +162,415 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
           ),
           Expanded(
             child: _tab == 0
-                ? ResponsiveColumn(
-                    maxWidth: 896,
-                    child: ListView(
-                      children: [
-                        // Secondary-container tonal Re-drill banner
-                        Container(
-                          padding: const EdgeInsets.all(GraterTokens.lg),
-                          decoration: BoxDecoration(
-                            color: cs.secondaryContainer,
-                            borderRadius: BorderRadius.circular(
-                              GraterTokens.radiusLg,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Re-drill missed PYQs',
-                                      style: tt.titleSmall?.copyWith(
-                                        color: cs.onSecondaryContainer,
-                                      ),
-                                    ),
-                                    const SizedBox(height: GraterTokens.xs),
-                                    Text(
-                                      '${loadedMistakes.length} due for review · '
-                                      '${loadedMistakes.where((m) => m.falseMastery).length} False Mastery traps',
-                                      style: tt.bodySmall?.copyWith(
-                                        color: cs.onSecondaryContainer
-                                            .withValues(alpha: 0.85),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: GraterTokens.md),
-                              FilledButton.icon(
-                                onPressed: hasMistakes
-                                    ? () => _redrill(context, loadedMistakes)
-                                    : null,
-                                icon: PhosphorIcon(
-                                  PhosphorIconsFill.play,
-                                  size: 16,
-                                ),
-                                label: const Text('Practice'),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: GraterTokens.md),
-                        Text('Filter by root cause', style: tt.titleSmall),
-                        const SizedBox(height: GraterTokens.sm),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final (code, label) in filterTags) ...[
-                                ChoiceChip(
-                                  label: Text(chipLabel(code, label)),
-                                  selected: selectedTag == code,
-                                  onSelected: (_) => ref
-                                      .read(mistakeTagFilterProvider.notifier)
-                                      .set(code),
-                                ),
-                                const SizedBox(width: GraterTokens.sm),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: GraterTokens.md),
-                        mistakesAsync.when(
-                          loading: () =>
-                              const Center(child: CircularProgressIndicator()),
-                          error: (e, _) => Text('Error: $e'),
-                          data: (rows) => rows.isEmpty
-                              ? Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: GraterTokens.section,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 56,
-                                        height: 56,
-                                        decoration: BoxDecoration(
-                                          color: cs.secondaryContainer,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: PhosphorIcon(
-                                          PhosphorIconsRegular.checkCircle,
-                                          size: 28,
-                                          color: cs.onSecondaryContainer,
-                                        ),
-                                      ),
-                                      const SizedBox(height: GraterTokens.md),
-                                      Text(
-                                        selectedTag == null
-                                            ? 'No mistakes logged yet'
-                                            : 'No mistakes match this filter',
-                                        style: tt.headlineMedium,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      const SizedBox(height: GraterTokens.xs),
-                                      Text(
-                                        selectedTag == null
-                                            ? 'Complete your first daily sprint to track '
-                                                  'False Mastery traps, root causes, and '
-                                                  'sprint history here.'
-                                            : 'Try another root-cause tag or clear the filter.',
-                                        style: tt.bodyMedium?.copyWith(
-                                          color: cs.onSurfaceVariant,
-                                        ),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      const SizedBox(height: GraterTokens.lg),
-                                      FilledButton(
-                                        onPressed: () {
-                                          ref
-                                              .read(tabIndexProvider.notifier)
-                                              .set(0);
-                                          if (Navigator.of(context).canPop()) {
-                                            Navigator.of(context).pop();
-                                          }
-                                        },
-                                        child: const Text('Start first sprint'),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : Column(
-                                  children: [
-                                    for (final row in rows) ...[
-                                      GraterCard(
-                                        onTap: () =>
-                                            _openMistakeViewer(context, row),
-                                        surfaceColor: cs.surfaceContainerLowest,
-                                        borderRadius: BorderRadius.circular(
-                                          GraterTokens.radiusLg,
-                                        ),
-                                        padding: const EdgeInsets.all(
-                                          GraterTokens.md,
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Wrap(
-                                                    spacing: GraterTokens.sm,
-                                                    runSpacing: GraterTokens.xs,
-                                                    crossAxisAlignment:
-                                                        WrapCrossAlignment
-                                                            .center,
-                                                    children: [
-                                                      Text(
-                                                        row.sourceLabel,
-                                                        style: GraterTokens
-                                                            .captionMono
-                                                            .copyWith(
-                                                              color:
-                                                                  cs.onSurface,
-                                                            ),
-                                                      ),
-                                                      if (row.falseMastery)
-                                                        StatusBadge(
-                                                          label:
-                                                              'FALSE MASTERY',
-                                                          background:
-                                                              GraterTokens.warningContainer(
-                                                                dark,
-                                                              ),
-                                                          foreground:
-                                                              GraterTokens.onWarningContainer(
-                                                                dark,
-                                                              ),
-                                                          border: Border.all(
-                                                            color:
-                                                                GraterTokens.warning(
-                                                                  dark,
-                                                                ).withValues(
-                                                                  alpha: 0.4,
-                                                                ),
-                                                          ),
-                                                        ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                const SizedBox(
-                                                  width: GraterTokens.sm,
-                                                ),
-                                                Text(
-                                                  formatSignedMarks(
-                                                    row.scoreDelta,
-                                                  ),
-                                                  style: GraterTokens
-                                                      .captionMono
-                                                      .copyWith(
-                                                        color: cs.error,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(
-                                              height: GraterTokens.xs,
-                                            ),
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    '${row.topicTitle} · '
-                                                    '${row.errorTag ?? 'Untagged'} · '
-                                                    '${formatElapsedMs(row.elapsedMs)}',
-                                                    style: tt.bodySmall,
-                                                  ),
-                                                ),
-                                                PhosphorIcon(
-                                                  PhosphorIconsRegular
-                                                      .caretRight,
-                                                  size: 16,
-                                                  color: cs.onSurfaceVariant,
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(height: GraterTokens.sm),
-                                    ],
-                                  ],
-                                ),
-                        ),
-                        const SizedBox(height: GraterTokens.lg),
-                      ],
-                    ),
+                ? _MistakesTab(
+                    onRedrill: (rows) => _redrill(context, rows),
+                    onOpenViewer: (row) => _openMistakeViewer(context, row),
                   )
-                : ResponsiveColumn(
-                    maxWidth: 896,
-                    child: ListView(
-                      children: [
-                        // 3 individual KPI cards
-                        Row(
+                : const _SprintHistoryTab(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MistakesTab extends ConsumerWidget {
+  final ValueChanged<List<rust_api.MistakeRowDto>> onRedrill;
+  final ValueChanged<rust_api.MistakeRowDto> onOpenViewer;
+
+  const _MistakesTab({required this.onRedrill, required this.onOpenViewer});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final counts = ref.watch(mistakeCountsProvider);
+    final mistakesAsync = ref.watch(mistakesProvider);
+    final selectedTag = ref.watch(mistakeTagFilterProvider);
+    final loadedMistakes = mistakesAsync.value ?? const [];
+    final hasMistakes = loadedMistakes.isNotEmpty;
+    final filterTags = <(String?, String)>[(null, 'All'), ...kErrorTags];
+    final falseMasteryCount = selectedTag == null
+        ? counts.falseMastery
+        : loadedMistakes.where((m) => m.falseMastery).length;
+
+    String chipLabel(String? code, String label) {
+      final count = code == null ? counts.total : (counts.byTag[code] ?? 0);
+      return '$label ($count)';
+    }
+
+    return ResponsiveColumn(
+      maxWidth: 896,
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Secondary-container tonal Re-drill banner
+                Container(
+                  padding: const EdgeInsets.all(GraterTokens.lg),
+                  decoration: BoxDecoration(
+                    color: cs.secondaryContainer,
+                    borderRadius: BorderRadius.circular(GraterTokens.radiusLg),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: _kpiCard(
-                                'Sprints',
-                                '${historyRows.length}',
-                                cs.onSurface,
-                                tt,
+                            Text(
+                              'Re-drill missed PYQs',
+                              style: tt.titleSmall?.copyWith(
+                                color: cs.onSecondaryContainer,
                               ),
                             ),
-                            const SizedBox(width: GraterTokens.sm),
-                            Expanded(
-                              child: _kpiCard(
-                                'Avg accuracy',
-                                '${_avgAccuracy(historyRows)}%',
-                                cs.onSurface,
-                                tt,
+                            const SizedBox(height: GraterTokens.xs),
+                            Text(
+                              '${loadedMistakes.length} due for review · '
+                              '$falseMasteryCount False Mastery traps',
+                              style: tt.bodySmall?.copyWith(
+                                color: cs.onSecondaryContainer.withValues(
+                                  alpha: 0.85,
+                                ),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: GraterTokens.sm),
-                            Expanded(
-                              child: () {
-                                final net = _netMarks(historyRows);
-                                return _kpiCard(
-                                  'Net marks',
-                                  formatSignedMarks(net, decimals: 1),
-                                  net >= 0
-                                      ? GraterTokens.success(dark)
-                                      : cs.error,
-                                  tt,
-                                );
-                              }(),
                             ),
                           ],
                         ),
-                        const SizedBox(height: GraterTokens.md),
-                        historyAsync.when(
-                          loading: () =>
-                              const Center(child: CircularProgressIndicator()),
-                          error: (e, _) => Text('Error: $e'),
-                          data: (rows) => rows.isEmpty
-                              ? GraterCard(
-                                  child: Text(
-                                    'No completed sprints yet.',
-                                    style: tt.bodyMedium,
-                                  ),
-                                )
-                              : Column(
+                      ),
+                      const SizedBox(width: GraterTokens.md),
+                      FilledButton.icon(
+                        onPressed: hasMistakes
+                            ? () => onRedrill(loadedMistakes)
+                            : null,
+                        icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
+                        label: const Text('Practice'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: GraterTokens.md),
+                Text('Filter by root cause', style: tt.titleSmall),
+                const SizedBox(height: GraterTokens.sm),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (code, label) in filterTags) ...[
+                        ChoiceChip(
+                          label: Text(chipLabel(code, label)),
+                          selected: selectedTag == code,
+                          onSelected: (_) => ref
+                              .read(mistakeTagFilterProvider.notifier)
+                              .set(code),
+                        ),
+                        const SizedBox(width: GraterTokens.sm),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: GraterTokens.md),
+              ],
+            ),
+          ),
+          ...mistakesAsync.when(
+            loading: () => const [
+              SliverToBoxAdapter(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ],
+            error: (e, _) => [SliverToBoxAdapter(child: Text('Error: $e'))],
+            data: (rows) => rows.isEmpty
+                ? [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: GraterTokens.section,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: cs.secondaryContainer,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: PhosphorIcon(
+                                PhosphorIconsRegular.checkCircle,
+                                size: 28,
+                                color: cs.onSecondaryContainer,
+                              ),
+                            ),
+                            const SizedBox(height: GraterTokens.md),
+                            Text(
+                              selectedTag == null
+                                  ? 'No mistakes logged yet'
+                                  : 'No mistakes match this filter',
+                              style: tt.headlineMedium,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: GraterTokens.xs),
+                            Text(
+                              selectedTag == null
+                                  ? 'Complete your first daily sprint to track '
+                                        'False Mastery traps, root causes, and '
+                                        'sprint history here.'
+                                  : 'Try another root-cause tag or clear the filter.',
+                              style: tt.bodyMedium?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: GraterTokens.lg),
+                            FilledButton(
+                              onPressed: () {
+                                ref.read(tabIndexProvider.notifier).set(0);
+                                if (Navigator.of(context).canPop()) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              child: const Text('Start first sprint'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ]
+                : [
+                    SliverList.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (_, i) {
+                        final row = rows[i];
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: GraterTokens.sm,
+                          ),
+                          child: GraterCard(
+                            onTap: () => onOpenViewer(row),
+                            surfaceColor: cs.surfaceContainerLowest,
+                            borderRadius: BorderRadius.circular(
+                              GraterTokens.radiusLg,
+                            ),
+                            padding: const EdgeInsets.all(GraterTokens.md),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    for (final row in rows) ...[
-                                      GraterCard(
-                                        surfaceColor: cs.surfaceContainerLowest,
-                                        borderRadius: BorderRadius.circular(
-                                          GraterTokens.radiusLg,
-                                        ),
-                                        padding: const EdgeInsets.all(
-                                          GraterTokens.md,
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: [
-                                                Text(
-                                                  formatRelativeDate(
-                                                    row.startedAtMs,
+                                    Expanded(
+                                      child: Wrap(
+                                        spacing: GraterTokens.sm,
+                                        runSpacing: GraterTokens.xs,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            row.sourceLabel,
+                                            style: GraterTokens.captionMono
+                                                .copyWith(color: cs.onSurface),
+                                          ),
+                                          if (row.falseMastery)
+                                            StatusBadge(
+                                              label: 'FALSE MASTERY',
+                                              background:
+                                                  GraterTokens.warningContainer(
+                                                    dark,
                                                   ),
-                                                  style: tt.bodySmall,
-                                                ),
-                                                Text(
-                                                  formatSignedMarks(
-                                                    row.totalScore,
+                                              foreground:
+                                                  GraterTokens.onWarningContainer(
+                                                    dark,
                                                   ),
-                                                  style: GraterTokens
-                                                      .captionMono
-                                                      .copyWith(
-                                                        color:
-                                                            row.totalScore >= 0
-                                                            ? GraterTokens.success(
-                                                                dark,
-                                                              )
-                                                            : cs.error,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(
-                                              height: GraterTokens.xs,
-                                            ),
-                                            Text(
-                                              '${formatSessionModeLabel(row.mode)} (${row.totalQuestions})',
-                                              style: tt.titleSmall,
-                                            ),
-                                            const SizedBox(
-                                              height: GraterTokens.xs,
-                                            ),
-                                            Text(
-                                              '${row.correct} right · ${row.skipped} skipped · '
-                                              '${row.wrong} wrong · ${formatElapsedMs(row.elapsedMs)}',
-                                              style: tt.bodySmall?.copyWith(
-                                                fontFeatures: const [
-                                                  FontFeature.tabularFigures(),
-                                                ],
+                                              border: Border.all(
+                                                color: GraterTokens.warning(
+                                                  dark,
+                                                ).withValues(alpha: 0.4),
                                               ),
                                             ),
-                                          ],
-                                        ),
+                                        ],
                                       ),
-                                      const SizedBox(height: GraterTokens.sm),
-                                    ],
+                                    ),
+                                    const SizedBox(width: GraterTokens.sm),
+                                    Text(
+                                      formatSignedMarks(row.scoreDelta),
+                                      style: GraterTokens.captionMono.copyWith(
+                                        color: cs.error,
+                                      ),
+                                    ),
                                   ],
                                 ),
-                        ),
-                        const SizedBox(height: GraterTokens.lg),
-                      ],
+                                const SizedBox(height: GraterTokens.xs),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${row.topicTitle} · '
+                                        '${row.errorTag ?? 'Untagged'} · '
+                                        '${formatElapsedMs(row.elapsedMs)}',
+                                        style: tt.bodySmall,
+                                      ),
+                                    ),
+                                    PhosphorIcon(
+                                      PhosphorIconsRegular.caretRight,
+                                      size: 16,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  ),
+                  ],
           ),
+          const SliverToBoxAdapter(child: SizedBox(height: GraterTokens.lg)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SprintHistoryTab extends ConsumerWidget {
+  const _SprintHistoryTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final historyAsync = ref.watch(sprintHistoryProvider);
+    final historyRows = historyAsync.value ?? const [];
+    final net = _netMarks(historyRows);
+
+    return ResponsiveColumn(
+      maxWidth: 896,
+      child: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              children: [
+                // 3 individual KPI cards
+                Row(
+                  children: [
+                    Expanded(
+                      child: _kpiCard(
+                        'Sprints',
+                        '${historyRows.length}',
+                        cs.onSurface,
+                        tt,
+                      ),
+                    ),
+                    const SizedBox(width: GraterTokens.sm),
+                    Expanded(
+                      child: _kpiCard(
+                        'Avg accuracy',
+                        '${_avgAccuracy(historyRows)}%',
+                        cs.onSurface,
+                        tt,
+                      ),
+                    ),
+                    const SizedBox(width: GraterTokens.sm),
+                    Expanded(
+                      child: _kpiCard(
+                        'Net marks',
+                        formatSignedMarks(net, decimals: 1),
+                        net >= 0 ? GraterTokens.success(dark) : cs.error,
+                        tt,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: GraterTokens.md),
+              ],
+            ),
+          ),
+          ...historyAsync.when(
+            loading: () => const [
+              SliverToBoxAdapter(
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ],
+            error: (e, _) => [SliverToBoxAdapter(child: Text('Error: $e'))],
+            data: (rows) => rows.isEmpty
+                ? [
+                    SliverToBoxAdapter(
+                      child: GraterCard(
+                        child: Text(
+                          'No completed sprints yet.',
+                          style: tt.bodyMedium,
+                        ),
+                      ),
+                    ),
+                  ]
+                : [
+                    SliverList.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (_, i) {
+                        final row = rows[i];
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: GraterTokens.sm,
+                          ),
+                          child: GraterCard(
+                            surfaceColor: cs.surfaceContainerLowest,
+                            borderRadius: BorderRadius.circular(
+                              GraterTokens.radiusLg,
+                            ),
+                            padding: const EdgeInsets.all(GraterTokens.md),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      formatRelativeDate(row.startedAtMs),
+                                      style: tt.bodySmall,
+                                    ),
+                                    Text(
+                                      formatSignedMarks(row.totalScore),
+                                      style: GraterTokens.captionMono.copyWith(
+                                        color: row.totalScore >= 0
+                                            ? GraterTokens.success(dark)
+                                            : cs.error,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: GraterTokens.xs),
+                                Text(
+                                  '${formatSessionModeLabel(row.mode)} (${row.totalQuestions})',
+                                  style: tt.titleSmall,
+                                ),
+                                const SizedBox(height: GraterTokens.xs),
+                                Text(
+                                  '${row.correct} right · ${row.skipped} skipped · '
+                                  '${row.wrong} wrong · ${formatElapsedMs(row.elapsedMs)}',
+                                  style: tt.bodySmall?.copyWith(
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: GraterTokens.lg)),
         ],
       ),
     );

@@ -31,20 +31,23 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
     repo.mkdir()
     out.mkdir()
     db_path = out / "content.db"
+    assets_bin = out / "assets.bin"
+    assets_bin.write_bytes(WEBP_BYTES)
 
     conn = sqlite3.connect(db_path)
     conn.executescript(CONTENT_SQL.read_text(encoding="utf-8"))
     conn.execute(
         "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms) "
-        "VALUES ('p', 1, 'v1', 1766000000000)"
+        "VALUES ('p', 2, 'v1', 1766000000000)"
     )
     conn.execute(
         "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027) "
         "VALUES ('os.sched', 'os', 'Scheduling', 100.0, 40, 0)"
     )
     conn.execute(
-        "INSERT INTO assets (asset_id, mime_type, encoding, data) VALUES (?, 'image/webp', 'raw', ?)",
-        (WEBP_SHA, WEBP_BYTES),
+        "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len) "
+        "VALUES (?, 'image/webp', 'raw', 0, ?)",
+        (WEBP_SHA, len(WEBP_BYTES)),
     )
     prompt_ast = json.dumps([{"t": "asset_image", "asset_id": WEBP_SHA, "alt": "Q1"}])
     sol_ast = json.dumps(
@@ -55,9 +58,9 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
         """INSERT INTO questions (
             id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
             gradeable, source_label, year, deprecated_2027, answer_source,
-            discrepancy_ids, prompt_ast, answer_json, solution_ast, search_text
-           ) VALUES ('CS-2025-Q1','os.sched','MCQ',1,?,?,3,1,'GATE CS-2025 Q1',2025,0,'OFFICIAL','[]',?,?,?,'deadlock cache')""",
-        (-1.0 / 3.0, 90, prompt_ast, ans_json, sol_ast),
+            discrepancy_ids, answer_json, prompt_ast, solution_ast
+           ) VALUES ('CS-2025-Q1','os.sched','MCQ',1,?,?,3,1,'GATE CS-2025 Q1',2025,0,'OFFICIAL','[]',?,?,?)""",
+        (-1.0 / 3.0, 90, ans_json, prompt_ast, sol_ast),
     )
     conn.execute(
         "INSERT INTO search_fts (entity_type, entity_id, topic_id, title, body) "
@@ -100,11 +103,14 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
 
 
 def _write_pack_manifest(db_path: Path) -> None:
+    assets_bin = db_path.parent / "assets.bin"
     pm = {
         "pack_id": "p",
-        "schema_ver": 1,
+        "schema_ver": 2,
         "db_bytes": db_path.stat().st_size,
         "db_sha256": hashlib.sha256(db_path.read_bytes()).hexdigest(),
+        "assets_bin_bytes": assets_bin.stat().st_size,
+        "assets_bin_sha256": hashlib.sha256(assets_bin.read_bytes()).hexdigest(),
         "topics": 1,
         "topic_prereqs": 0,
         "questions": 1,
@@ -125,12 +131,7 @@ class TestCheckContent(unittest.TestCase):
     def test_detects_tampered_asset(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db, repo = _build_fixture(Path(td))
-            conn = sqlite3.connect(db)
-            conn.execute(
-                "UPDATE assets SET data = ?", (b"RIFF\x10\x00\x00\x00WEBPZZZZ11112222",)
-            )
-            conn.commit()
-            conn.close()
+            (db.parent / "assets.bin").write_bytes(b"BAD!_HEADER_111122223333")
             _write_pack_manifest(db)
             self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
 

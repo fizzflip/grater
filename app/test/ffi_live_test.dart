@@ -22,7 +22,10 @@ void main() {
       final root = Directory.current.path;
       final so = '$root/../target/debug/libgate_ffi.so';
       final content = '$root/../out/content.db';
-      if (!File(so).existsSync() || !File(content).existsSync()) {
+      final assetsPack = '$root/../out/assets.bin';
+      if (!File(so).existsSync() ||
+          !File(content).existsSync() ||
+          !File(assetsPack).existsSync()) {
         return; // skip when native artifacts are absent (CI)
       }
 
@@ -35,6 +38,9 @@ void main() {
         await api.initEngine(
           userDbPath: userPath,
           contentDbPath: content,
+          assetsPackPath: assetsPack,
+          assetsPackOffset: 0,
+          assetsPackLen: -1,
           deviceId: 'dev_dart_test',
           examDateIso: '',
         ),
@@ -48,6 +54,9 @@ void main() {
       await api.initEngine(
         userDbPath: userPath,
         contentDbPath: content,
+        assetsPackPath: assetsPack,
+        assetsPackOffset: 0,
+        assetsPackLen: -1,
         deviceId: 'dev_dart_test',
         examDateIso: '',
       );
@@ -66,7 +75,7 @@ void main() {
           (blocks.firstWhere((b) => b['t'] == 'asset_image')
                   as Map<String, dynamic>)['asset_id']
               as String;
-      final (_, Uint8List bytes) = await api.getAssetBytes(assetId: cropId);
+      final Uint8List bytes = await api.getAssetBytes(assetId: cropId);
       expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
 
       final wrongResp = switch (detail.qType) {

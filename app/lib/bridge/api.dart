@@ -6,21 +6,28 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `days_from_civil`, `days_in_month`, `extract_snippet`, `is_leap_year`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `parse_session_mode`, `read_exam_date_pref`, `runtime_arc`, `sanitize_fts5_query`, `with_runtime`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
+// These functions are ignored because they are not marked as `pub`: `aggregate_session_scores`, `current_asset_store`, `days_from_civil`, `days_in_month`, `extract_snippet_unicode`, `extract_snippet_with_lower`, `extract_snippet`, `finalize_orphaned_sessions`, `is_leap_year`, `open`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `parse_session_mode`, `read_exact`, `read_exam_date_pref`, `sanitize_fts5_query`, `with_ro`, `with_rw`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AssetStore`, `ExportAttemptRow`, `ExportFsrsRow`, `ExportSessionRow`, `ExportSnapshot`, `RwEngine`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
-/// Opens user_state.db, attaches read-only content.db and loads the exam date.
-/// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
-/// a non-empty `YYYY-MM-DD` is validated and saved. 09:30 IST = 04:00 UTC.
+/// Opens `user_state.db`, attaches read-only `content.db`, opens a dedicated
+/// read-only content connection, and binds `AssetStore` (`pread` on `assets.bin`
+/// or the Android APK uncompressed entry). Pass `assets_pack_len < 0` to use the
+/// remaining file length after `assets_pack_offset`.
 Future<String> initEngine({
   required String userDbPath,
   required String contentDbPath,
+  required String assetsPackPath,
+  required PlatformInt64 assetsPackOffset,
+  required PlatformInt64 assetsPackLen,
   required String deviceId,
   required String examDateIso,
 }) => RustLib.instance.api.crateApiInitEngine(
   userDbPath: userDbPath,
   contentDbPath: contentDbPath,
+  assetsPackPath: assetsPackPath,
+  assetsPackOffset: assetsPackOffset,
+  assetsPackLen: assetsPackLen,
   deviceId: deviceId,
   examDateIso: examDateIso,
 );
@@ -44,7 +51,10 @@ Future<QuestionDetailDto> getQuestionDetail({required String questionId}) =>
 Future<String?> getQuestionAnswer({required String questionId}) =>
     RustLib.instance.api.crateApiGetQuestionAnswer(questionId: questionId);
 
-Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
+/// Reads an image blob via lock-free `pread` from `assets.bin` (or Android APK).
+/// Offset lookup uses the dedicated read-only connection, and the file read runs
+/// completely outside any mutex.
+Future<Uint8List> getAssetBytes({required String assetId}) =>
     RustLib.instance.api.crateApiGetAssetBytes(assetId: assetId);
 
 /// Grades a response, updates FSRS-7 state and appends an immutable attempt event.
@@ -293,6 +303,8 @@ class DiagnosticDashboardDto {
   final List<RoiRowDto> topRoi;
   final DetoxPrescriptionDto recommendedDetox;
   final String detoxReason;
+  final int mistakesCount;
+  final int sprintsCount;
 
   const DiagnosticDashboardDto({
     required this.bleed,
@@ -301,6 +313,8 @@ class DiagnosticDashboardDto {
     required this.topRoi,
     required this.recommendedDetox,
     required this.detoxReason,
+    required this.mistakesCount,
+    required this.sprintsCount,
   });
 
   @override
@@ -310,7 +324,9 @@ class DiagnosticDashboardDto {
       calibration.hashCode ^
       topRoi.hashCode ^
       recommendedDetox.hashCode ^
-      detoxReason.hashCode;
+      detoxReason.hashCode ^
+      mistakesCount.hashCode ^
+      sprintsCount.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -322,7 +338,9 @@ class DiagnosticDashboardDto {
           calibration == other.calibration &&
           topRoi == other.topRoi &&
           recommendedDetox == other.recommendedDetox &&
-          detoxReason == other.detoxReason;
+          detoxReason == other.detoxReason &&
+          mistakesCount == other.mistakesCount &&
+          sprintsCount == other.sprintsCount;
 }
 
 class MistakeRowDto {
@@ -480,7 +498,6 @@ class QuestionDetailDto {
   final bool deprecated2027;
   final String promptAst;
   final String? optionsJson;
-  final String? hintsAst;
   final String solutionAst;
 
   const QuestionDetailDto({
@@ -497,7 +514,6 @@ class QuestionDetailDto {
     required this.deprecated2027,
     required this.promptAst,
     this.optionsJson,
-    this.hintsAst,
     required this.solutionAst,
   });
 
@@ -516,7 +532,6 @@ class QuestionDetailDto {
       deprecated2027.hashCode ^
       promptAst.hashCode ^
       optionsJson.hashCode ^
-      hintsAst.hashCode ^
       solutionAst.hashCode;
 
   @override
@@ -537,7 +552,6 @@ class QuestionDetailDto {
           deprecated2027 == other.deprecated2027 &&
           promptAst == other.promptAst &&
           optionsJson == other.optionsJson &&
-          hintsAst == other.hintsAst &&
           solutionAst == other.solutionAst;
 }
 

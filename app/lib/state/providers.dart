@@ -1,5 +1,6 @@
-import 'dart:typed_data';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,7 +18,7 @@ abstract interface class GraterBridge {
     required String questionId,
   });
   Future<String?> getQuestionAnswer({required String questionId});
-  Future<(String, Uint8List)> getAssetBytes({required String assetId});
+  Future<Uint8List> getAssetBytes({required String assetId});
   Future<rust_api.AttemptVerdictDto> submitAttempt({
     String? sessionId,
     required String itemId,
@@ -81,7 +82,7 @@ class RustGraterBridge implements GraterBridge {
       rust_api.getQuestionAnswer(questionId: questionId);
 
   @override
-  Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
+  Future<Uint8List> getAssetBytes({required String assetId}) =>
       rust_api.getAssetBytes(assetId: assetId);
 
   @override
@@ -179,6 +180,69 @@ final astAssetCacheProvider = Provider<AstAssetCache>((ref) {
   ref.onDispose(cache.clear);
   return cache;
 });
+
+/// Cached asset loader closure bound to the active bridge (avoids per-build allocations).
+final astAssetLoaderProvider = Provider<AstAssetLoader>((ref) {
+  final bridge = ref.watch(bridgeProvider);
+  return (id) => bridge.getAssetBytes(assetId: id);
+});
+
+/// Tracks tabs whose backing SQLite data changed while hidden (e.g. during an
+/// active Sprint) so hidden `Today` / `Progress` trees never recompute mid-sprint.
+class DirtyTabsNotifier extends Notifier<Set<int>> {
+  @override
+  Set<int> build() => const <int>{};
+
+  void mark(int tab) {
+    if (!state.contains(tab)) state = {...state, tab};
+  }
+
+  bool consume(int tab) {
+    if (!state.contains(tab)) return false;
+    state = {...state}..remove(tab);
+    return true;
+  }
+
+  void clear() {
+    if (state.isNotEmpty) state = const <int>{};
+  }
+}
+
+final dirtyTabsProvider = NotifierProvider<DirtyTabsNotifier, Set<int>>(
+  DirtyTabsNotifier.new,
+);
+
+/// Marks tab `0` (Today) and/or tab `3` (Progress) stale, invalidating immediately
+/// only when that tab is currently visible (otherwise deferred until next visit).
+void markOrInvalidateTabs(
+  WidgetRef ref, {
+  bool today = false,
+  bool analytics = false,
+  bool history = false,
+}) {
+  final currentTab = ref.read(tabIndexProvider);
+  final dirty = ref.read(dirtyTabsProvider.notifier);
+  if (today) {
+    if (currentTab == 0) {
+      ref.invalidate(dailyPlanProvider);
+    } else {
+      dirty.mark(0);
+    }
+  }
+  if (analytics || history) {
+    if (currentTab == 3) {
+      if (analytics) {
+        ref.invalidate(diagnosticsProvider);
+        ref.invalidate(allMistakesProvider);
+      }
+      if (history) {
+        ref.invalidate(sprintHistoryProvider);
+      }
+    } else {
+      dirty.mark(3);
+    }
+  }
+}
 
 /// Source-grounded syllabus titles (content.topics, from syllabus.yaml).
 final topicTitlesProvider = FutureProvider<Map<String, String>>((ref) async {
@@ -287,6 +351,30 @@ final userPrefsProvider = FutureProvider<Map<String, String>>((ref) async {
   return {for (final row in rows) row.key: row.valJson};
 });
 
+/// Parses the JSON array stored under `user_prefs['focus_subjects']`.
+List<String> decodeFocusSubjects(String? rawFocus) {
+  if (rawFocus == null || rawFocus.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(rawFocus);
+    if (decoded is List) {
+      return [for (final s in decoded) s.toString()];
+    }
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('Failed to parse focus_subjects pref: $e');
+    }
+  }
+  return const [];
+}
+
+/// Decoded focus subjects list; rebuilds only when `focus_subjects` changes.
+final focusSubjectsProvider = Provider<List<String>>((ref) {
+  final raw = ref.watch(
+    userPrefsProvider.select((a) => a.value?['focus_subjects']),
+  );
+  return decodeFocusSubjects(raw);
+});
+
 /// All mistakes in the active diagnostics window, unaffected by the chip filter.
 final allMistakesProvider =
     FutureProvider.autoDispose<List<rust_api.MistakeRowDto>>((ref) async {
@@ -305,6 +393,24 @@ final mistakesProvider =
         (rows) =>
             tag == null ? rows : rows.where((m) => m.errorTag == tag).toList(),
       );
+    });
+
+/// Single-pass tag and false-mastery counts over [allMistakesProvider].
+final mistakeCountsProvider =
+    Provider.autoDispose<
+      ({Map<String, int> byTag, int total, int falseMastery})
+    >((ref) {
+      final rows = ref.watch(allMistakesProvider).value ?? const [];
+      final byTag = <String, int>{};
+      var falseMastery = 0;
+      for (final m in rows) {
+        final tag = m.errorTag;
+        if (tag != null) {
+          byTag[tag] = (byTag[tag] ?? 0) + 1;
+        }
+        if (m.falseMastery) falseMastery++;
+      }
+      return (byTag: byTag, total: rows.length, falseMastery: falseMastery);
     });
 
 final sprintHistoryProvider =

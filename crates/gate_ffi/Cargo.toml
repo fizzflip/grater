@@ -8,7 +8,11 @@ license.workspace = true
 workspace = true
 
 [lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+zstd-assets = ["dep:zstd"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -21,9 +25,9 @@ gate_storage = { path = "../gate_storage" }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
 ulid = { workspace = true }
-zstd = { workspace = true }
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 gate_test_support = { path = "../gate_test_support" }
+tokio = { workspace = true }

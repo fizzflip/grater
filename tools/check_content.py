@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_SCHEMA_VER = 1
+EXPECTED_SCHEMA_VER = 2
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 FTS_DOMAIN_PROBES = (
     "probability",
@@ -119,24 +119,69 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         if tiers_db != counts["tiers"]:
             errors.append(f"tiers mismatch: db={tiers_db} manifest={counts['tiers']}")
 
-        # Asset SHA-256 + WebP / zstd header integrity
+        # Asset offset table + companion assets.bin WebP / zstd header integrity
+        assets_bin_path = db_path.parent / "assets.bin"
+        if not assets_bin_path.is_file():
+            errors.append(f"assets.bin not found beside content.db: {assets_bin_path}")
+            assets_bin_bytes = 0
+            assets_bin_sha = ""
+        else:
+            assets_bin_bytes = assets_bin_path.stat().st_size
+            ah = hashlib.sha256()
+            with assets_bin_path.open("rb") as af:
+                for chunk in iter(lambda: af.read(1 << 20), b""):
+                    ah.update(chunk)
+            assets_bin_sha = ah.hexdigest()
+
         asset_ids: set[str] = set()
-        for asset_id, mime, encoding, data in conn.execute(
-            "SELECT asset_id, mime_type, encoding, data FROM assets"
+        asset_spans: list[tuple[int, int, str]] = []
+        with (
+            assets_bin_path.open("rb")
+            if assets_bin_path.is_file()
+            else open("/dev/null", "rb") as af
         ):
-            asset_ids.add(asset_id)
-            if encoding == "raw":
-                if mime == "image/webp" and (
-                    len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP"
+            for asset_id, mime, encoding, byte_offset, byte_len in conn.execute(
+                "SELECT asset_id, mime_type, encoding, byte_offset, byte_len FROM assets ORDER BY byte_offset ASC"
+            ):
+                asset_ids.add(asset_id)
+                if (
+                    byte_offset < 0
+                    or byte_len <= 0
+                    or byte_offset + byte_len > assets_bin_bytes
                 ):
-                    errors.append(f"asset {asset_id}: invalid WebP header")
-                if hashlib.sha256(data).hexdigest() != asset_id:
-                    errors.append(f"asset {asset_id}: SHA-256 mismatch")
-            elif encoding == "zstd":
-                if len(data) < 4 or data[:4] != ZSTD_MAGIC:
-                    errors.append(f"asset {asset_id}: invalid zstd magic header")
-            else:
-                errors.append(f"asset {asset_id}: unexpected encoding {encoding}")
+                    errors.append(
+                        f"asset {asset_id}: span ({byte_offset}, {byte_len}) out of bounds for assets.bin ({assets_bin_bytes})"
+                    )
+                    continue
+                asset_spans.append((byte_offset, byte_offset + byte_len, asset_id))
+                af.seek(byte_offset)
+                head = af.read(min(12, byte_len))
+                if encoding == "raw":
+                    if mime == "image/webp" and (
+                        len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WEBP"
+                    ):
+                        errors.append(
+                            f"asset {asset_id}: invalid WebP header in assets.bin"
+                        )
+                elif encoding == "zstd":
+                    if len(head) < 4 or head[:4] != ZSTD_MAGIC:
+                        errors.append(
+                            f"asset {asset_id}: invalid zstd magic header in assets.bin"
+                        )
+                else:
+                    errors.append(f"asset {asset_id}: unexpected encoding {encoding}")
+
+        prev_end = 0
+        for start, end, aid in asset_spans:
+            if start != prev_end:
+                errors.append(
+                    f"asset {aid}: gap/overlap in assets.bin (start={start}, prev_end={prev_end})"
+                )
+            prev_end = end
+        if assets_bin_path.is_file() and prev_end != assets_bin_bytes:
+            errors.append(
+                f"assets.bin trailing bytes: spans cover {prev_end}, file is {assets_bin_bytes}"
+            )
 
         # AST, answer JSON, crop order, and per-row manifest parity across all questions
         crop_refs = 0
@@ -265,6 +310,12 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             errors.append(
                 f"pack_manifest.json db_bytes={pm.get('db_bytes')} != {db_bytes}"
             )
+        if pm.get("assets_bin_sha256") != assets_bin_sha:
+            errors.append("pack_manifest.json assets_bin_sha256 mismatch")
+        if pm.get("assets_bin_bytes") != assets_bin_bytes:
+            errors.append(
+                f"pack_manifest.json assets_bin_bytes={pm.get('assets_bin_bytes')} != {assets_bin_bytes}"
+            )
         if pm.get("schema_ver") != EXPECTED_SCHEMA_VER:
             errors.append("pack_manifest.json schema_ver mismatch")
         for pm_key, db_key in (
@@ -293,7 +344,8 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             fail(e)
         return 1
     print(
-        "OK: content.db integrity, schema, parity, AST, answers, assets, FTS5 and checksum verified"
+        f"OK: content.db ({db_path.stat().st_size / 1e6:.2f} MB) + assets.bin "
+        f"({(db_path.parent / 'assets.bin').stat().st_size / 1e6:.2f} MB) verified"
     )
     return 0
 

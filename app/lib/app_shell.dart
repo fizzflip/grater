@@ -3,7 +3,6 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import 'features/analytics/analytics_screen.dart';
 import 'features/search/search_screen.dart';
@@ -12,9 +11,11 @@ import 'features/sprint/sprint_widgets.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
 import 'state/sprint_launcher.dart';
+import 'theme/app_icons.dart';
 import 'theme/grater_theme.dart';
 
-/// Top-level 4-tab navigation shell with cross-platform exit & Back handling:
+/// Top-level 4-tab navigation shell with lazy tab mounting, dirty-tab refresh,
+/// and cross-platform exit & Back handling:
 /// - Desktop window close (`AppLifecycleListener.onExitRequested`): finalizes
 ///   any active sprint session cleanly before allowing exit.
 /// - Android system Back (`PopScope`): navigates back to `Today` from secondary
@@ -46,11 +47,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   // Preserves tab state (stopwatch, selected answers, sprint index, scroll)
   // when resizing/rotating across the 900px NavigationRail/NavigationBar split.
   final GlobalKey _stackKey = GlobalKey();
+  final Set<int> _visitedTabs = {0};
   late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _visitedTabs.add(ref.read(tabIndexProvider));
     _lifecycle = AppLifecycleListener(onExitRequested: _handleExitRequested);
   }
 
@@ -65,7 +68,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     return AppExitResponse.exit;
   }
 
-  Future<void> _handleBackPop(int tab, ActiveSprintSession? active) async {
+  void _refreshIfDirty(int tab) {
+    final notifier = ref.read(dirtyTabsProvider.notifier);
+    if (tab == 0 && notifier.consume(0)) {
+      ref.invalidate(dailyPlanProvider);
+    } else if (tab == 3 && notifier.consume(3)) {
+      ref.invalidate(diagnosticsProvider);
+      ref.invalidate(allMistakesProvider);
+      ref.invalidate(sprintHistoryProvider);
+    }
+  }
+
+  Future<void> _handleBackPop(int tab) async {
+    final active = ref.read(activeSprintSessionProvider);
     if (tab == 1 && active != null) {
       final confirmed = await showSprintExitDialog(
         context,
@@ -93,30 +108,43 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(tabIndexProvider, (prev, next) {
+      if (prev != next) {
+        _visitedTabs.add(next);
+        _refreshIfDirty(next);
+      }
+    });
     final isWide =
         MediaQuery.sizeOf(context).width >= GraterTokens.wideBreakpoint;
     final tab = ref.watch(tabIndexProvider);
+    _visitedTabs.add(tab);
     final queue = ref.watch(sprintQueueProvider);
     final startIdx = ref.watch(sprintStartIndexProvider);
-    final active = ref.watch(activeSprintSessionProvider);
+    final hasActiveSession = ref.watch(
+      activeSprintSessionProvider.select((s) => s != null),
+    );
     final hideNavChrome = tab == 1 && queue.isNotEmpty;
     final pages = <Widget>[
       const TodayScreen(),
-      SprintRunnerScreen(
-        questionIds: queue,
-        initialIndex: startIdx,
-        isActive: tab == 1,
-      ),
-      const SearchScreen(),
-      const AnalyticsScreen(),
+      _visitedTabs.contains(1)
+          ? SprintRunnerScreen(
+              questionIds: queue,
+              initialIndex: startIdx,
+              isActive: tab == 1,
+            )
+          : const SizedBox.shrink(),
+      _visitedTabs.contains(2) ? const SearchScreen() : const SizedBox.shrink(),
+      _visitedTabs.contains(3)
+          ? const AnalyticsScreen()
+          : const SizedBox.shrink(),
     ];
     final stack = IndexedStack(key: _stackKey, index: tab, children: pages);
 
     return PopScope(
-      canPop: tab == 0 && active == null,
+      canPop: tab == 0 && !hasActiveSession,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        _handleBackPop(tab, active);
+        _handleBackPop(tab);
       },
       child: Scaffold(
         body: isWide && !hideNavChrome

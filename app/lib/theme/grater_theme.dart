@@ -52,8 +52,16 @@ abstract final class GraterTokens {
     fontFeatures: const [FontFeature.tabularFigures()],
   );
 
-  static TextStyle get captionMono => mono(size: 12);
+  static const TextStyle captionMono = TextStyle(
+    fontFamily: fontMono,
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
 }
+
+final ThemeData graterLightTheme = graterTheme(Brightness.light);
+final ThemeData graterDarkTheme = graterTheme(Brightness.dark);
 
 ThemeData graterTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;

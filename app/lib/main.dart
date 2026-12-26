@@ -22,8 +22,8 @@ void main() {
   runApp(const GraterBootstrapApp());
 }
 
-/// Immediately paints a Material shell so cold-start extraction of the bundled
-/// 140.5 MB (134 MiB) content.db never leaves a blank black window before first frame.
+/// Immediately paints a Material shell so cold-start extraction of the small
+/// text-only content.db never leaves a blank black window before first frame.
 class GraterBootstrapApp extends StatefulWidget {
   const GraterBootstrapApp({super.key});
 
@@ -60,17 +60,27 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
 
   Future<void> _bootstrap() async {
     try {
-      if (mounted) setState(() => _error = null);
-      await RustLib.init();
-
-      final paths = await _platform.resolveDbPaths();
+      if (_error != null && mounted) setState(() => _error = null);
+      // Overlap independent native init, path resolution, and SharedPreferences load.
+      late final AppDbPaths paths;
+      late final SharedPreferences prefs;
+      await Future.wait([
+        RustLib.init(),
+        _platform.resolveDbPaths().then((p) => paths = p),
+        SharedPreferences.getInstance().then((p) => prefs = p),
+      ]);
       _paths = paths;
-      final prefs = await SharedPreferences.getInstance();
 
-      await _platform.extractor.ensureContentDbExtracted(
-        contentDbPath: paths.contentDbPath,
-        prefs: prefs,
-      );
+      if (!paths.contentDbBundledInPlace) {
+        await _platform.extractor.ensureContentDbExtracted(
+          contentDbPath: paths.contentDbPath,
+          prefs: prefs,
+        );
+      }
+      final assetsLoc = await _platform.extractor.resolveAssetsPackLocation();
+      final assetsPath = assetsLoc?.$1 ?? paths.assetsPackPath;
+      final assetsOffset = assetsLoc?.$2 ?? paths.assetsPackOffset;
+      final assetsLen = assetsLoc?.$3 ?? paths.assetsPackLen;
 
       var deviceId = prefs.getString('device_id');
       if (deviceId == null || deviceId.isEmpty) {
@@ -85,6 +95,9 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
       await rust_api.initEngine(
         userDbPath: paths.userDbPath,
         contentDbPath: paths.contentDbPath,
+        assetsPackPath: assetsPath,
+        assetsPackOffset: assetsOffset,
+        assetsPackLen: assetsLen,
         deviceId: deviceId,
         examDateIso: '',
       );
@@ -97,6 +110,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
       // One-time migration from legacy SharedPreferences flag into Rust user_prefs.
       if (!onboardingDone && (prefs.getBool('onboarding_done') ?? false)) {
         await rust_api.setUserPref(key: 'onboarding_done', valJson: 'true');
+        map['onboarding_done'] = 'true';
         onboardingDone = true;
       }
       if (prefs.containsKey('onboarding_done')) {
@@ -106,6 +120,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
       final restoredContainer = ProviderContainer(
         overrides: [
           platformServicesProvider.overrideWithValue(_platform),
+          userPrefsProvider.overrideWith((_) async => Map.of(map)),
           if (int.tryParse(map['budget_mins'] ?? '') case final int budget?)
             budgetMinsProvider.overrideWith(() => IntSettingNotifier(budget)),
           themeModeProvider.overrideWith(
@@ -161,8 +176,8 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
     return MaterialApp(
       title: 'grater · Starting',
       debugShowCheckedModeBanner: false,
-      theme: graterTheme(Brightness.light),
-      darkTheme: graterTheme(Brightness.dark),
+      theme: graterLightTheme,
+      darkTheme: graterDarkTheme,
       themeMode: ThemeMode.system,
       home: const BootstrapLoadingScreen(),
     );
@@ -184,8 +199,8 @@ class GraterApp extends ConsumerWidget {
     return MaterialApp(
       title: 'grater · GATE CS 2027',
       debugShowCheckedModeBanner: false,
-      theme: graterTheme(Brightness.light),
-      darkTheme: graterTheme(Brightness.dark),
+      theme: graterLightTheme,
+      darkTheme: graterDarkTheme,
       themeMode: themeMode,
       home: showOnboarding
           ? OnboardingFlow(onFinished: onOnboardingFinished)

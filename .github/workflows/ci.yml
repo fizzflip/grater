@@ -18,17 +18,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
       - uses: mozilla-actions/sccache-action@v0.0.11
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
       - uses: extractions/setup-crate@v2
         with:
           repo: tamasfe/taplo
       - run: taplo fmt --check Cargo.toml crates/*/Cargo.toml
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - name: Show sccache stats
         if: always()
         run: sccache --show-stats
@@ -44,8 +41,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - run: pip install -r tools/requirements.txt ruff yamllint
-      - run: npm install -g markdownlint-cli2
+      - run: pip install -r tools/requirements.txt "ruff==0.17.4" "yamllint==1.38.0"
+      - run: npm install -g markdownlint-cli2@0.24.2
       - run: ruff check tools && ruff format --check tools
       - run: yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml
       - run: markdownlint-cli2

@@ -12,10 +12,14 @@ use gate_test_support::{TempDirGuard, repo_root};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-// gate_ffi stores one global EngineRuntime, so integration tests must serialize.
-static RUNTIME_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// gate_ffi stores one global runtime, so integration tests must serialize.
+static RUNTIME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn seed_edge_content_db(path: &Path) {
+fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
+    RUNTIME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn seed_edge_content_db(path: &Path) -> String {
     let conn = StorageEngine::create_content_db(path, "ffi-fx", "test", 1_766_000_000_000).unwrap();
     conn.execute(
         "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
@@ -24,28 +28,34 @@ fn seed_edge_content_db(path: &Path) {
         [],
     )
     .unwrap();
-    let original = b"RIFF\x00\x00\x00\x00WEBPfake-webp-payload";
-    let compressed = zstd::encode_all(&original[..], 3).unwrap();
+    let raw_webp = b"RIFF\x00\x00\x00\x00WEBPfake-webp-payload";
+    let bad_bytes = b"\xDE\xAD\xBE\xEF";
+    let mut bin = Vec::with_capacity(raw_webp.len() + bad_bytes.len());
+    bin.extend_from_slice(raw_webp);
+    let bad_off = bin.len() as i64;
+    bin.extend_from_slice(bad_bytes);
+    let assets_bin = path.with_file_name("assets.bin");
+    std::fs::write(&assets_bin, &bin).unwrap();
     conn.execute(
-        "INSERT INTO assets (asset_id, mime_type, encoding, data) VALUES
-            ('a_zstd','image/webp','zstd',?1),
-            ('a_corrupt','image/webp','zstd',X'DEADBEEF')",
-        params![compressed],
+        "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len) VALUES
+            ('a_raw','image/webp','raw',0,?1),
+            ('a_bad','image/webp','zstd',?2,?3)",
+        params![raw_webp.len() as i64, bad_off, bad_bytes.len() as i64],
     )
     .unwrap();
     conn.execute(
         "INSERT INTO questions (
             id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
             gradeable, source_label, year, deprecated_2027, answer_source,
-            prompt_ast, answer_json, solution_ast, search_text
+            prompt_ast, answer_json, solution_ast
          ) VALUES
             ('q_mcq','coa.cache_mem','MCQ',2,-0.6666666666666666,165,3,1,'S1',2025,0,'OFFICIAL',
-             '[{\"t\":\"asset_image\",\"asset_id\":\"a_zstd\",\"alt\":\"\"}]',
-             '{\"mode\":\"mcq\",\"alternatives\":[1]}','[]','cache memory'),
+             '[{\"t\":\"asset_image\",\"asset_id\":\"a_raw\",\"alt\":\"\"}]',
+             '{\"mode\":\"mcq\",\"alternatives\":[1]}','[]'),
             ('q_legacy_null','coa.cache_mem','descriptive',NULL,0.0,90,3,0,'S2',1991,0,'DERIVED',
-             '[]',NULL,'[]','legacy null marks → αβγ'),
+             '[]',NULL,'[]'),
             ('q_depr','cn.legacy_proto','MCQ',1,-0.3333333333333333,90,3,0,'S3',2010,1,'EXCLUDED',
-             '[]','{\"mode\":\"mcq\",\"alternatives\":[0]}','[]','deprecated')",
+             '[]','{\"mode\":\"mcq\",\"alternatives\":[0]}','[]')",
         [],
     )
     .unwrap();
@@ -56,14 +66,16 @@ fn seed_edge_content_db(path: &Path) {
         [],
     )
     .unwrap();
+    assets_bin.to_string_lossy().into_owned()
 }
 
-#[tokio::test]
-async fn full_corpus_ffi_roundtrip() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn full_corpus_ffi_roundtrip() {
+    let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let content = root.join("out/content.db");
-    if !content.is_file() {
+    let assets = root.join("out/assets.bin");
+    if !content.is_file() || !assets.is_file() {
         println!("[full_corpus_ffi_roundtrip] skipped (out/content.db absent)");
         return;
     }
@@ -72,19 +84,21 @@ async fn full_corpus_ffi_roundtrip() {
         init_engine(
             dir.path().join("user.db").to_string_lossy().into_owned(),
             content.to_string_lossy().into_owned(),
+            assets.to_string_lossy().into_owned(),
+            0,
+            -1,
             "dev_ffi".into(),
             "2027-02-07".into(),
         )
-        .await
         .unwrap(),
         "ready"
     );
 
-    let plan = get_daily_plan(60).await.unwrap();
+    let plan = get_daily_plan(60).unwrap();
     assert!(!plan.items.is_empty());
     assert_eq!(plan.target_retention, 0.90);
 
-    let q = get_question_detail("CS-2026-S1-Q1".into()).await.unwrap();
+    let q = get_question_detail("CS-2026-S1-Q1".into()).unwrap();
     assert_eq!(q.id, "CS-2026-S1-Q1");
     assert!(matches!(q.marks, Some(1 | 2)));
     assert!(q.gradeable);
@@ -98,8 +112,7 @@ async fn full_corpus_ffi_roundtrip() {
         .as_str()
         .unwrap()
         .to_string();
-    let (mime, bytes) = get_asset_bytes(crop_id).await.unwrap();
-    assert_eq!(mime, "image/webp");
+    let bytes = get_asset_bytes(crop_id).unwrap();
     assert_eq!(&bytes[..4], b"RIFF");
 
     let verdict = submit_attempt(
@@ -109,52 +122,51 @@ async fn full_corpus_ffi_roundtrip() {
         "SURE".into(),
         0,
     )
-    .await
     .unwrap();
     assert_eq!(verdict.fsrs_rating, 1);
     assert!(!verdict.false_mastery);
     assert!(!verdict.correct_answer_display.is_empty());
-    tag_attempt_error(verdict.attempt_id, "CONCEPT_GAP".into())
-        .await
-        .unwrap();
+    tag_attempt_error(verdict.attempt_id, "CONCEPT_GAP".into()).unwrap();
 
-    let dash = get_diagnostics(14).await.unwrap();
+    let dash = get_diagnostics(14).unwrap();
     assert_eq!(dash.top_roi.len(), 10);
+    assert!(dash.mistakes_count >= 1);
     assert!(
         !get_topic_question_ids("coa.cache_mem".into(), 5)
-            .await
             .unwrap()
             .is_empty()
     );
-    assert!(!search_offline("cache".into(), 5).await.unwrap().is_empty());
+    assert!(!search_offline("cache".into(), 5).unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn zstd_asset_decompression() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
-    let dir = TempDirGuard::new("ffi_zstd");
+#[test]
+fn raw_asset_pread_and_bounds_check() {
+    let _guard = lock_runtime();
+    let dir = TempDirGuard::new("ffi_raw_asset");
     let content_path = dir.path().join("content.db");
-    seed_edge_content_db(&content_path);
+    let assets_path = seed_edge_content_db(&content_path);
 
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
-        "dev_zstd".into(),
+        assets_path,
+        0,
+        -1,
+        "dev_raw".into(),
         "2027-02-07".into(),
     )
-    .await
     .unwrap();
-    let (mime, bytes) = get_asset_bytes("a_zstd".into()).await.unwrap();
-    assert_eq!(mime, "image/webp");
+    let bytes = get_asset_bytes("a_raw".into()).unwrap();
     assert_eq!(bytes, b"RIFF\x00\x00\x00\x00WEBPfake-webp-payload");
+    assert!(get_asset_bytes("a_bad".into()).is_err());
 }
 
-#[tokio::test]
-async fn init_engine_validation_and_reinit() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn init_engine_validation_and_reinit() {
+    let _guard = lock_runtime();
     let dir = TempDirGuard::new("ffi_init_val");
     let content_path = dir.path().join("content.db");
-    seed_edge_content_db(&content_path);
+    let assets_path = seed_edge_content_db(&content_path);
     let user_path = dir.path().join("user.db");
 
     for bad_date in ["2027-2-7", " 2027-02-07 ", "2027-13-01", "not-a-date"] {
@@ -162,10 +174,12 @@ async fn init_engine_validation_and_reinit() {
             init_engine(
                 user_path.to_string_lossy().into_owned(),
                 content_path.to_string_lossy().into_owned(),
+                assets_path.clone(),
+                0,
+                -1,
                 "dev_val".into(),
                 bad_date.into(),
             )
-            .await
             .is_err(),
             "expected date rejection for {bad_date:?}"
         );
@@ -175,10 +189,12 @@ async fn init_engine_validation_and_reinit() {
         init_engine(
             user_path.to_string_lossy().into_owned(),
             dir.path().join("missing.db").to_string_lossy().into_owned(),
+            assets_path.clone(),
+            0,
+            -1,
             "dev_val".into(),
             "2027-02-07".into(),
         )
-        .await
         .is_err()
     );
 
@@ -189,10 +205,12 @@ async fn init_engine_validation_and_reinit() {
         init_engine(
             user_path.to_string_lossy().into_owned(),
             empty_meta.to_string_lossy().into_owned(),
+            assets_path.clone(),
+            0,
+            -1,
             "dev_val".into(),
             "2027-02-07".into(),
         )
-        .await
         .is_err()
     );
 
@@ -209,10 +227,12 @@ async fn init_engine_validation_and_reinit() {
         init_engine(
             user_path.to_string_lossy().into_owned(),
             bad_schema.to_string_lossy().into_owned(),
+            assets_path.clone(),
+            0,
+            -1,
             "dev_val".into(),
             "2027-02-07".into(),
         )
-        .await
         .is_err()
     );
 
@@ -220,55 +240,52 @@ async fn init_engine_validation_and_reinit() {
     init_engine(
         user_path.to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
+        assets_path,
+        0,
+        -1,
         "dev_val".into(),
         "2030-02-07".into(),
     )
-    .await
     .unwrap();
-    let plan = get_daily_plan(60).await.unwrap();
+    let plan = get_daily_plan(60).unwrap();
     assert_eq!(plan.target_retention, 0.88);
 }
 
-#[tokio::test]
-async fn error_paths_and_guardrails() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn error_paths_and_guardrails() {
+    let _guard = lock_runtime();
     let dir = TempDirGuard::new("ffi_errors");
     let content_path = dir.path().join("content.db");
-    seed_edge_content_db(&content_path);
+    let assets_path = seed_edge_content_db(&content_path);
     let user_path = dir.path().join("user.db");
     init_engine(
         user_path.to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
+        assets_path,
+        0,
+        -1,
         "dev_err".into(),
         "2027-02-07".into(),
     )
-    .await
     .unwrap();
 
     // Legacy NULL marks decodes cleanly as None; answer lookup matches anti-leak semantics.
-    let legacy = get_question_detail("q_legacy_null".into()).await.unwrap();
+    let legacy = get_question_detail("q_legacy_null".into()).unwrap();
     assert_eq!(legacy.marks, None);
     assert!(!legacy.gradeable);
     assert_eq!(
-        get_question_answer("q_mcq".into()).await.unwrap(),
+        get_question_answer("q_mcq".into()).unwrap(),
         Some("Option B".into())
     );
-    assert_eq!(
-        get_question_answer("q_legacy_null".into()).await.unwrap(),
-        None
-    );
-    assert!(get_question_answer("NO-SUCH".into()).await.is_err());
+    assert_eq!(get_question_answer("q_legacy_null".into()).unwrap(), None);
+    assert!(get_question_answer("NO-SUCH".into()).is_err());
 
-    assert!(get_question_detail("NO-SUCH".into()).await.is_err());
-    assert!(get_asset_bytes("NO-SUCH".into()).await.is_err());
-    assert!(get_asset_bytes("a_corrupt".into()).await.is_err());
+    assert!(get_question_detail("NO-SUCH".into()).is_err());
+    assert!(get_asset_bytes("NO-SUCH".into()).is_err());
+    assert!(get_asset_bytes("a_bad".into()).is_err());
 
     // Invalid response / confidence / non-gradeable / deprecated / variant mismatch.
-    assert!(
-        submit_attempt(None, "q_mcq".into(), "not-json".into(), "SURE".into(), 1000)
-            .await
-            .is_err()
-    );
+    assert!(submit_attempt(None, "q_mcq".into(), "not-json".into(), "SURE".into(), 1000).is_err());
     assert!(
         submit_attempt(
             None,
@@ -277,7 +294,6 @@ async fn error_paths_and_guardrails() {
             "CERTAIN".into(),
             1000,
         )
-        .await
         .is_err()
     );
     assert!(
@@ -288,7 +304,6 @@ async fn error_paths_and_guardrails() {
             "SURE".into(),
             1000,
         )
-        .await
         .is_err()
     );
     assert!(
@@ -299,7 +314,6 @@ async fn error_paths_and_guardrails() {
             "SURE".into(),
             1000,
         )
-        .await
         .is_err()
     );
     assert!(
@@ -310,7 +324,6 @@ async fn error_paths_and_guardrails() {
             "SURE".into(),
             1000,
         )
-        .await
         .is_err()
     );
 
@@ -322,20 +335,14 @@ async fn error_paths_and_guardrails() {
         "SURE".into(),
         5000,
     )
-    .await
     .unwrap();
     assert!(!graded.is_correct);
     assert!(graded.false_mastery);
     assert_eq!(graded.correct_answer_display, "Option B");
 
     // Invalid tag and nonexistent attempt_id must both fail without writing dangling events.
-    assert!(
-        tag_attempt_error("no-such-id".into(), "BOGUS".into())
-            .await
-            .is_err()
-    );
+    assert!(tag_attempt_error("no-such-id".into(), "BOGUS".into()).is_err());
     let err = tag_attempt_error("no-such-id".into(), "CONCEPT_GAP".into())
-        .await
         .unwrap_err()
         .to_string();
     assert!(err.contains("attempt not found"));
@@ -350,53 +357,48 @@ async fn error_paths_and_guardrails() {
     assert_eq!(dangling, 0);
 
     // Search edge cases (empty, quotes, FTS5 keywords, punctuation, limit=0, UTF-8).
-    assert!(search_offline("".into(), 10).await.unwrap().is_empty());
-    assert!(
-        search_offline("  \"\"  ".into(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(search_offline("cache".into(), 0).await.unwrap().is_empty());
-    let hits = search_offline("cache".into(), 10).await.unwrap();
+    assert!(search_offline("".into(), 10).unwrap().is_empty());
+    assert!(search_offline("  \"\"  ".into(), 10).unwrap().is_empty());
+    assert!(search_offline("cache".into(), 0).unwrap().is_empty());
+    let hits = search_offline("cache".into(), 10).unwrap();
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|h| h.snippet.contains("αβγ")));
-    let _ = search_offline("OR C++ a:b NOT NEAR".into(), 10)
-        .await
-        .unwrap();
+    let _ = search_offline("OR C++ a:b NOT NEAR".into(), 10).unwrap();
 
     // Defensive unsupported-encoding error path (bypassing content CHECK constraint).
     let bad_enc_db = dir.path().join("bad_enc.db");
+    let bad_enc_bin = dir.path().join("bad_enc.bin");
+    std::fs::write(&bad_enc_bin, b"\x01\x02\x03\x04").unwrap();
     let bc = Connection::open(&bad_enc_db).unwrap();
     bc.execute_batch(
         "CREATE TABLE pack_meta (pack_id TEXT PRIMARY KEY, schema_ver INTEGER NOT NULL, content_ver TEXT NOT NULL, built_at_ms INTEGER NOT NULL);
-         INSERT INTO pack_meta VALUES ('bad_enc', 1, 'test', 0);
-         CREATE TABLE assets (asset_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, encoding TEXT NOT NULL, data BLOB NOT NULL);
-         INSERT INTO assets VALUES ('a_bad_enc', 'image/webp', 'brotli', X'01020304');",
+         INSERT INTO pack_meta VALUES ('bad_enc', 2, 'test', 0);
+         CREATE TABLE assets (asset_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, encoding TEXT NOT NULL, byte_offset INTEGER NOT NULL, byte_len INTEGER NOT NULL);
+         INSERT INTO assets VALUES ('a_bad_enc', 'image/webp', 'brotli', 0, 4);",
     )
     .unwrap();
     drop(bc);
     init_engine(
         user_path.to_string_lossy().into_owned(),
         bad_enc_db.to_string_lossy().into_owned(),
+        bad_enc_bin.to_string_lossy().into_owned(),
+        0,
+        -1,
         "dev_err".into(),
         "2027-02-07".into(),
     )
-    .await
     .unwrap();
-    let enc_err = get_asset_bytes("a_bad_enc".into())
-        .await
-        .unwrap_err()
-        .to_string();
+    let enc_err = get_asset_bytes("a_bad_enc".into()).unwrap_err().to_string();
     assert!(enc_err.contains("unsupported asset encoding: brotli"));
 }
 
-#[tokio::test]
-async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
+    let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let content = root.join("out/content.db");
-    if !content.is_file() {
+    let assets = root.join("out/assets.bin");
+    if !content.is_file() || !assets.is_file() {
         println!(
             "[full_corpus_all_3406_questions_and_utf8_search_sweep] skipped (out/content.db absent)"
         );
@@ -406,10 +408,12 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
         content.to_string_lossy().into_owned(),
+        assets.to_string_lossy().into_owned(),
+        0,
+        -1,
         "dev_sweep".into(),
         "2027-02-07".into(),
     )
-    .await
     .unwrap();
 
     let ro = Connection::open(&content).unwrap();
@@ -424,7 +428,7 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
 
     let mut null_marks = 0usize;
     for qid in &ids {
-        let d = get_question_detail(qid.clone()).await.unwrap();
+        let d = get_question_detail(qid.clone()).unwrap();
         if d.marks.is_none() {
             null_marks += 1;
             assert!(!d.gradeable, "{qid}: gradeable row had NULL marks");
@@ -436,7 +440,6 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
     }
     assert_eq!(null_marks, 450);
 
-    // Includes all 14 terms previously proven to trigger UTF-8 byte-slice panics.
     let queries = [
         "the",
         "sum",
@@ -461,7 +464,7 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
     ];
     let mut total_hits = 0usize;
     for q in queries {
-        let hits = search_offline(q.into(), 50).await.unwrap();
+        let hits = search_offline(q.into(), 50).unwrap();
         total_hits += hits.len();
     }
     assert!(total_hits > 100);
@@ -474,27 +477,31 @@ async fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
     );
 }
 
-#[tokio::test]
-async fn dynamic_exam_date_persists_across_reinit() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn dynamic_exam_date_persists_across_reinit() {
+    let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let content = root.join("out/content.db");
-    if !content.is_file() {
+    let assets = root.join("out/assets.bin");
+    if !content.is_file() || !assets.is_file() {
         return;
     }
     let dir = TempDirGuard::new("ffi_exam_date");
     let user = dir.path().join("user.db").to_string_lossy().into_owned();
     let content_s = content.to_string_lossy().into_owned();
+    let assets_s = assets.to_string_lossy().into_owned();
     init_engine(
         user.clone(),
         content_s.clone(),
+        assets_s.clone(),
+        0,
+        -1,
         "dev_date".into(),
         "".into(),
     )
-    .await
     .unwrap();
-    assert_eq!(get_exam_date().await.unwrap(), None);
-    assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.88);
+    assert_eq!(get_exam_date().unwrap(), None);
+    assert_eq!(get_daily_plan(30).unwrap().target_retention, 0.88);
 
     let days_since_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -502,7 +509,6 @@ async fn dynamic_exam_date_persists_across_reinit() {
         .as_secs()
         .div_euclid(86_400) as i64
         + 45;
-    // Howard Hinnant's civil_from_days.
     let z = days_since_epoch + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097) as u64;
@@ -514,53 +520,63 @@ async fn dynamic_exam_date_persists_across_reinit() {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     let target_iso = format!("{y:04}-{m:02}-{d:02}");
-    assert_eq!(set_exam_date(target_iso.clone()).await.unwrap(), target_iso);
+    assert_eq!(set_exam_date(target_iso.clone()).unwrap(), target_iso);
     assert_eq!(
-        get_exam_date().await.unwrap().as_deref(),
+        get_exam_date().unwrap().as_deref(),
         Some(target_iso.as_str())
     );
 
-    // Re-initialize with empty ISO -> reads persisted pref back from user_state.db.
-    init_engine(user, content_s, "dev_date".into(), "".into())
-        .await
-        .unwrap();
+    init_engine(
+        user,
+        content_s,
+        assets_s,
+        0,
+        -1,
+        "dev_date".into(),
+        "".into(),
+    )
+    .unwrap();
     assert_eq!(
-        get_exam_date().await.unwrap().as_deref(),
+        get_exam_date().unwrap().as_deref(),
         Some(target_iso.as_str())
     );
-    // Relative +45 days always falls inside 22..=60 -> ratchet 0.90 (up from 0.88 when unset).
-    assert_eq!(get_daily_plan(30).await.unwrap().target_retention, 0.90);
+    assert_eq!(get_daily_plan(30).unwrap().target_retention, 0.90);
 }
 
-#[tokio::test]
-async fn topic_titles_are_human_readable() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn topic_titles_are_human_readable() {
+    let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let content = root.join("out/content.db");
-    if !content.is_file() {
+    let assets = root.join("out/assets.bin");
+    if !content.is_file() || !assets.is_file() {
         return;
     }
     let dir = TempDirGuard::new("ffi_topic_titles");
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
         content.to_string_lossy().into_owned(),
+        assets.to_string_lossy().into_owned(),
+        0,
+        -1,
         "dev_titles".into(),
         "".into(),
     )
-    .await
     .unwrap();
 
-    let titles = get_topic_titles().await.unwrap();
+    let titles = get_topic_titles().unwrap();
     assert!(titles.len() >= 54);
     let verbal = titles.iter().find(|t| t.id == "ga.verbal").unwrap();
     assert_eq!(verbal.title, "Verbal Aptitude");
 }
 
-#[tokio::test]
-async fn search_offline_orders_by_bm25_rank() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn search_offline_orders_by_bm25_rank() {
+    let _guard = lock_runtime();
     let dir = TempDirGuard::new("ffi_bm25");
     let content_path = dir.path().join("content.db");
+    let assets_path = dir.path().join("assets.bin");
+    std::fs::write(&assets_path, b"").unwrap();
     let conn = StorageEngine::create_content_db(&content_path, "ffi-bm25", "test", 0).unwrap();
     conn.execute(
         "INSERT INTO search_fts (entity_type, entity_id, topic_id, title, body) VALUES
@@ -574,59 +590,53 @@ async fn search_offline_orders_by_bm25_rank() {
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
+        assets_path.to_string_lossy().into_owned(),
+        0,
+        -1,
         "dev_bm25".into(),
         "".into(),
     )
-    .await
     .unwrap();
-    let hits = search_offline("paging".into(), 10).await.unwrap();
+    let hits = search_offline("paging".into(), 10).unwrap();
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].entity_id, "Z_STRONG");
     assert_eq!(hits[1].entity_id, "A_WEAK");
 }
 
-#[tokio::test]
-async fn design_support_commands_round_trip() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn design_support_commands_round_trip() {
+    let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let content = root.join("out/content.db");
-    if !content.is_file() {
+    let assets = root.join("out/assets.bin");
+    if !content.is_file() || !assets.is_file() {
         return;
     }
     let dir = TempDirGuard::new("ffi_design_support");
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
         content.to_string_lossy().into_owned(),
+        assets.to_string_lossy().into_owned(),
+        0,
+        -1,
         "dev_design".into(),
         "".into(),
     )
-    .await
     .unwrap();
 
-    set_user_pref("focus_subjects".into(), r#"["coa","os"]"#.into())
-        .await
-        .unwrap();
+    set_user_pref("focus_subjects".into(), r#"["coa","os"]"#.into()).unwrap();
     assert!(
         get_user_prefs()
-            .await
             .unwrap()
             .iter()
             .any(|p| p.key == "focus_subjects")
     );
-    assert!(
-        set_user_pref("bad".into(), "not-json".into())
-            .await
-            .is_err()
-    );
+    assert!(set_user_pref("bad".into(), "not-json".into()).is_err());
 
-    set_user_pref("onboarding_done".into(), "true".into())
-        .await
-        .unwrap();
-    let ids = get_topic_question_ids("coa.cache_mem".into(), 3)
-        .await
-        .unwrap();
-    let sid = start_sprint_session("DAILY_SPRINT".into()).await.unwrap();
-    assert!(start_sprint_session("BOGUS".into()).await.is_err());
+    set_user_pref("onboarding_done".into(), "true".into()).unwrap();
+    let ids = get_topic_question_ids("coa.cache_mem".into(), 3).unwrap();
+    let sid = start_sprint_session("DAILY_SPRINT".into()).unwrap();
+    assert!(start_sprint_session("BOGUS".into()).is_err());
     let verdict = submit_attempt(
         Some(sid.clone()),
         ids[0].clone(),
@@ -634,39 +644,39 @@ async fn design_support_commands_round_trip() {
         "SURE".into(),
         1000,
     )
-    .await
     .unwrap();
-    finish_sprint_session(sid.clone()).await.unwrap();
-    assert!(finish_sprint_session("missing".into()).await.is_err());
-    let history = get_sprint_history(10).await.unwrap();
+    finish_sprint_session(sid.clone()).unwrap();
+    assert!(finish_sprint_session("missing".into()).is_err());
+    let history = get_sprint_history(10).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].session_id, sid);
     assert_eq!(history[0].mode, "DAILY_SPRINT");
     assert_eq!(history[0].total_questions, 1);
     assert_eq!(history[0].skipped, 1);
 
-    tag_attempt_error(verdict.attempt_id.clone(), "CONCEPT_GAP".into())
-        .await
-        .unwrap();
-    assert!(!get_mistakes(30, None, 20).await.unwrap().is_empty());
+    tag_attempt_error(verdict.attempt_id.clone(), "CONCEPT_GAP".into()).unwrap();
+    assert!(!get_mistakes(30, None, 20).unwrap().is_empty());
     assert_eq!(
         get_mistakes(30, Some("CONCEPT_GAP".into()), 20)
-            .await
             .unwrap()
             .len(),
         1
     );
-    assert!(get_mistakes(30, Some("BAD_TAG".into()), 20).await.is_err());
+    assert!(get_mistakes(30, Some("BAD_TAG".into()), 20).is_err());
 
-    let export = export_user_data().await.unwrap();
+    let dash = get_diagnostics(30).unwrap();
+    assert_eq!(dash.sprints_count, 1);
+    assert_eq!(dash.mistakes_count, 1);
+
+    let export = export_user_data().unwrap();
     assert!(export.contains("focus_subjects"));
     assert!(export.contains(&ids[0]));
     assert!(export.contains(&sid));
 
-    reset_progress().await.unwrap();
-    assert!(get_mistakes(30, None, 20).await.unwrap().is_empty());
-    assert!(get_sprint_history(10).await.unwrap().is_empty());
-    let prefs_after = get_user_prefs().await.unwrap();
+    reset_progress().unwrap();
+    assert!(get_mistakes(30, None, 20).unwrap().is_empty());
+    assert!(get_sprint_history(10).unwrap().is_empty());
+    let prefs_after = get_user_prefs().unwrap();
     assert!(prefs_after.iter().all(|p| p.key != "focus_subjects"));
     assert!(
         prefs_after
@@ -675,12 +685,12 @@ async fn design_support_commands_round_trip() {
     );
 }
 
-#[tokio::test]
-async fn orphaned_sessions_finalize_on_reinit() {
-    let _guard = RUNTIME_TEST_LOCK.lock().await;
+#[test]
+fn orphaned_sessions_finalize_on_reinit() {
+    let _guard = lock_runtime();
     let dir = TempDirGuard::new("ffi_orphan_sessions");
     let content_path = dir.path().join("content.db");
-    seed_edge_content_db(&content_path);
+    let assets_path = seed_edge_content_db(&content_path);
     let user_path = dir.path().join("user.db");
     let user_s = user_path.to_string_lossy().into_owned();
     let content_s = content_path.to_string_lossy().into_owned();
@@ -688,15 +698,17 @@ async fn orphaned_sessions_finalize_on_reinit() {
     init_engine(
         user_s.clone(),
         content_s.clone(),
+        assets_path.clone(),
+        0,
+        -1,
         "dev_orph".into(),
         "".into(),
     )
-    .await
     .unwrap();
 
     // Start two sessions without calling finish_sprint_session: one with an attempt, one empty.
-    let sid_with_attempt = start_sprint_session("DAILY_SPRINT".into()).await.unwrap();
-    let _sid_empty = start_sprint_session("TOPIC_DRILL".into()).await.unwrap();
+    let sid_with_attempt = start_sprint_session("DAILY_SPRINT".into()).unwrap();
+    let _sid_empty = start_sprint_session("TOPIC_DRILL".into()).unwrap();
     submit_attempt(
         Some(sid_with_attempt.clone()),
         "q_mcq".into(),
@@ -704,15 +716,21 @@ async fn orphaned_sessions_finalize_on_reinit() {
         "SURE".into(),
         4_000,
     )
-    .await
     .unwrap();
-    assert!(get_sprint_history(10).await.unwrap().is_empty());
+    assert!(get_sprint_history(10).unwrap().is_empty());
 
     // Simulated process restart: init_engine recovers the session with attempts and hides the empty one.
-    init_engine(user_s, content_s, "dev_orph".into(), "".into())
-        .await
-        .unwrap();
-    let history = get_sprint_history(10).await.unwrap();
+    init_engine(
+        user_s,
+        content_s,
+        assets_path,
+        0,
+        -1,
+        "dev_orph".into(),
+        "".into(),
+    )
+    .unwrap();
+    let history = get_sprint_history(10).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].session_id, sid_with_attempt);
     assert_eq!(history[0].total_questions, 1);

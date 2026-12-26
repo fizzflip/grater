@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';

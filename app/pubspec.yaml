@@ -14,7 +14,6 @@ dependencies:
   fl_chart: ^1.3.2
   material_ui: ^1.14.0
   path_provider: ^2.1.7
-  phosphoricons_flutter: ^1.1.0
   shared_preferences: ^2.5.6
 dev_dependencies:
   flutter_test:
@@ -25,9 +24,16 @@ flutter:
   uses-material-design: true
   assets:
     - assets/content.db
+    - assets/assets.bin
     - assets/pack_manifest.json
     - assets/sounds/
   fonts:
+    - family: PhosphorRegular
+      fonts:
+        - asset: assets/fonts/Phosphor.ttf
+    - family: PhosphorFill
+      fonts:
+        - asset: assets/fonts/Phosphor-Fill.ttf
     - family: Manrope
       fonts:
         - asset: assets/fonts/Manrope-400.ttf

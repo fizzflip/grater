@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../core/app_constants.dart';
@@ -110,222 +110,291 @@ class SprintSummarySheet extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: ListView(
+          child: CustomScrollView(
             controller: scrollController,
-            padding: const EdgeInsets.fromLTRB(
-              GraterTokens.pageMargin,
-              GraterTokens.lg,
-              GraterTokens.pageMargin,
-              GraterTokens.lg,
-            ),
-            children: [
-              // Open hero outcome on surface
-              Row(
-                children: [
-                  PhosphorIcon(
-                    PhosphorIconsFill.checkCircle,
-                    size: 18,
-                    color: GraterTokens.success(dark),
-                  ),
-                  const SizedBox(width: GraterTokens.xs),
-                  Text(
-                    'Sprint complete',
-                    style: tt.labelLarge?.copyWith(
-                      color: GraterTokens.success(dark),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: GraterTokens.xs),
-              Text(
-                '${total.toStringAsFixed(2)} / $maxMarks marks',
-                style: tt.displayMedium?.copyWith(color: cs.onSurface),
-              ),
-              const SizedBox(height: GraterTokens.xs),
-              Text(
-                '${formatElapsedMs(elapsedMs)} elapsed · '
-                '${(targetRetention * 100).round()}% FSRS target retention',
-                style: tt.bodySmall,
-              ),
-              const SizedBox(height: GraterTokens.lg),
-              // 3-column semantic KPI grid
-              Row(
-                children: [
-                  Expanded(
-                    child: _kpiTile(
-                      label: 'Correct',
-                      value: '$correct',
-                      bg: GraterTokens.successContainer(dark),
-                      fg: GraterTokens.onSuccessContainer(dark),
-                    ),
-                  ),
-                  const SizedBox(width: GraterTokens.sm),
-                  Expanded(
-                    child: _kpiTile(
-                      label: 'Skipped',
-                      value: '$skipped',
-                      bg: GraterTokens.warningContainer(dark),
-                      fg: GraterTokens.onWarningContainer(dark),
-                    ),
-                  ),
-                  const SizedBox(width: GraterTokens.sm),
-                  Expanded(
-                    child: _kpiTile(
-                      label: falseMastery > 0 ? 'False mastery' : 'Wrong',
-                      value: falseMastery > 0 ? '$falseMastery' : '$wrongCount',
-                      bg: cs.errorContainer,
-                      fg: cs.onErrorContainer,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: GraterTokens.xl),
-              Text('FSRS schedule updates', style: tt.titleMedium),
-              const SizedBox(height: GraterTokens.sm),
-              if (verdicts.isEmpty)
-                GraterCard(
-                  child: Text(
-                    'No attempts recorded in this sprint.',
-                    style: tt.bodySmall,
-                  ),
-                )
-              else
-                GraterCard(
-                  padding: EdgeInsets.zero,
-                  borderRadius: BorderRadius.circular(GraterTokens.radius),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  GraterTokens.pageMargin,
+                  GraterTokens.lg,
+                  GraterTokens.pageMargin,
+                  0,
+                ),
+                sliver: SliverToBoxAdapter(
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (var i = 0; i < verdicts.length; i++) ...[
-                        if (i > 0) const Divider(height: 1),
-                        InkWell(
-                          onTap: onReviewIndex == null
-                              ? null
-                              : () => onReviewIndex!(i),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GraterTokens.md,
-                              vertical: GraterTokens.sm,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        reviews.isNotEmpty && i < reviews.length
-                                            ? reviews[i].topicTitle
-                                            : 'Question ${i + 1}',
-                                        style: tt.titleSmall,
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${reviews.isNotEmpty && i < reviews.length ? '${reviews[i].qType} · ' : ''}'
-                                        '${verdicts[i].isSkipped
-                                            ? 'Skipped'
-                                            : verdicts[i].isCorrect
-                                            ? 'Correct'
-                                            : 'Incorrect'}'
-                                        '${verdicts[i].falseMastery ? ' (False mastery)' : ''}'
-                                        ' · ${formatSignedMarks(verdicts[i].scoreDelta)} marks',
-                                        style: tt.bodySmall,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: GraterTokens.sm),
-                                StatusBadge(
-                                  label: verdicts[i].falseMastery
-                                      ? 'Reset: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d'
-                                      : 'Next: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d',
-                                  background: verdicts[i].isCorrect
-                                      ? GraterTokens.successContainer(dark)
-                                      : verdicts[i].isSkipped
-                                      ? GraterTokens.warningContainer(dark)
-                                      : cs.errorContainer,
-                                  foreground: verdicts[i].isCorrect
-                                      ? GraterTokens.onSuccessContainer(dark)
-                                      : verdicts[i].isSkipped
-                                      ? GraterTokens.onWarningContainer(dark)
-                                      : cs.onErrorContainer,
-                                ),
-                                if (onReviewIndex != null) ...[
-                                  const SizedBox(width: GraterTokens.xs),
-                                  PhosphorIcon(
-                                    PhosphorIconsRegular.caretRight,
-                                    size: 16,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ],
-                              ],
+                      // Open hero outcome on surface
+                      Row(
+                        children: [
+                          PhosphorIcon(
+                            PhosphorIconsFill.checkCircle,
+                            size: 18,
+                            color: GraterTokens.success(dark),
+                          ),
+                          const SizedBox(width: GraterTokens.xs),
+                          Text(
+                            'Sprint complete',
+                            style: tt.labelLarge?.copyWith(
+                              color: GraterTokens.success(dark),
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(
+                        '${total.toStringAsFixed(2)} / $maxMarks marks',
+                        style: tt.displayMedium?.copyWith(color: cs.onSurface),
+                      ),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(
+                        '${formatElapsedMs(elapsedMs)} elapsed · '
+                        '${(targetRetention * 100).round()}% FSRS target retention',
+                        style: tt.bodySmall,
+                      ),
+                      const SizedBox(height: GraterTokens.lg),
+                      // 3-column semantic KPI grid
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _kpiTile(
+                              label: 'Correct',
+                              value: '$correct',
+                              bg: GraterTokens.successContainer(dark),
+                              fg: GraterTokens.onSuccessContainer(dark),
+                            ),
+                          ),
+                          const SizedBox(width: GraterTokens.sm),
+                          Expanded(
+                            child: _kpiTile(
+                              label: 'Skipped',
+                              value: '$skipped',
+                              bg: GraterTokens.warningContainer(dark),
+                              fg: GraterTokens.onWarningContainer(dark),
+                            ),
+                          ),
+                          const SizedBox(width: GraterTokens.sm),
+                          Expanded(
+                            child: _kpiTile(
+                              label: falseMastery > 0
+                                  ? 'False mastery'
+                                  : 'Wrong',
+                              value: falseMastery > 0
+                                  ? '$falseMastery'
+                                  : '$wrongCount',
+                              bg: cs.errorContainer,
+                              fg: cs.onErrorContainer,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: GraterTokens.xl),
+                      Text('FSRS schedule updates', style: tt.titleMedium),
+                      const SizedBox(height: GraterTokens.sm),
+                      if (verdicts.isEmpty)
+                        GraterCard(
+                          child: Text(
+                            'No attempts recorded in this sprint.',
+                            style: tt.bodySmall,
+                          ),
                         ),
-                      ],
                     ],
                   ),
                 ),
-              const SizedBox(height: GraterTokens.xl),
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: GraterTokens.sm,
-                  runSpacing: GraterTokens.xs,
-                  children: [
-                    Text('Confidence calibration', style: tt.titleMedium),
-                    Text(
-                      alignedText,
-                      style: GraterTokens.captionMono.copyWith(
-                        color: cs.primary,
-                      ),
-                    ),
-                  ],
-                ),
               ),
-              const SizedBox(height: GraterTokens.sm),
-              Row(
-                children: [
-                  for (var i = 0; i < 3; i++) ...[
-                    if (i > 0) const SizedBox(width: GraterTokens.sm),
-                    Expanded(
-                      child: Builder(
-                        builder: (_) {
-                          final code = const ['SURE', 'FIFTY', 'GUESS'][i];
-                          return Container(
-                            padding: const EdgeInsets.all(GraterTokens.sm),
-                            decoration: BoxDecoration(
-                              color: cs.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(
-                                GraterTokens.radiusMd,
+              if (verdicts.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GraterTokens.pageMargin,
+                  ),
+                  sliver: SliverList.builder(
+                    itemCount: verdicts.length,
+                    itemBuilder: (_, i) {
+                      final isFirst = i == 0;
+                      final isLast = i == verdicts.length - 1;
+                      final radius = BorderRadius.vertical(
+                        top: isFirst
+                            ? const Radius.circular(GraterTokens.radius)
+                            : Radius.zero,
+                        bottom: isLast
+                            ? const Radius.circular(GraterTokens.radius)
+                            : Radius.zero,
+                      );
+                      final verdict = verdicts[i];
+                      final review = reviews.isNotEmpty && i < reviews.length
+                          ? reviews[i]
+                          : null;
+                      return DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerLow,
+                          borderRadius: radius,
+                          border: Border(
+                            top: isFirst
+                                ? BorderSide(color: cs.outlineVariant)
+                                : BorderSide.none,
+                            left: BorderSide(color: cs.outlineVariant),
+                            right: BorderSide(color: cs.outlineVariant),
+                            bottom: BorderSide(color: cs.outlineVariant),
+                          ),
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: radius,
+                            onTap: onReviewIndex == null
+                                ? null
+                                : () => onReviewIndex!(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GraterTokens.md,
+                                vertical: GraterTokens.sm,
                               ),
-                              border: Border.all(color: cs.outlineVariant),
-                            ),
-                            child: Column(
-                              children: [
-                                Text(
-                                  formatConfidenceLabel(code),
-                                  style: tt.labelSmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          review != null
+                                              ? review.topicTitle
+                                              : 'Question ${i + 1}',
+                                          style: tt.titleSmall,
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${review != null ? '${review.qType} · ' : ''}'
+                                          '${verdict.isSkipped
+                                              ? 'Skipped'
+                                              : verdict.isCorrect
+                                              ? 'Correct'
+                                              : 'Incorrect'}'
+                                          '${verdict.falseMastery ? ' (False mastery)' : ''}'
+                                          ' · ${formatSignedMarks(verdict.scoreDelta)} marks',
+                                          style: tt.bodySmall,
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: GraterTokens.xs),
-                                Text(
-                                  '${calibrationCorrect[code] ?? 0}/${calibration[code] ?? 0}',
-                                  style: GraterTokens.mono(
-                                    size: 14,
-                                  ).copyWith(color: cs.onSurface),
-                                ),
-                              ],
+                                  const SizedBox(width: GraterTokens.sm),
+                                  StatusBadge(
+                                    label: verdict.falseMastery
+                                        ? 'Reset: ${verdict.nextIntervalDays.toStringAsFixed(1)}d'
+                                        : 'Next: ${verdict.nextIntervalDays.toStringAsFixed(1)}d',
+                                    background: verdict.isCorrect
+                                        ? GraterTokens.successContainer(dark)
+                                        : verdict.isSkipped
+                                        ? GraterTokens.warningContainer(dark)
+                                        : cs.errorContainer,
+                                    foreground: verdict.isCorrect
+                                        ? GraterTokens.onSuccessContainer(dark)
+                                        : verdict.isSkipped
+                                        ? GraterTokens.onWarningContainer(dark)
+                                        : cs.onErrorContainer,
+                                  ),
+                                  if (onReviewIndex != null) ...[
+                                    const SizedBox(width: GraterTokens.xs),
+                                    PhosphorIcon(
+                                      PhosphorIconsRegular.caretRight,
+                                      size: 16,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
-                          );
-                        },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  GraterTokens.pageMargin,
+                  GraterTokens.xl,
+                  GraterTokens.pageMargin,
+                  GraterTokens.lg,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: GraterTokens.sm,
+                          runSpacing: GraterTokens.xs,
+                          children: [
+                            Text(
+                              'Confidence calibration',
+                              style: tt.titleMedium,
+                            ),
+                            Text(
+                              alignedText,
+                              style: GraterTokens.captionMono.copyWith(
+                                color: cs.primary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ],
+                      const SizedBox(height: GraterTokens.sm),
+                      Row(
+                        children: [
+                          for (var i = 0; i < 3; i++) ...[
+                            if (i > 0) const SizedBox(width: GraterTokens.sm),
+                            Expanded(
+                              child: Builder(
+                                builder: (_) {
+                                  final code = const [
+                                    'SURE',
+                                    'FIFTY',
+                                    'GUESS',
+                                  ][i];
+                                  return Container(
+                                    padding: const EdgeInsets.all(
+                                      GraterTokens.sm,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: cs.surfaceContainerLow,
+                                      borderRadius: BorderRadius.circular(
+                                        GraterTokens.radiusMd,
+                                      ),
+                                      border: Border.all(
+                                        color: cs.outlineVariant,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Text(
+                                          formatConfidenceLabel(code),
+                                          style: tt.labelSmall?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: GraterTokens.xs),
+                                        Text(
+                                          '${calibrationCorrect[code] ?? 0}/${calibration[code] ?? 0}',
+                                          style: GraterTokens.mono(
+                                            size: 14,
+                                          ).copyWith(color: cs.onSurface),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

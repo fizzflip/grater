@@ -117,12 +117,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Today Q1'), findsOneWidget);
 
-      // Solving an attempt invalidates dailyPlanProvider and diagnosticsProvider.
+      // Solving an attempt while Today/Progress are hidden marks them dirty
+      // instead of recomputing hidden queries and charts mid-sprint.
       final prevPlans = bridge.getDailyPlanCalls;
       final prevDiags = bridge.getDiagnosticsCalls;
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
+      expect(bridge.getDailyPlanCalls, prevPlans);
+      expect(bridge.getDiagnosticsCalls, prevDiags);
+      expect(container.read(dirtyTabsProvider), containsAll([0, 3]));
+
+      // Visiting Today and Progress refreshes each dirty tab on demand.
+      container.read(tabIndexProvider.notifier).set(0);
+      await tester.pumpAndSettle();
       expect(bridge.getDailyPlanCalls, greaterThan(prevPlans));
+      container.read(tabIndexProvider.notifier).set(3);
+      await tester.pumpAndSettle();
       expect(bridge.getDiagnosticsCalls, greaterThan(prevDiags));
       expect(tester.takeException(), isNull);
     },
@@ -174,6 +184,8 @@ void main() {
           ],
           recommendedDetox: rust_api.DetoxPrescriptionDto.skipDiscipline,
           detoxReason: 'Lost 2.00 marks recently.',
+          mistakesCount: 3,
+          sprintsCount: 2,
         ),
         topicQuestionIds: {
           'coa.cache_mem': ['DRILL1'],
@@ -330,6 +342,8 @@ void main() {
         topRoi: [],
         recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
         detoxReason: 'No acute bleed.',
+        mistakesCount: 0,
+        sprintsCount: 0,
       ),
     );
 
@@ -428,6 +442,8 @@ void main() {
           ],
           recommendedDetox: rust_api.DetoxPrescriptionDto.msqDeconstructor,
           detoxReason: 'MSQ partial errors.',
+          mistakesCount: 2,
+          sprintsCount: 1,
         ),
       );
 
@@ -571,11 +587,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('AnalyticsScreen Mistakes count ignores active tag filter', (
+  testWidgets('AnalyticsScreen Mistakes count comes from dashboard counts', (
     tester,
   ) async {
     final bridge = FakeGraterBridge(
       examDate: _isoOffsetDays(45),
+      dashboard: const rust_api.DiagnosticDashboardDto(
+        bleed: [],
+        quadrants: [],
+        calibration: [],
+        topRoi: [],
+        recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
+        detoxReason: 'No acute bleed.',
+        mistakesCount: 2,
+        sprintsCount: 0,
+      ),
       mistakes: const [
         rust_api.MistakeRowDto(
           attemptId: 'a1',
@@ -654,6 +680,8 @@ void main() {
           topRoi: [],
           recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
           detoxReason: 'No acute bleed.',
+          mistakesCount: 0,
+          sprintsCount: 0,
         ),
       );
       final container = ProviderContainer(

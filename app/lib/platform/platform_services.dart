@@ -4,26 +4,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 export 'platform_services_stub.dart'
     if (dart.library.io) 'platform_services_io.dart';
 
-/// Paths resolved for the local offline SQLite stores and device identifier.
+/// Paths resolved for the local offline SQLite stores, assets pack, and device identifier.
 class AppDbPaths {
   final String userDbPath;
   final String contentDbPath;
+  final String assetsPackPath;
+  final int assetsPackOffset;
+  final int assetsPackLen;
+  final bool contentDbBundledInPlace;
   final String deviceIdPrefix;
 
   const AppDbPaths({
     required this.userDbPath,
     required this.contentDbPath,
+    String? assetsPackPath,
+    this.assetsPackOffset = 0,
+    this.assetsPackLen = -1,
+    this.contentDbBundledInPlace = false,
     required this.deviceIdPrefix,
-  });
+  }) : assetsPackPath = assetsPackPath ?? '';
 }
 
-/// Platform-agnostic interface for extracting the bundled content.db asset.
+/// Platform-agnostic interface for extracting the bundled content.db asset
+/// (and locating uncompressed `assets.bin` for zero-copy `pread` in Rust).
 abstract interface class ContentAssetExtractor {
   Future<void> ensureContentDbExtracted({
     required String contentDbPath,
     required SharedPreferences prefs,
     AssetBundle? bundle,
   });
+
+  Future<(String path, int offset, int length)?> resolveAssetsPackLocation() =>
+      Future.value(null);
 }
 
 /// Platform-agnostic interface for haptics and offline sound effects.

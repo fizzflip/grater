@@ -239,23 +239,50 @@ def _copy_file_atomic(src: Path, dst: Path) -> None:
     os.replace(tmp, dst)
 
 
+def _link_or_copy_atomic(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    if tmp.exists():
+        tmp.unlink()
+    try:
+        os.link(src, tmp)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+        return
+    except OSError:
+        if tmp.exists():
+            tmp.unlink()
+    _copy_file_atomic(src, dst)
+
+
 def _sync_app_assets() -> None:
-    """Keep app/assets/{content.db,pack_manifest.json} synced with out/ using SHA-256."""
+    """Keep app/assets/{content.db,assets.bin,pack_manifest.json} synced with out/ using SHA-256."""
     out_db = ROOT / "out" / "content.db"
+    out_assets = ROOT / "out" / "assets.bin"
     out_manifest = ROOT / "out" / "pack_manifest.json"
     app_assets = ROOT / "app" / "assets"
-    if not app_assets.is_dir() or not out_db.is_file() or not out_manifest.is_file():
+    if (
+        not app_assets.is_dir()
+        or not out_db.is_file()
+        or not out_assets.is_file()
+        or not out_manifest.is_file()
+    ):
         return
 
     dst_db = app_assets / "content.db"
+    dst_assets = app_assets / "assets.bin"
     dst_manifest = app_assets / "pack_manifest.json"
     manifest_bytes = out_manifest.read_bytes()
     expected_sha = None
     expected_bytes = None
+    expected_assets_sha = None
+    expected_assets_bytes = None
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
         expected_sha = manifest.get("db_sha256")
         expected_bytes = manifest.get("db_bytes")
+        expected_assets_sha = manifest.get("assets_bin_sha256")
+        expected_assets_bytes = manifest.get("assets_bin_bytes")
     except (UnicodeDecodeError, json.JSONDecodeError):
         pass
 
@@ -266,13 +293,21 @@ def _sync_app_assets() -> None:
         and (expected_bytes is None or dst_db.stat().st_size == expected_bytes)
         and isinstance(expected_sha, str)
         and _sha256_file(dst_db) == expected_sha
+        and dst_assets.is_file()
+        and (
+            expected_assets_bytes is None
+            or dst_assets.stat().st_size == expected_assets_bytes
+        )
+        and isinstance(expected_assets_sha, str)
+        and _sha256_file(dst_assets) == expected_assets_sha
     )
     if already_synced:
         return
 
-    _copy_file_atomic(out_db, dst_db)
+    _link_or_copy_atomic(out_db, dst_db)
+    _link_or_copy_atomic(out_assets, dst_assets)
     _copy_file_atomic(out_manifest, dst_manifest)
-    print("OK: synced out/{content.db,pack_manifest.json} -> app/assets/")
+    print("OK: synced out/{content.db,assets.bin,pack_manifest.json} -> app/assets/")
 
 
 def run(
@@ -292,6 +327,7 @@ def run(
     env.setdefault("SCCACHE_BASEDIRS", str(ROOT))
     if shutil.which("sccache") is not None:
         env.setdefault("RUSTC_WRAPPER", "sccache")
+        env.setdefault("CARGO_INCREMENTAL", "0")
     if "PYTHONPATH" not in env:
         site_dirs = sorted((ROOT / ".devenv/profile/lib").glob("python*/site-packages"))
         if site_dirs:
@@ -382,6 +418,7 @@ def main() -> int:
             [
                 "cargo",
                 "run",
+                "--release",
                 "-p",
                 "gate_pack",
                 "--",
@@ -390,6 +427,13 @@ def main() -> int:
                 "content_repo",
                 "--out",
                 "out/content.db",
+                "--optimize-webp",
+                "--webp-max-width",
+                "1080",
+                "--webp-quality",
+                "75",
+                "--asset-cache-dir",
+                "target/webp-cache",
             ]
         )
         if rc != 0:
@@ -447,39 +491,22 @@ def main() -> int:
         _sync_app_assets()
         if (
             not (ROOT / "app" / "assets" / "content.db").is_file()
+            or not (ROOT / "app" / "assets" / "assets.bin").is_file()
             or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
         ):
             print(
-                "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
+                "FAIL: missing app/assets/{content.db,assets.bin,pack_manifest.json}; run `python3 tools/grater.py content` first"
             )
             return 1
         ffi_profile = "release" if args.release else "debug"
-        rc = run(
+        release_flag = " --release" if args.release else ""
+        return run(
             [
                 "bash",
                 str(ROOT / "tools/with-flutter.sh"),
-                "bash",
-                "tools/build_rust_ffi.sh",
-                ffi_profile,
-                "linux",
+                f"bash tools/build_rust_ffi.sh {ffi_profile} linux && cd app && flutter run -d linux{release_flag}",
             ],
             cwd=ROOT,
-        )
-        if rc != 0:
-            return rc
-        flutter_cmd = [
-            "bash",
-            str(ROOT / "tools/with-flutter.sh"),
-            "flutter",
-            "run",
-            "-d",
-            "linux",
-        ]
-        if args.release:
-            flutter_cmd.append("--release")
-        return run(
-            flutter_cmd,
-            cwd=ROOT / "app",
             # Needed when launching directly via `flutter run` before CMake install bundling.
             env_overrides={
                 "FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR": str(
@@ -491,49 +518,27 @@ def main() -> int:
         _sync_app_assets()
         if (
             not (ROOT / "app" / "assets" / "content.db").is_file()
+            or not (ROOT / "app" / "assets" / "assets.bin").is_file()
             or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
         ):
             print(
-                "FAIL: missing app/assets/{content.db,pack_manifest.json}; run `python3 tools/grater.py content` first"
+                "FAIL: missing app/assets/{content.db,assets.bin,pack_manifest.json}; run `python3 tools/grater.py content` first"
             )
             return 1
-        rc = run(
-            [
-                "bash",
-                str(ROOT / "tools/with-flutter.sh"),
-                "bash",
-                "tools/build_rust_ffi.sh",
-                "release",
-                "android",
-            ],
-            cwd=ROOT,
-        )
-        if rc != 0:
-            return rc
-        rc = run(
-            [
-                "bash",
-                str(ROOT / "tools/with-flutter.sh"),
-                "flutter",
-                "build",
-                "apk",
-                "--release",
-                "--target-platform",
-                "android-arm64",
-            ],
-            cwd=ROOT / "app",
-        )
-        if rc != 0:
-            return rc
         return run(
             [
-                sys.executable,
-                "tools/check_apk.py",
-                "--apk",
-                "app/build/app/outputs/flutter-apk/app-release.apk",
-                "--expected-db",
-                "out/content.db",
-            ]
+                "bash",
+                str(ROOT / "tools/with-flutter.sh"),
+                (
+                    "bash tools/build_rust_ffi.sh release android && "
+                    "cd app && flutter build apk --release --target-platform android-arm64 && "
+                    f"cd .. && {shutil.which('python3') or 'python3'} tools/check_apk.py "
+                    "--apk app/build/app/outputs/flutter-apk/app-release.apk "
+                    "--expected-db out/content.db "
+                    "--expected-assets-bin out/assets.bin"
+                ),
+            ],
+            cwd=ROOT,
         )
     if args.command == "verify":
         rc = check(allow_missing_corpus=args.allow_missing_corpus) or docs_check()

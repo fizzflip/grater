@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../core/app_constants.dart';
@@ -68,12 +68,9 @@ class AnalyticsScreen extends ConsumerWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
-    final mistakesCount = ref.watch(allMistakesProvider).value?.length;
-    final sprintsCount = ref.watch(sprintHistoryProvider).value?.length;
-    final titles = ref.watch(topicTitlesProvider).value ?? const {};
-    final historySubtitle = (mistakesCount != null && sprintsCount != null)
-        ? '$mistakesCount missed questions · $sprintsCount completed sprints'
-        : 'Review tagged root causes and past sprints';
+    final titles = ref.watch(
+      topicTitlesProvider.select((a) => a.value ?? const <String, String>{}),
+    );
 
     return Scaffold(
       body: Column(
@@ -225,7 +222,7 @@ class AnalyticsScreen extends ConsumerWidget {
                                   children: [
                                     Text('Mistakes', style: tt.titleSmall),
                                     Text(
-                                      historySubtitle,
+                                      '${dash.mistakesCount} missed questions · ${dash.sprintsCount} completed sprints',
                                       style: tt.bodySmall?.copyWith(
                                         fontFeatures: const [
                                           FontFeature.tabularFigures(),
@@ -277,131 +274,12 @@ class AnalyticsScreen extends ConsumerWidget {
                                     textAlign: TextAlign.center,
                                   ),
                                 )
-                              : () {
-                                  final maxObserved = dash.quadrants
-                                      .map((q) => q.speedRatio)
-                                      .fold<double>(0.0, math.max);
-                                  final maxX = math.max(
-                                    2.2,
-                                    (maxObserved * 1.1 * 2).ceilToDouble() / 2,
-                                  );
-                                  final spots = [
-                                    for (final q in dash.quadrants)
-                                      _QuadrantSpot(
-                                        q.speedRatio.clamp(0.05, maxX - 0.05),
-                                        q.accuracyPct.clamp(0, 100),
-                                        row: q,
-                                        dotPainter: FlDotCirclePainter(
-                                          radius: 7,
-                                          color: _quadrantColor(
-                                            q.quadrant,
-                                            context,
-                                          ),
-                                        ),
-                                      ),
-                                  ];
-                                  return ScatterChart(
-                                    duration: Duration.zero,
-                                    ScatterChartData(
-                                      minX: 0,
-                                      maxX: maxX,
-                                      minY: 0,
-                                      maxY: 100,
-                                      gridData: FlGridData(
-                                        show: true,
-                                        verticalInterval: 0.1,
-                                        horizontalInterval: 10,
-                                        checkToShowVerticalLine: (v) =>
-                                            (v - 1.10).abs() < 0.01 ||
-                                            (v * 2 - (v * 2).round()).abs() <
-                                                0.01,
-                                        getDrawingVerticalLine: (v) =>
-                                            (v - 1.10).abs() < 0.01
-                                            ? FlLine(
-                                                color: cs.primary.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                                strokeWidth: 1.4,
-                                                dashArray: [6, 4],
-                                              )
-                                            : FlLine(
-                                                color: cs.outlineVariant
-                                                    .withValues(alpha: 0.35),
-                                                strokeWidth: 0.6,
-                                              ),
-                                        checkToShowHorizontalLine: (v) =>
-                                            (v - 70).abs() < 0.01 ||
-                                            (v % 25).abs() < 0.01,
-                                        getDrawingHorizontalLine: (v) =>
-                                            (v - 70).abs() < 0.01
-                                            ? FlLine(
-                                                color: cs.primary.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                                strokeWidth: 1.4,
-                                                dashArray: [6, 4],
-                                              )
-                                            : FlLine(
-                                                color: cs.outlineVariant
-                                                    .withValues(alpha: 0.35),
-                                                strokeWidth: 0.6,
-                                              ),
-                                      ),
-                                      scatterTouchData: ScatterTouchData(
-                                        touchTooltipData: ScatterTouchTooltipData(
-                                          getTooltipColor: (_) =>
-                                              cs.inverseSurface,
-                                          getTooltipItems: (spot) {
-                                            if (spot is! _QuadrantSpot) {
-                                              return null;
-                                            }
-                                            final q = spot.row;
-                                            final label =
-                                                titles[q.topicId] ?? q.topicId;
-                                            return ScatterTooltipItem(
-                                              '$label\nn=${q.attemptsN} · '
-                                              '${q.accuracyPct.toStringAsFixed(0)}% · '
-                                              '${q.speedRatio.toStringAsFixed(2)}x',
-                                              textStyle: TextStyle(
-                                                color: cs.onInverseSurface,
-                                                fontSize: 12,
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      titlesData: const FlTitlesData(
-                                        topTitles: AxisTitles(
-                                          sideTitles: SideTitles(
-                                            showTitles: false,
-                                          ),
-                                        ),
-                                        rightTitles: AxisTitles(
-                                          sideTitles: SideTitles(
-                                            showTitles: false,
-                                          ),
-                                        ),
-                                        bottomTitles: AxisTitles(
-                                          axisNameWidget: Text(
-                                            'Speed ratio (actual / expected)',
-                                          ),
-                                          sideTitles: SideTitles(
-                                            showTitles: true,
-                                            reservedSize: 24,
-                                          ),
-                                        ),
-                                        leftTitles: AxisTitles(
-                                          axisNameWidget: Text('Accuracy %'),
-                                          sideTitles: SideTitles(
-                                            showTitles: true,
-                                            reservedSize: 36,
-                                          ),
-                                        ),
-                                      ),
-                                      scatterSpots: spots,
-                                    ),
-                                  );
-                                }(),
+                              : _QuadrantsChart(
+                                  quadrants: dash.quadrants,
+                                  titles: titles,
+                                  cs: cs,
+                                  dark: dark,
+                                ),
                         ),
                         const SizedBox(height: GraterTokens.sm),
                         Wrap(
@@ -481,22 +359,20 @@ class AnalyticsScreen extends ConsumerWidget {
                                         ),
                                       ),
                                       const SizedBox(height: GraterTokens.xs),
-                                      ClipRRect(
+                                      LinearProgressIndicator(
+                                        value: (c.actualAccPct / 100.0).clamp(
+                                          0.0,
+                                          1.0,
+                                        ),
+                                        minHeight: 8,
                                         borderRadius: BorderRadius.circular(
                                           9999,
                                         ),
-                                        child: LinearProgressIndicator(
-                                          value: (c.actualAccPct / 100.0).clamp(
-                                            0.0,
-                                            1.0,
-                                          ),
-                                          minHeight: 8,
-                                          backgroundColor:
-                                              cs.surfaceContainerHighest,
-                                          color: _confidenceBarColor(
-                                            c.confidence,
-                                            cs,
-                                          ),
+                                        backgroundColor:
+                                            cs.surfaceContainerHighest,
+                                        color: _confidenceBarColor(
+                                          c.confidence,
+                                          cs,
                                         ),
                                       ),
                                     ],
@@ -650,6 +526,113 @@ class AnalyticsScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QuadrantsChart extends StatelessWidget {
+  final List<rust_api.QuadrantRowDto> quadrants;
+  final Map<String, String> titles;
+  final ColorScheme cs;
+  final bool dark;
+
+  const _QuadrantsChart({
+    required this.quadrants,
+    required this.titles,
+    required this.cs,
+    required this.dark,
+  });
+
+  Color _dotColor(String quadrant) => switch (quadrant) {
+    'FAST_RIGHT' => GraterTokens.success(dark),
+    'SLOW_RIGHT' => GraterTokens.warning(dark),
+    'FAST_WRONG' => GraterTokens.fastWrong,
+    _ => cs.error,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final maxObserved = quadrants
+        .map((q) => q.speedRatio)
+        .fold<double>(0.0, math.max);
+    final maxX = math.max(2.2, (maxObserved * 1.1 * 2).ceilToDouble() / 2);
+    final thresholdLine = FlLine(
+      color: cs.primary.withValues(alpha: 0.7),
+      strokeWidth: 1.4,
+      dashArray: const [6, 4],
+    );
+    final gridLine = FlLine(
+      color: cs.outlineVariant.withValues(alpha: 0.35),
+      strokeWidth: 0.6,
+    );
+    final spots = [
+      for (final q in quadrants)
+        _QuadrantSpot(
+          q.speedRatio.clamp(0.05, maxX - 0.05),
+          q.accuracyPct.clamp(0, 100),
+          row: q,
+          dotPainter: FlDotCirclePainter(
+            radius: 7,
+            color: _dotColor(q.quadrant),
+          ),
+        ),
+    ];
+    return RepaintBoundary(
+      child: ScatterChart(
+        duration: Duration.zero,
+        ScatterChartData(
+          minX: 0,
+          maxX: maxX,
+          minY: 0,
+          maxY: 100,
+          gridData: FlGridData(
+            show: true,
+            verticalInterval: 0.1,
+            horizontalInterval: 10,
+            checkToShowVerticalLine: (v) =>
+                (v - 1.10).abs() < 0.01 ||
+                (v * 2 - (v * 2).round()).abs() < 0.01,
+            getDrawingVerticalLine: (v) =>
+                (v - 1.10).abs() < 0.01 ? thresholdLine : gridLine,
+            checkToShowHorizontalLine: (v) =>
+                (v - 70).abs() < 0.01 || (v % 25).abs() < 0.01,
+            getDrawingHorizontalLine: (v) =>
+                (v - 70).abs() < 0.01 ? thresholdLine : gridLine,
+          ),
+          scatterTouchData: ScatterTouchData(
+            touchTooltipData: ScatterTouchTooltipData(
+              getTooltipColor: (_) => cs.inverseSurface,
+              getTooltipItems: (spot) {
+                if (spot is! _QuadrantSpot) return null;
+                final q = spot.row;
+                final label = titles[q.topicId] ?? q.topicId;
+                return ScatterTooltipItem(
+                  '$label\nn=${q.attemptsN} · '
+                  '${q.accuracyPct.toStringAsFixed(0)}% · '
+                  '${q.speedRatio.toStringAsFixed(2)}x',
+                  textStyle: TextStyle(
+                    color: cs.onInverseSurface,
+                    fontSize: 12,
+                  ),
+                );
+              },
+            ),
+          ),
+          titlesData: const FlTitlesData(
+            topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+            bottomTitles: AxisTitles(
+              axisNameWidget: Text('Speed ratio (actual / expected)'),
+              sideTitles: SideTitles(showTitles: true, reservedSize: 24),
+            ),
+            leftTitles: AxisTitles(
+              axisNameWidget: Text('Accuracy %'),
+              sideTitles: SideTitles(showTitles: true, reservedSize: 36),
+            ),
+          ),
+          scatterSpots: spots,
+        ),
       ),
     );
   }

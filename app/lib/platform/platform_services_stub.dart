@@ -16,6 +16,10 @@ class _StubContentAssetExtractor implements ContentAssetExtractor {
       'Local SQLite extraction requires a dart:io platform.',
     );
   }
+
+  @override
+  Future<(String path, int offset, int length)?>
+  resolveAssetsPackLocation() async => null;
 }
 
 class _StubBackupStorage implements BackupStorage {

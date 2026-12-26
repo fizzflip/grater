@@ -1,13 +1,12 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../state/sprint_launcher.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 
@@ -18,7 +17,7 @@ Future<void> showSettingsSheet(BuildContext context) {
 }
 
 /// Full Settings screen matching the Stitch HTML spec while preserving real
-/// corpus stats (140.5 MB / 134 MiB) and enabled Dark theme mode.
+/// corpus stats (93.3 MB / 89.0 MiB split pack) and enabled Dark theme mode.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -52,10 +51,6 @@ class SettingsScreen extends ConsumerWidget {
       await ref
           .read(bridgeProvider)
           .setUserPref(key: key, valJson: jsonEncode(value));
-      ref.invalidate(userPrefsProvider);
-      if (key == 'budget_mins') {
-        ref.invalidate(dailyPlanProvider);
-      }
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(
@@ -138,37 +133,21 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
-  List<String> _decodeFocusSubjects(String? rawFocus) {
-    if (rawFocus == null || rawFocus.isEmpty) return const [];
-    try {
-      final decoded = jsonDecode(rawFocus);
-      if (decoded is List) {
-        return [for (final s in decoded) s.toString()];
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('Failed to parse focus_subjects pref: $e');
-      }
-    }
-    return const [];
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final budget = ref.watch(budgetMinsProvider);
-    final examAsync = ref.watch(examDateProvider);
-    final examIso = examAsync.value;
+    final examIso = ref.watch(examDateProvider.select((a) => a.value));
+    final targetRetention = ref.watch(
+      dailyPlanProvider.select((a) => a.value?.targetRetention ?? 0.9),
+    );
     final themeMode = ref.watch(themeModeProvider);
     final stopwatch = ref.watch(showStopwatchProvider);
     final haptics = ref.watch(hapticsEnabledProvider);
     final sound = ref.watch(soundEnabledProvider);
-    final prefsAsync = ref.watch(userPrefsProvider);
-    final focusSubjects = _decodeFocusSubjects(
-      prefsAsync.value?['focus_subjects'],
-    );
+    final focusSubjects = ref.watch(focusSubjectsProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -198,7 +177,7 @@ class SettingsScreen extends ConsumerWidget {
                       subtitle: Text(
                         examIso == null
                             ? 'Not set · 90% FSRS'
-                            : '$examIso · ${((ref.watch(dailyPlanProvider).value?.targetRetention ?? 0.9) * 100).round()}% FSRS',
+                            : '$examIso · ${(targetRetention * 100).round()}% FSRS',
                         style: tt.bodySmall,
                       ),
                       trailing: PhosphorIcon(
@@ -366,7 +345,7 @@ class SettingsScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: GraterTokens.xs),
                             Text(
-                              '1991–2026 · 3,406 questions · 140.5 MB (134 MiB)',
+                              '1991–2026 · 3,406 questions · 93.3 MB (89.0 MiB)',
                               style: tt.bodySmall,
                             ),
                           ],
@@ -474,22 +453,7 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
       final map = async.hasValue
           ? async.value!
           : await ref.read(userPrefsProvider.future);
-      final raw = map['focus_subjects'];
-      final selected = <String>{};
-      if (raw != null && raw.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(raw);
-          if (decoded is List) {
-            for (final s in decoded) {
-              selected.add(s.toString());
-            }
-          }
-        } catch (e) {
-          if (kDebugMode) {
-            debugPrint('Failed to parse focus_subjects in editor: $e');
-          }
-        }
-      }
+      final selected = decodeFocusSubjects(map['focus_subjects']).toSet();
       if (!mounted) return;
       setState(() {
         _selected = selected;

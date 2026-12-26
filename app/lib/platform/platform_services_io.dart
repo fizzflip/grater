@@ -146,6 +146,27 @@ class _IoContentAssetExtractor implements ContentAssetExtractor {
     required SharedPreferences prefs,
     AssetBundle? bundle,
   }) => ensureContentDbExtractedFile(contentDbPath, prefs, bundle: bundle);
+
+  @override
+  Future<(String path, int offset, int length)?>
+  resolveAssetsPackLocation() async {
+    if (Platform.isLinux) {
+      final path =
+          '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/assets.bin';
+      if (File(path).existsSync()) return (path, 0, -1);
+      return null;
+    }
+    if (!Platform.isAndroid) return null;
+    final map = await _contentChannel.invokeMapMethod<String, dynamic>(
+      'getAssetsPackLocation',
+    );
+    if (map == null) return null;
+    final path = map['path'] as String?;
+    final offset = (map['offset'] as num?)?.toInt();
+    final length = (map['length'] as num?)?.toInt();
+    if (path == null || offset == null || length == null) return null;
+    return (path, offset, length);
+  }
 }
 
 Future<void> ensureContentDbExtractedFile(
@@ -204,9 +225,28 @@ class _IoBackupStorage implements BackupStorage {
 Future<AppDbPaths> _resolveIoDbPaths() async {
   final supportDir = await getApplicationSupportDirectory();
   await supportDir.create(recursive: true);
+  if (Platform.isLinux) {
+    final flutterAssetsDir =
+        '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets';
+    final bundledDb = File('$flutterAssetsDir/content.db');
+    final bundledAssets = File('$flutterAssetsDir/assets.bin');
+    if (bundledDb.existsSync() && bundledAssets.existsSync()) {
+      return AppDbPaths(
+        userDbPath: '${supportDir.path}/user_state.db',
+        contentDbPath: bundledDb.path,
+        assetsPackPath: bundledAssets.path,
+        assetsPackOffset: 0,
+        assetsPackLen: -1,
+        contentDbBundledInPlace: true,
+        deviceIdPrefix: 'dev_${Platform.operatingSystem}_',
+      );
+    }
+  }
   return AppDbPaths(
     userDbPath: '${supportDir.path}/user_state.db',
     contentDbPath: '${supportDir.path}/content.db',
+    assetsPackPath: '${supportDir.path}/assets.bin',
+    contentDbBundledInPlace: false,
     deviceIdPrefix: 'dev_${Platform.operatingSystem}_',
   );
 }

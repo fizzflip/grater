@@ -19,8 +19,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{BufReader, Read};
-use std::path::Path;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone)]
+pub struct PackOptions {
+    pub optimize_webp: bool,
+    pub webp_max_width: u32,
+    pub webp_quality: u8,
+    pub asset_cache_dir: Option<PathBuf>,
+}
+
+impl Default for PackOptions {
+    fn default() -> Self {
+        Self {
+            optimize_webp: false,
+            webp_max_width: 1080,
+            webp_quality: 75,
+            asset_cache_dir: None,
+        }
+    }
+}
+
+impl PackOptions {
+    pub fn profile_id(&self) -> String {
+        if self.optimize_webp {
+            format!("w{}_q{}_rgb", self.webp_max_width, self.webp_quality)
+        } else {
+            "raw".into()
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PackReport {
@@ -30,6 +60,9 @@ pub struct PackReport {
     pub built_at_ms: i64,
     pub db_bytes: u64,
     pub db_sha256: String,
+    pub assets_bin_bytes: u64,
+    pub assets_bin_sha256: String,
+    pub asset_profile: String,
     pub topics: usize,
     pub topic_prereqs: usize,
     pub questions: usize,
@@ -444,17 +477,105 @@ fn verify_source_hashes(
     Ok(())
 }
 
-/// Compile `content_repo/` into `out_db` atomically, emitting `pack_manifest.json` beside it.
+/// Compile `content_repo/` into `out_db` + companion `assets.bin` + `pack_manifest.json`.
 pub fn build_pack(repo: &Path, out_db: &Path) -> Result<PackReport> {
+    build_pack_with_options(repo, out_db, &PackOptions::default())
+}
+
+/// Compile `content_repo/` with explicit [`PackOptions`].
+pub fn build_pack_with_options(
+    repo: &Path,
+    out_db: &Path,
+    opts: &PackOptions,
+) -> Result<PackReport> {
     let gate_pyq = repo
         .parent()
         .context("content_repo has no parent directory")?
         .join("gate-pyq");
-    build_pack_with_gate_pyq(repo, &gate_pyq, out_db)
+    build_pack_with_gate_pyq_and_options(repo, &gate_pyq, out_db, opts)
 }
 
 /// Same as [`build_pack`] with an explicit read-only upstream fixture path.
 pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> Result<PackReport> {
+    build_pack_with_gate_pyq_and_options(repo, gate_pyq, out_db, &PackOptions::default())
+}
+
+fn is_valid_webp(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
+}
+
+fn maybe_optimize_webp(
+    sha: &str,
+    src_path: &Path,
+    src_bytes: Vec<u8>,
+    opts: &PackOptions,
+    profile: &str,
+) -> Result<Vec<u8>> {
+    if !opts.optimize_webp {
+        return Ok(src_bytes);
+    }
+    let cache_path = opts.asset_cache_dir.as_ref().map(|dir| {
+        let shard = sha.get(..2).unwrap_or("00");
+        dir.join(profile).join(shard).join(format!("{sha}.webp"))
+    });
+    if let Some(cp) = &cache_path
+        && cp.is_file()
+        && let Ok(cached) = std::fs::read(cp)
+        && is_valid_webp(&cached)
+        && cached.len() <= src_bytes.len()
+    {
+        return Ok(cached);
+    }
+
+    let tmp_dir = opts
+        .asset_cache_dir
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new("target/test-tmp"));
+    std::fs::create_dir_all(tmp_dir)?;
+    let tmp_out = tmp_dir.join(format!(".opt_{sha}_{}.webp.tmp", std::process::id()));
+    let tmp_guard = RemoveOnDrop::new(tmp_out.clone());
+    let resize_spec = format!("{}x>", opts.webp_max_width);
+    let q_spec = opts.webp_quality.to_string();
+    let status = Command::new("magick")
+        .arg(src_path)
+        .arg("-resize")
+        .arg(&resize_spec)
+        .arg("-quality")
+        .arg(&q_spec)
+        .arg("-define")
+        .arg("webp:method=6")
+        .arg(&tmp_out)
+        .status()
+        .context("running `magick` to optimize WebP crop (is ImageMagick installed?)")?;
+    if !status.success() {
+        bail!("magick failed on {} (exit {status})", src_path.display());
+    }
+    let opt = std::fs::read(&tmp_out)?;
+    if !is_valid_webp(&opt) {
+        bail!("magick produced invalid WebP for {}", src_path.display());
+    }
+    let chosen = if opt.len() < src_bytes.len() {
+        opt
+    } else {
+        src_bytes
+    };
+    if let Some(cp) = &cache_path {
+        if let Some(parent) = cp.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(cp, &chosen)?;
+    }
+    drop(tmp_guard);
+    Ok(chosen)
+}
+
+/// Same as [`build_pack_with_gate_pyq`] with explicit [`PackOptions`].
+pub fn build_pack_with_gate_pyq_and_options(
+    repo: &Path,
+    gate_pyq: &Path,
+    out_db: &Path,
+    opts: &PackOptions,
+) -> Result<PackReport> {
     let syllabus_raw =
         std::fs::read_to_string(repo.join("syllabus.yaml")).context("reading syllabus.yaml")?;
     let syllabus: SyllabusFile = serde_saphyr::from_str(&syllabus_raw)?;
@@ -485,6 +606,13 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
         std::fs::remove_file(&tmp_db)?;
     }
     let mut tmp_db_guard = RemoveOnDrop::new(tmp_db.clone());
+    let out_assets = out_db.with_file_name("assets.bin");
+    let tmp_assets = out_db.with_file_name("assets.bin.tmp");
+    if tmp_assets.exists() {
+        std::fs::remove_file(&tmp_assets)?;
+    }
+    let mut tmp_assets_guard = RemoveOnDrop::new(tmp_assets.clone());
+    let profile = opts.profile_id();
     let built_at_ms = now_ms();
     let content_ver = manifest
         .source
@@ -495,7 +623,15 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
     let conn =
         StorageEngine::create_content_db(&tmp_db, "gate_cs_2027", &content_ver, built_at_ms)?;
 
-    let (_topic_inserts, prereq_inserts, asset_inserts, question_inserts, fts_inserts) = {
+    let (
+        _topic_inserts,
+        prereq_inserts,
+        asset_inserts,
+        question_inserts,
+        fts_inserts,
+        assets_bin_bytes,
+        assets_bin_sha256,
+    ) = {
         let tx = conn.unchecked_transaction()?;
 
         let mut topic_inserts = 0usize;
@@ -525,32 +661,129 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
             }
         }
 
+        let entries: Vec<(&String, &AssetMeta)> = manifest.assets.iter().collect();
+        let worker_count = if opts.optimize_webp {
+            std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(4)
+                .min(entries.len().max(1))
+        } else {
+            1
+        };
+
+        let mut assets_writer =
+            BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_assets)?);
+        let mut assets_hasher = Sha256::new();
+        let mut asset_offset = 0u64;
         let mut asset_inserts = 0usize;
-        for (sha, meta) in &manifest.assets {
-            let path = crop_dir.join(&meta.file);
-            let bytes = std::fs::read(&path)
-                .with_context(|| format!("reading crop asset {}", path.display()))?;
-            if sha256_bytes(&bytes) != *sha {
-                bail!("asset {} SHA-256 mismatch (manifest stale)", meta.file);
-            }
-            if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
-                bail!("asset {} is not a valid WebP", meta.file);
-            }
-            if bytes.len() as u64 != meta.bytes {
-                bail!("asset {} byte length mismatch", meta.file);
-            }
-            let stored = match meta.encoding.as_str() {
-                "raw" => bytes,
-                "zstd" => zstd::encode_all(bytes.as_slice(), 3)
-                    .with_context(|| format!("zstd compressing asset {}", meta.file))?,
-                other => bail!("unsupported asset encoding for {}: {other}", meta.file),
+        type PreparedAsset<'a> = (&'a str, &'a str, &'a str, Vec<u8>);
+        let chunk_size = (worker_count * 4).max(1);
+        for batch in entries.chunks(chunk_size) {
+            let prepared: Vec<Result<PreparedAsset<'_>>> = if worker_count > 1 {
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = batch
+                        .iter()
+                        .map(|&(sha, meta)| {
+                            let crop_dir = crop_dir.as_path();
+                            let profile = profile.as_str();
+                            s.spawn(move || {
+                                let path = crop_dir.join(&meta.file);
+                                let bytes = std::fs::read(&path).with_context(|| {
+                                    format!("reading crop asset {}", path.display())
+                                })?;
+                                if sha256_bytes(&bytes) != *sha {
+                                    bail!("asset {} SHA-256 mismatch (manifest stale)", meta.file);
+                                }
+                                if !is_valid_webp(&bytes) {
+                                    bail!("asset {} is not a valid WebP", meta.file);
+                                }
+                                if bytes.len() as u64 != meta.bytes {
+                                    bail!("asset {} byte length mismatch", meta.file);
+                                }
+                                let stored = match meta.encoding.as_str() {
+                                    "raw" => maybe_optimize_webp(sha, &path, bytes, opts, profile)?,
+                                    "zstd" => zstd::encode_all(bytes.as_slice(), 3).with_context(
+                                        || format!("zstd compressing asset {}", meta.file),
+                                    )?,
+                                    other => bail!(
+                                        "unsupported asset encoding for {}: {other}",
+                                        meta.file
+                                    ),
+                                };
+                                Ok((
+                                    sha.as_str(),
+                                    meta.mime_type.as_str(),
+                                    meta.encoding.as_str(),
+                                    stored,
+                                ))
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or_else(|_| bail!("asset worker panicked")))
+                        .collect()
+                })
+            } else {
+                batch
+                    .iter()
+                    .map(|&(sha, meta)| {
+                        let path = crop_dir.join(&meta.file);
+                        let bytes = std::fs::read(&path)
+                            .with_context(|| format!("reading crop asset {}", path.display()))?;
+                        if sha256_bytes(&bytes) != *sha {
+                            bail!("asset {} SHA-256 mismatch (manifest stale)", meta.file);
+                        }
+                        if !is_valid_webp(&bytes) {
+                            bail!("asset {} is not a valid WebP", meta.file);
+                        }
+                        if bytes.len() as u64 != meta.bytes {
+                            bail!("asset {} byte length mismatch", meta.file);
+                        }
+                        let stored = match meta.encoding.as_str() {
+                            "raw" => maybe_optimize_webp(sha, &path, bytes, opts, &profile)?,
+                            "zstd" => zstd::encode_all(bytes.as_slice(), 3)
+                                .with_context(|| format!("zstd compressing asset {}", meta.file))?,
+                            other => bail!("unsupported asset encoding for {}: {other}", meta.file),
+                        };
+                        Ok((
+                            sha.as_str(),
+                            meta.mime_type.as_str(),
+                            meta.encoding.as_str(),
+                            stored,
+                        ))
+                    })
+                    .collect()
             };
-            tx.execute(
-                "INSERT INTO assets (asset_id, mime_type, encoding, data) VALUES (?1, ?2, ?3, ?4)",
-                params![sha, meta.mime_type, meta.encoding, stored],
-            )?;
-            asset_inserts += 1;
+
+            for item in prepared {
+                let (sha, mime, enc, stored) = item?;
+                let byte_len = stored.len() as u64;
+                if byte_len == 0 {
+                    bail!("asset {sha} produced empty payload");
+                }
+                assets_writer.write_all(&stored)?;
+                assets_hasher.update(&stored);
+                tx.execute(
+                    "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        sha,
+                        mime,
+                        enc,
+                        i64::try_from(asset_offset).context("assets.bin offset exceeds i64")?,
+                        i64::try_from(byte_len).context("asset length exceeds i64")?,
+                    ],
+                )?;
+                asset_offset += byte_len;
+                asset_inserts += 1;
+            }
         }
+        assets_writer.flush()?;
+        assets_writer.get_ref().sync_all()?;
+        drop(assets_writer);
+        let assets_bin_bytes = asset_offset;
+        let assets_bin_sha256 = hex::encode(assets_hasher.finalize());
 
         let mut question_inserts = 0usize;
         let mut fts_inserts = 0usize;
@@ -626,9 +859,9 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    discrepancy_ids, prompt_ast, options_json, answer_json, hints_ast,
-                    solution_ast, search_text
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL,?15,NULL,?16,?17)",
+                    discrepancy_ids, answer_json, prompt_ast, options_json, hints_ast,
+                    solution_ast
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,NULL,?16)",
                 params![
                     q.id,
                     q.topic_id,
@@ -643,10 +876,9 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
                     i64::from(q.deprecated_2027),
                     q.answer_source,
                     serde_json::to_string(&q.discrepancy_ids)?,
-                    serde_json::to_string(&prompt_ast)?,
                     answer_json,
+                    serde_json::to_string(&prompt_ast)?,
                     serde_json::to_string(&solution_ast)?,
-                    search_text
                 ],
             )?;
             tx.execute(
@@ -671,11 +903,21 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
             asset_inserts,
             question_inserts,
             fts_inserts,
+            assets_bin_bytes,
+            assets_bin_sha256,
         )
     };
-    conn.execute_batch("ANALYZE; VACUUM;")?;
+    conn.execute_batch("INSERT INTO search_fts(search_fts) VALUES('optimize'); VACUUM; ANALYZE;")?;
     drop(conn);
 
+    std::fs::rename(&tmp_assets, &out_assets).with_context(|| {
+        format!(
+            "renaming {} -> {}",
+            tmp_assets.display(),
+            out_assets.display()
+        )
+    })?;
+    tmp_assets_guard.disarm();
     StorageEngine::finalize_content_db_atomic(&tmp_db, out_db)?;
     tmp_db_guard.disarm();
     let db_bytes = std::fs::metadata(out_db)?.len();
@@ -686,6 +928,9 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
         built_at_ms,
         db_bytes,
         db_sha256: sha256_file(out_db)?,
+        assets_bin_bytes,
+        assets_bin_sha256,
+        asset_profile: profile,
         topics: topic_count,
         topic_prereqs: prereq_inserts,
         questions: question_inserts,
@@ -709,10 +954,12 @@ pub fn build_pack_with_gate_pyq(repo: &Path, gate_pyq: &Path, out_db: &Path) -> 
 
     let short_sha = report.db_sha256.get(..12).unwrap_or(&report.db_sha256);
     println!(
-        "Built {} ({} bytes, sha256 {}) | {} topics, {} questions ({} gradeable, {} deprecated), {} raw assets, {} FTS rows",
+        "Built {} ({} bytes, sha256 {}) + assets.bin ({} bytes, {}) | {} topics, {} questions ({} gradeable, {} deprecated), {} assets, {} FTS rows",
         out_db.display(),
         report.db_bytes,
         short_sha,
+        report.assets_bin_bytes,
+        report.asset_profile,
         report.topics,
         report.questions,
         report.gradeable,

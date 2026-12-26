@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/api.dart' as rust_api;
@@ -36,7 +38,11 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
   late int _pos = widget.initialIndex.clamp(0, widget.attempts.length - 1);
   late final List<SavedAttempt> _attempts = List.of(widget.attempts);
   final Map<String, rust_api.QuestionDetailDto> _details = {};
+  int _loadSeq = 0;
   String? _error;
+
+  Future<Uint8List> _assetLoader(String id) =>
+      widget.bridge.getAssetBytes(assetId: id);
 
   @override
   void initState() {
@@ -47,15 +53,16 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
   Future<void> _loadCurrent() async {
     final attempt = _attempts[_pos];
     if (_details.containsKey(attempt.itemId)) return;
+    final seq = ++_loadSeq;
     setState(() => _error = null);
     try {
       final q = await widget.bridge.getQuestionDetail(
         questionId: attempt.itemId,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() => _details[attempt.itemId] = q);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() => _error = 'Failed to load question: $e');
     }
   }
@@ -102,7 +109,7 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
       index: queueIdx < 0 ? _pos : queueIdx,
       total: widget.questionIds.length,
       topicTitle: attempt.topicTitle,
-      assetLoader: (id) => widget.bridge.getAssetBytes(assetId: id),
+      assetLoader: _assetLoader,
       assetCache: widget.assetCache,
       onTag: (tag) async {
         await widget.onTag(attempt.itemId, attempt.verdict.attemptId, tag);

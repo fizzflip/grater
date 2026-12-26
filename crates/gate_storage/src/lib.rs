@@ -10,12 +10,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 pub const CONTENT_INIT_SQL: &str = include_str!("../migrations/content/001_init.sql");
-pub const CONTENT_SCHEMA_VERSION: i64 = 1;
+pub const CONTENT_SCHEMA_VERSION: i64 = 2;
 
 static USER_MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
     Migrations::new(vec![
         M::up(include_str!("../migrations/user/001_init.sql")),
         M::up(include_str!("../migrations/user/002_session_events.sql")),
+        M::up(include_str!("../migrations/user/003_perf_indexes.sql")),
     ])
 });
 
@@ -28,6 +29,27 @@ pub struct StorageEngine {
     ulid_gen: ulid::Generator,
 }
 
+fn content_ro_uri(content_db_path: &Path) -> Result<String> {
+    let content_str = content_db_path
+        .to_str()
+        .context("non-UTF8 content_db_path")?;
+    // Normalize Windows separators and escape URI-significant chars before ?mode=ro.
+    let escaped = content_str
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23");
+    Ok(format!("file:{escaped}?mode=ro"))
+}
+
+fn content_mmap_bytes() -> i64 {
+    if cfg!(target_pointer_width = "64") {
+        268_435_456 // 256 MiB
+    } else {
+        67_108_864 // 64 MiB
+    }
+}
+
 impl StorageEngine {
     /// Opens read-write user_state.db, runs migrations, and ATTACHes read-only content.db as `content`.
     pub fn open(user_db_path: &Path, content_db_path: &Path, device_id: String) -> Result<Self> {
@@ -38,20 +60,16 @@ impl StorageEngine {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", -8192)?;
         USER_MIGRATIONS.to_latest(&mut conn)?;
 
-        let content_str = content_db_path
-            .to_str()
-            .context("non-UTF8 content_db_path")?;
-        // Normalize Windows separators and escape URI-significant chars before ?mode=ro.
-        let escaped = content_str
-            .replace('\\', "/")
-            .replace('%', "%25")
-            .replace('?', "%3F")
-            .replace('#', "%23");
-        let content_uri = format!("file:{escaped}?mode=ro");
+        let content_uri = content_ro_uri(content_db_path)?;
         conn.execute("ATTACH DATABASE ?1 AS content", params![content_uri])
             .context("attaching read-only content.db (rusqlite requires SQLITE_OPEN_URI)")?;
+        conn.pragma_update(Some("content"), "mmap_size", content_mmap_bytes())?;
+        conn.pragma_update(Some("content"), "cache_size", -16384)?;
+        conn.set_prepared_statement_cache_capacity(32);
 
         let engine = Self {
             conn,
@@ -60,6 +78,36 @@ impl StorageEngine {
         };
         engine.verify_content_schema_version(CONTENT_SCHEMA_VERSION)?;
         Ok(engine)
+    }
+
+    /// Opens a standalone read-only connection directly to `content.db` (for concurrent
+    /// content queries without blocking behind `user_state.db` writes/exports).
+    pub fn open_content_readonly(content_db_path: &Path) -> Result<Connection> {
+        let uri = content_ro_uri(content_db_path)?;
+        let conn = Connection::open_with_flags(
+            &uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .with_context(|| {
+            format!(
+                "opening read-only content.db at {}",
+                content_db_path.display()
+            )
+        })?;
+        conn.pragma_update(None, "mmap_size", content_mmap_bytes())?;
+        conn.pragma_update(None, "cache_size", -16384)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.set_prepared_statement_cache_capacity(16);
+        let found: Option<i64> = conn
+            .query_row("SELECT schema_ver FROM pack_meta LIMIT 1", [], |r| r.get(0))
+            .optional()?;
+        match found {
+            Some(ver) if ver == CONTENT_SCHEMA_VERSION => Ok(conn),
+            Some(ver) => bail!(
+                "content.db schema_ver mismatch: found {ver}, expected {CONTENT_SCHEMA_VERSION}; rebuild content pack"
+            ),
+            None => bail!("content.db missing pack_meta row; rebuild content pack"),
+        }
     }
 
     /// Rejects attached `content.db` packs missing a `pack_meta` row or whose
@@ -315,29 +363,27 @@ impl StorageEngine {
     /// later-generated ULID can carry an earlier `created_at_ms`.
     /// Guarantees convergence regardless of the order peer chunks arrived.
     pub fn replay_all_events(&mut self) -> Result<usize> {
-        let events: Vec<(i64, SyncEventPayload)> = {
-            let mut stmt = self.conn.prepare(
-                "SELECT created_at_ms, payload_json FROM sync_events
-                 ORDER BY created_at_ms ASC, event_id ASC",
-            )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            let mut out = Vec::new();
-            for row in rows {
-                let (ts, json) = row?;
-                out.push((ts, serde_json::from_str(&json)?));
-            }
-            out
-        };
-
         let tx = self.conn.transaction()?;
         tx.execute_batch(
             "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs;",
         )?;
-        for (ts, payload) in &events {
-            Self::project_event(&tx, *ts, payload)?;
+        let mut count = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "SELECT created_at_ms, payload_json FROM sync_events
+                 ORDER BY created_at_ms ASC, event_id ASC",
+            )?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let ts: i64 = row.get(0)?;
+                let json: String = row.get(1)?;
+                let payload: SyncEventPayload = serde_json::from_str(&json)?;
+                Self::project_event(&tx, ts, &payload)?;
+                count += 1;
+            }
         }
         tx.commit()?;
-        Ok(events.len())
+        Ok(count)
     }
 }
 
@@ -527,9 +573,8 @@ mod tests {
             .map(|x| x.unwrap())
             .collect();
         for idx in [
-            "idx_q_topic_active",
-            "idx_q_type_active",
-            "idx_q_answer_source",
+            "idx_q_topic_gradeable",
+            "idx_q_type_gradeable",
             "idx_cards_topic",
         ] {
             assert!(
@@ -588,8 +633,8 @@ mod tests {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast,
-                    answer_json, solution_ast, search_text
-                 ) VALUES ('bad1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 2, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]', '')",
+                    answer_json, solution_ast
+                 ) VALUES ('bad1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 2, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]')",
                 [],
             )
             .is_err()
@@ -598,19 +643,19 @@ mod tests {
             "INSERT INTO questions (
                 id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                 gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast,
-                answer_json, solution_ast, search_text
-             ) VALUES ('legacy1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 0, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]', '')",
+                answer_json, solution_ast
+             ) VALUES ('legacy1', 'os.scheduling', 'DESCRIPTIVE', NULL, 0.0, 60, 2, 0, 'S', 2025, 0, 'DERIVED', '[]', NULL, '[]')",
             [],
         )
         .unwrap();
         // Reject positive neg_marks and invalid gradeable=1 rows.
         for bad_sql in [
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('neg_pos', 'os.scheduling', 'MCQ', 1, 0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_der', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'DERIVED', '[]', '{}', '[]', '')",
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_dep', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 1, 'OFFICIAL', '[]', '{}', '[]', '')",
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_m3', 'os.scheduling', 'MCQ', 3, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_desc', 'os.scheduling', 'DESCRIPTIVE', 1, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
-            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast, search_text) VALUES ('g_null', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', NULL, '[]', '')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('neg_pos', 'os.scheduling', 'MCQ', 1, 0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('g_der', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'DERIVED', '[]', '{}', '[]')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('g_dep', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 1, 'OFFICIAL', '[]', '{}', '[]')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('g_m3', 'os.scheduling', 'MCQ', 3, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('g_desc', 'os.scheduling', 'DESCRIPTIVE', 1, 0.0, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]')",
+            "INSERT INTO questions (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, gradeable, source_label, year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast) VALUES ('g_null', 'os.scheduling', 'MCQ', 1, -0.3333, 90, 3, 1, 'S', 2025, 0, 'OFFICIAL', '[]', NULL, '[]')",
         ] {
             assert!(
                 conn.execute(bad_sql, []).is_err(),
@@ -622,8 +667,8 @@ mod tests {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     source_label, year, deprecated_2027, answer_source, prompt_ast,
-                    answer_json, solution_ast, search_text
-                 ) VALUES ('bad3', 'os.scheduling', 'MCQ', 2, -0.66, 60, 9, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]', '')",
+                    answer_json, solution_ast
+                 ) VALUES ('bad3', 'os.scheduling', 'MCQ', 2, -0.66, 60, 9, 'S', 2025, 0, 'OFFICIAL', '[]', '{}', '[]')",
                 [],
             )
             .is_err()
@@ -633,8 +678,8 @@ mod tests {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     source_label, year, deprecated_2027, answer_source, prompt_ast,
-                    answer_json, solution_ast, search_text
-                 ) VALUES ('bad4', 'os.scheduling', 'MCQ', 2, -0.66, 60, 2, 'S', 2025, 0, 'GUESSED', '[]', '{}', '[]', '')",
+                    answer_json, solution_ast
+                 ) VALUES ('bad4', 'os.scheduling', 'MCQ', 2, -0.66, 60, 2, 'S', 2025, 0, 'GUESSED', '[]', '{}', '[]')",
                 [],
             )
             .is_err()
@@ -1078,15 +1123,23 @@ mod tests {
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO assets (asset_id, mime_type, encoding, data)
-                 VALUES ('sha_raw', 'image/webp', 'raw', X'52494646')",
+                "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+                 VALUES ('sha_raw', 'image/webp', 'raw', 0, 4)",
                 [],
             )
             .unwrap();
             assert!(
                 conn.execute(
-                    "INSERT INTO assets (asset_id, mime_type, encoding, data)
-                     VALUES ('sha_bad', 'image/webp', 'gzip', X'00')",
+                    "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+                     VALUES ('sha_bad', 'image/webp', 'gzip', 0, 1)",
+                    [],
+                )
+                .is_err()
+            );
+            assert!(
+                conn.execute(
+                    "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+                     VALUES ('sha_zero', 'image/webp', 'raw', 0, 0)",
                     [],
                 )
                 .is_err()

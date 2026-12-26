@@ -22,7 +22,7 @@ class FakeGraterBridge implements GraterBridge {
   Map<String, rust_api.QuestionDetailDto> questions;
   Map<String, String?> answers;
   Map<String, List<String>> topicQuestionIds;
-  Map<String, (String, Uint8List)> assets;
+  Map<String, Uint8List> assets;
   List<rust_api.MistakeRowDto> mistakes;
   List<rust_api.SprintHistoryRowDto> sprintHistory;
   Map<String, String> userPrefs;
@@ -60,7 +60,7 @@ class FakeGraterBridge implements GraterBridge {
     Map<String, rust_api.QuestionDetailDto>? questions,
     Map<String, String?>? answers,
     Map<String, List<String>>? topicQuestionIds,
-    Map<String, (String, Uint8List)>? assets,
+    Map<String, Uint8List>? assets,
     List<rust_api.TopicTitleDto>? topicTitles,
     List<rust_api.MistakeRowDto>? mistakes,
     List<rust_api.SprintHistoryRowDto>? sprintHistory,
@@ -83,6 +83,8 @@ class FakeGraterBridge implements GraterBridge {
              topRoi: [],
              recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
              detoxReason: 'No acute bleed.',
+             mistakesCount: 0,
+             sprintsCount: 0,
            ),
        questions = questions ?? {},
        answers = answers ?? {},
@@ -131,7 +133,7 @@ class FakeGraterBridge implements GraterBridge {
   }
 
   @override
-  Future<(String, Uint8List)> getAssetBytes({required String assetId}) async {
+  Future<Uint8List> getAssetBytes({required String assetId}) async {
     final hit = assets[assetId];
     if (hit == null) throw StateError('asset not found: $assetId');
     return hit;

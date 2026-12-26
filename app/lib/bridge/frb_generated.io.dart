@@ -118,11 +118,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionDetailDto dco_decode_question_detail_dto(dynamic raw);
 
   @protected
-  (String, Uint8List) dco_decode_record_string_list_prim_u_8_strict(
-    dynamic raw,
-  );
-
-  @protected
   RoiRowDto dco_decode_roi_row_dto(dynamic raw);
 
   @protected
@@ -269,11 +264,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuestionDetailDto sse_decode_question_detail_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  (String, Uint8List) sse_decode_record_string_list_prim_u_8_strict(
     SseDeserializer deserializer,
   );
 
@@ -465,12 +455,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_question_detail_dto(
     QuestionDetailDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_record_string_list_prim_u_8_strict(
-    (String, Uint8List) self,
     SseSerializer serializer,
   );
 

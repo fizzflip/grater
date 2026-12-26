@@ -112,7 +112,7 @@ void main() {
               astJson: ast,
               assetLoader: (_) async {
                 calls++;
-                return ('image/png', kTestPngBytes);
+                return kTestPngBytes;
               },
             ),
           ),
@@ -131,8 +131,7 @@ void main() {
           home: Scaffold(
             body: AstView(
               astJson: corruptAst,
-              assetLoader: (_) async =>
-                  ('image/webp', Uint8List.fromList([1, 2, 3, 4])),
+              assetLoader: (_) async => Uint8List.fromList([1, 2, 3, 4]),
             ),
           ),
         ),
@@ -176,7 +175,7 @@ void main() {
               astJson: '[{"t":"asset_image","asset_id":"$id","alt":"$id"}]',
               assetLoader: (key) async {
                 loaded.add(key);
-                return ('image/png', kTestPngBytes);
+                return kTestPngBytes;
               },
             ),
           ),
@@ -196,7 +195,7 @@ void main() {
             astJson: '[{"t":"asset_image","asset_id":"asset_0","alt":"0"}]',
             assetLoader: (key) async {
               loaded.add(key);
-              return ('image/png', kTestPngBytes);
+              return kTestPngBytes;
             },
           ),
         ),
@@ -213,9 +212,9 @@ void main() {
   ) async {
     final cache = AstAssetCache(maxEntries: 10, maxBytes: 12);
     var calls = 0;
-    Future<(String, Uint8List)> loader(String id) async {
+    Future<Uint8List> loader(String id) async {
       calls++;
-      return ('image/png', Uint8List(8));
+      return Uint8List(8);
     }
 
     await cache.load('a', loader, scope: 's1');
@@ -237,7 +236,7 @@ void main() {
           body: AstView(
             astJson: '[{"t":"asset_image","asset_id":"crop1","alt":"Crop"}]',
             assetCache: AstAssetCache(),
-            assetLoader: (_) async => ('image/png', kTestPngBytes),
+            assetLoader: (_) async => kTestPngBytes,
           ),
         ),
       ),

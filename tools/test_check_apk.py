@@ -45,6 +45,8 @@ def _build_fixture_apk(
     path: Path,
     *,
     db_bytes: bytes = b"sqlite-fixture-content",
+    assets_bin_bytes: bytes = b"RIFF\x04\x00\x00\x00WEBP",
+    assets_bin_compress: int = zipfile.ZIP_STORED,
     manifest_override: dict[str, object] | None = None,
     extra_entries: list[tuple[str, bytes, int]] | None = None,
     so_compress: int = zipfile.ZIP_STORED,
@@ -54,6 +56,8 @@ def _build_fixture_apk(
     manifest = manifest_override or {
         "db_bytes": len(db_bytes),
         "db_sha256": hashlib.sha256(db_bytes).hexdigest(),
+        "assets_bin_bytes": len(assets_bin_bytes),
+        "assets_bin_sha256": hashlib.sha256(assets_bin_bytes).hexdigest(),
     }
     dex = (
         dex_bytes
@@ -72,6 +76,11 @@ def _build_fixture_apk(
             compress_type=zipfile.ZIP_DEFLATED,
         )
         z.writestr(
+            "assets/flutter_assets/assets/assets.bin",
+            assets_bin_bytes,
+            compress_type=assets_bin_compress,
+        )
+        z.writestr(
             "assets/flutter_assets/assets/pack_manifest.json",
             json.dumps(manifest),
         )
@@ -88,9 +97,23 @@ class TestCheckApk(unittest.TestCase):
             apk = Path(tmp) / "app.apk"
             exp_db = Path(tmp) / "content.db"
             exp_db.write_bytes(b"sqlite-fixture-content")
+            exp_assets = Path(tmp) / "assets.bin"
+            exp_assets.write_bytes(b"RIFF\x04\x00\x00\x00WEBP")
             _build_fixture_apk(apk)
-            errs = check_apk.verify_apk(apk, expected_db=exp_db, skip_sdk_tools=True)
+            errs = check_apk.verify_apk(
+                apk,
+                expected_db=exp_db,
+                expected_assets_bin=exp_assets,
+                skip_sdk_tools=True,
+            )
             self.assertEqual(errs, [])
+
+    def test_detects_compressed_assets_bin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app.apk"
+            _build_fixture_apk(apk, assets_bin_compress=zipfile.ZIP_DEFLATED)
+            errs = check_apk.verify_apk(apk, skip_sdk_tools=True)
+            self.assertTrue(any("assets.bin must be STORED" in e for e in errs), errs)
 
     def test_detects_extra_abi_missing_libgate_ffi(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

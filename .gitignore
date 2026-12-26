@@ -32,6 +32,7 @@ app/android/app/src/main/jniLibs/
 # Generated content pack (rebuilt via `make content`)
 /out/
 app/assets/content.db
+app/assets/assets.bin
 app/assets/pack_manifest.json
 
 # Read-only upstream fixture copied into this folder (not part of grater's git history)

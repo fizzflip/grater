@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../render/ast_renderer.dart';
@@ -142,7 +142,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final bridge = ref.watch(bridgeProvider);
+    final assetLoader = ref.watch(astAssetLoaderProvider);
     final assetCache = ref.watch(astAssetCacheProvider);
     final q = _q;
     final readOnly = q != null && (!q.gradeable || q.deprecated2027);
@@ -230,7 +230,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
                     promptAst: q.promptAst,
                     promptImages: _promptImages,
                     promptText: _promptText,
-                    assetLoader: (id) => bridge.getAssetBytes(assetId: id),
+                    assetLoader: assetLoader,
                     assetCache: assetCache,
                   ),
                   if (_optionLabels != null) ...[
@@ -327,7 +327,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
                     expanded: _showSolution,
                     onToggle: () =>
                         setState(() => _showSolution = !_showSolution),
-                    assetLoader: (id) => bridge.getAssetBytes(assetId: id),
+                    assetLoader: assetLoader,
                     assetCache: assetCache,
                   ),
                   const SizedBox(height: GraterTokens.lg),

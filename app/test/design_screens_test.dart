@@ -398,7 +398,7 @@ void main() {
           index: 2,
           total: 12,
           topicTitle: 'Cache & Memory Hierarchy',
-          assetLoader: (id) async => ('image/png', kTestPngBytes),
+          assetLoader: (id) async => kTestPngBytes,
           assetCache: AstAssetCache(),
           onTag: (_) async {},
           onNext: () {},
@@ -781,7 +781,17 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(disableAnimations: true),
           child: Scaffold(
-            body: GraterCard(onTap: () {}, child: const Text('Card body')),
+            body: Column(
+              children: [
+                GraterCard(
+                  onTap: () {},
+                  animate: true,
+                  pressScale: true,
+                  child: const Text('Animated card'),
+                ),
+                const GraterCard(child: Text('Static card')),
+              ],
+            ),
           ),
         ),
       ),
@@ -792,6 +802,8 @@ void main() {
     expect(anim.duration, Duration.zero);
     final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
     expect(scale.duration, Duration.zero);
+    expect(find.byType(AnimatedContainer), findsOneWidget);
+    expect(find.byType(AnimatedScale), findsOneWidget);
   });
 
   testWidgets(

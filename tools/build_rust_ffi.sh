@@ -13,6 +13,7 @@ export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
 export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$ROOT}"
 if command -v sccache >/dev/null 2>&1; then
   export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
+  export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 fi
 export TMPDIR="${TMPDIR:-$ROOT/target/test-tmp}"
 mkdir -p "$TMPDIR" "$SCCACHE_DIR"
@@ -27,7 +28,8 @@ case "$TARGET" in
     SO="$ROOT/target/$CARGO_PROFILE/libgate_ffi.so"
     for bundle in "$ROOT/app/build/linux/x64/debug/bundle/lib" "$ROOT/app/build/linux/x64/release/bundle/lib"; do
       if [ -d "$bundle" ]; then
-        cp "$SO" "$bundle/libgate_ffi.so"
+        cp "$SO" "$bundle/.libgate_ffi.so.tmp"
+        mv -f "$bundle/.libgate_ffi.so.tmp" "$bundle/libgate_ffi.so"
         echo "Staged $SO -> $bundle/libgate_ffi.so"
       fi
     done

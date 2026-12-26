@@ -515,8 +515,8 @@ fn sim_season_persistence_restart_and_replay_scale() {
             "INSERT INTO questions (
                 id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                 source_label, year, deprecated_2027, answer_source, prompt_ast,
-                answer_json, solution_ast, search_text
-             ) VALUES (?1,?2,?3,?4,?5,120,3,'SIM',2025,?6,'OFFICIAL','[]','{}','[]',?7)",
+                answer_json, solution_ast
+             ) VALUES (?1,?2,?3,?4,?5,120,3,'SIM',2025,?6,'OFFICIAL','[]','{}','[]')",
             params![
                 qid,
                 node.id,
@@ -528,7 +528,6 @@ fn sim_season_persistence_restart_and_replay_scale() {
                     0.0
                 },
                 i64::from(node.deprecated),
-                term
             ],
         )
         .unwrap();
@@ -783,8 +782,8 @@ fn sim_upstream_corpus_content_db_dry_run() {
             "INSERT INTO questions (
                 id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                 source_label, year, deprecated_2027, answer_source, prompt_ast,
-                answer_json, solution_ast, search_text
-             ) VALUES (?1,?2,?3,?4,?5,?6,3,?7,?8,?9,?10,'[]',?11,'[]',?12)",
+                answer_json, solution_ast
+             ) VALUES (?1,?2,?3,?4,?5,?6,3,?7,?8,?9,?10,'[]',?11,'[]')",
             params![
                 qid,
                 topic_id,
@@ -801,7 +800,6 @@ fn sim_upstream_corpus_content_db_dry_run() {
                 i64::from(is_excluded),
                 tier,
                 serde_json::to_string(&spec).unwrap(),
-                q_text,
             ],
         )
         .unwrap();

@@ -238,31 +238,45 @@ fn fixture_build_roundtrip_determinism_and_readonly_attach() {
     let user_db = f1.out_db.with_file_name("user.db");
     let eng = StorageEngine::open(&user_db, &f1.out_db, "dev".into()).unwrap();
 
-    // Verify raw + zstd asset round-trip.
+    // Verify raw + zstd asset round-trip via assets.bin offsets.
+    let assets_bin = f1.out_db.with_file_name("assets.bin");
+    let assets_bytes = std::fs::read(&assets_bin).unwrap();
+    assert_eq!(
+        pm["assets_bin_bytes"].as_u64().unwrap(),
+        assets_bytes.len() as u64
+    );
+    assert_eq!(
+        pm["assets_bin_sha256"].as_str().unwrap(),
+        sha256_file(&assets_bin)
+    );
     let sha1 = sha256_hex(&f1.webp1);
     let sha2 = sha256_hex(&f1.webp2);
-    let (enc1, data1): (String, Vec<u8>) = eng
+    let (enc1, off1, len1): (String, i64, i64) = eng
         .conn
         .query_row(
-            "SELECT encoding, data FROM content.assets WHERE asset_id=?1",
+            "SELECT encoding, byte_offset, byte_len FROM content.assets WHERE asset_id=?1",
             params![sha1],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
     assert_eq!(enc1, "raw");
-    assert_eq!(data1, f1.webp1);
+    assert_eq!(
+        &assets_bytes[off1 as usize..(off1 + len1) as usize],
+        f1.webp1.as_slice()
+    );
 
-    let (enc2, data2): (String, Vec<u8>) = eng
+    let (enc2, off2, len2): (String, i64, i64) = eng
         .conn
         .query_row(
-            "SELECT encoding, data FROM content.assets WHERE asset_id=?1",
+            "SELECT encoding, byte_offset, byte_len FROM content.assets WHERE asset_id=?1",
             params![sha2],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
+    let data2 = &assets_bytes[off2 as usize..(off2 + len2) as usize];
     assert_eq!(enc2, "zstd");
     assert_eq!(&data2[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
-    assert_eq!(zstd::decode_all(data2.as_slice()).unwrap(), f1.webp2);
+    assert_eq!(zstd::decode_all(data2).unwrap(), f1.webp2);
 
     // Verify AST quality: zero empty bullet items, nested child preserved, coalesced text.
     let sol_ast: Value = serde_json::from_str(
@@ -586,6 +600,8 @@ fn full_corpus_out_db_simulation() {
         .collect();
     assert_eq!(sample_q.len(), 100);
 
+    let assets_bin = out_db.with_file_name("assets.bin");
+    let assets_file = std::fs::File::open(&assets_bin).unwrap();
     let mut fetch_us = Vec::with_capacity(100);
     let mut expected_bleed = 0.0f64;
     let base_ts = 1_766_000_000_000_i64;
@@ -603,14 +619,16 @@ fn full_corpus_out_db_simulation() {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        let blob: Vec<u8> = eng
+        let (off, len): (i64, i64) = eng
             .conn
             .query_row(
-                "SELECT data FROM content.assets WHERE asset_id=?1",
+                "SELECT byte_offset, byte_len FROM content.assets WHERE asset_id=?1",
                 params![asset_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
+        let mut blob = vec![0u8; len as usize];
+        std::os::unix::fs::FileExt::read_exact_at(&assets_file, &mut blob, off as u64).unwrap();
         fetch_us.push(t0.elapsed().as_micros());
         assert!(blob.len() >= 12 && &blob[..4] == b"RIFF" && &blob[8..12] == b"WEBP");
 

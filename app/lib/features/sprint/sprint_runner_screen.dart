@@ -4,12 +4,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../render/ast_renderer.dart';
 import '../../state/providers.dart';
 import '../../state/sprint_launcher.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
@@ -49,7 +49,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   List<String>? _optionLabels;
   final Stopwatch _watch = Stopwatch();
   Duration _frozenElapsed = Duration.zero;
-  Timer? _tickTimer;
   bool _appResumed = true;
   int? _mcqSelected;
   int _msqMask = 0;
@@ -60,6 +59,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   String? _taggedError;
   String? _error;
   final Map<String, SavedAttempt> _savedAttempts = {};
+  List<Map<String, dynamic>>? _promptBlocksFull;
 
   @override
   void initState() {
@@ -125,29 +125,20 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   bool _isReadOnly(rust_api.QuestionDetailDto q) =>
       !q.gradeable || q.deprecated2027;
 
-  bool _hasOptionText(rust_api.QuestionDetailDto q) =>
-      _optionLabels != null && _optionLabels!.isNotEmpty;
-
-  void _startTickTimer() {
-    _tickTimer?.cancel();
-    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
+  bool _hasOptionText() => _optionLabels != null && _optionLabels!.isNotEmpty;
 
   void _startTimer() {
-    _stopTimer();
+    _watch.stop();
     _watch.reset();
     _frozenElapsed = Duration.zero;
     if (widget.isActive && _appResumed) {
       _watch.start();
-      _startTickTimer();
     }
   }
 
   void _resumeTimer() {
     final q = _q;
-    if (_tickTimer == null &&
+    if (!_watch.isRunning &&
         widget.isActive &&
         _appResumed &&
         q != null &&
@@ -155,21 +146,16 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         _verdict == null &&
         !_submitting) {
       _watch.start();
-      _startTickTimer();
     }
   }
 
   void _stopTimer() {
-    _tickTimer?.cancel();
-    _tickTimer = null;
     _watch.stop();
   }
 
-  Duration get _displayElapsed =>
-      _verdict != null ? _frozenElapsed : _watch.elapsed;
-
   void _cacheQuestionAst(rust_api.QuestionDetailDto q) {
     final split = splitPromptAst(q.promptAst);
+    _promptBlocksFull = decodeAstBlocks(q.promptAst);
     _promptImages = split.images;
     _promptText = split.rest;
     _solutionBlocks = decodeAstBlocks(q.solutionAst);
@@ -183,6 +169,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       _q = null;
       _promptImages = null;
       _promptText = null;
+      _promptBlocksFull = null;
       _solutionBlocks = null;
       _optionLabels = null;
       _verdict = null;
@@ -370,9 +357,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         _submitting = false;
       });
       _cueSuccess();
-      ref.invalidate(diagnosticsProvider);
-      ref.invalidate(dailyPlanProvider);
-      ref.invalidate(allMistakesProvider);
+      markOrInvalidateTabs(ref, today: true, analytics: true);
     } catch (e) {
       if (!mounted || seq != _loadSeq) return;
       setState(() {
@@ -401,8 +386,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         _error = null;
       });
     }
-    ref.invalidate(diagnosticsProvider);
-    ref.invalidate(allMistakesProvider);
+    markOrInvalidateTabs(ref, analytics: true);
   }
 
   Future<void> _tagError(String tag) async {
@@ -579,21 +563,22 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       );
     }
 
-    final bridge = ref.watch(bridgeProvider);
+    final assetLoader = ref.watch(astAssetLoaderProvider);
     final assetCache = ref.watch(astAssetCacheProvider);
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final q = _q;
     final readOnly = q != null && _isReadOnly(q);
-    final elapsed = _displayElapsed;
-    final overTime =
+    final progressValue = (_index + 1) / widget.questionIds.length;
+    final isLast = _index + 1 >= widget.questionIds.length;
+    final timerRunning =
         q != null &&
         !readOnly &&
         _verdict == null &&
-        elapsed.inSeconds > q.expectedSecs;
-    final progressValue = (_index + 1) / widget.questionIds.length;
-    final isLast = _index + 1 >= widget.questionIds.length;
+        !_submitting &&
+        widget.isActive &&
+        _appResumed;
 
     return Scaffold(
       appBar: AppBar(
@@ -605,27 +590,14 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           onPressed: () => _openExitDialog(context),
         ),
         actions: [
-          if (ref.watch(showStopwatchProvider))
-            Padding(
-              padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PhosphorIcon(
-                    PhosphorIconsRegular.clock,
-                    size: 16,
-                    color: overTime ? cs.error : cs.primary,
-                  ),
-                  const SizedBox(width: GraterTokens.xs),
-                  Text(
-                    formatClock(elapsed),
-                    style: GraterTokens.captionMono.copyWith(
-                      color: overTime ? cs.error : cs.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _SprintStopwatchChip(
+            watch: _watch,
+            frozenElapsed: _frozenElapsed,
+            isFrozen: _verdict != null,
+            isRunning: timerRunning,
+            expectedSecs: q?.expectedSecs,
+            readOnly: readOnly,
+          ),
         ],
       ),
       body: Column(
@@ -749,8 +721,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                 promptAst: q.promptAst,
                                 promptImages: _promptImages,
                                 promptText: _promptText,
-                                assetLoader: (id) =>
-                                    bridge.getAssetBytes(assetId: id),
+                                assetLoader: assetLoader,
                                 assetCache: assetCache,
                               ),
                               if (_verdict == null && !readOnly) ...[
@@ -759,14 +730,19 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                   SprintNatInput(
                                     controller: _natCtrl,
                                     enabled: !_submitting,
-                                    onChanged: () =>
-                                        setState(() => _error = null),
+                                    onChanged: () {
+                                      if (_error != null) {
+                                        setState(() => _error = null);
+                                      }
+                                    },
                                     onClear: () {
                                       _natCtrl.clear();
-                                      setState(() => _error = null);
+                                      if (_error != null) {
+                                        setState(() => _error = null);
+                                      }
                                     },
                                   ),
-                                ] else if (_hasOptionText(q)) ...[
+                                ] else if (_hasOptionText()) ...[
                                   const SizedBox(height: GraterTokens.lg),
                                   SprintFullTextOptions(
                                     qType: q.qType,
@@ -811,8 +787,11 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                           total: widget.questionIds.length,
                                           topicTitle:
                                               titles[q.topicId] ?? q.topicId,
-                                          assetLoader: (id) =>
-                                              bridge.getAssetBytes(assetId: id),
+                                          predecodedPromptBlocks:
+                                              _promptBlocksFull,
+                                          predecodedSolutionBlocks:
+                                              _solutionBlocks,
+                                          assetLoader: assetLoader,
                                           assetCache: assetCache,
                                           onTag: _tagError,
                                           onNext:
@@ -838,8 +817,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                   predecodedBlocks: _solutionBlocks,
                                   expanded: _showSolution,
                                   onToggle: _toggleSolution,
-                                  assetLoader: (id) =>
-                                      bridge.getAssetBytes(assetId: id),
+                                  assetLoader: assetLoader,
                                   assetCache: assetCache,
                                 ),
                               ],
@@ -875,7 +853,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                   if (_verdict == null &&
                       !readOnly &&
                       q.qType != 'NAT' &&
-                      !_hasOptionText(q)) ...[
+                      !_hasOptionText()) ...[
                     SprintDockedOptions(
                       qType: q.qType,
                       mcqSelected: _mcqSelected,
@@ -886,7 +864,32 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                     const SizedBox(height: GraterTokens.sm),
                   ],
                   if (_verdict == null && !readOnly)
-                    _canSubmit(q)
+                    q.qType == 'NAT'
+                        ? ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _natCtrl,
+                            builder: (_, _, _) => _canSubmit(q)
+                                ? SprintConfidenceSubmitRow(
+                                    qType: q.qType,
+                                    enabled: !_submitting,
+                                    onSubmit: (code) {
+                                      _cueTap();
+                                      _submit(confidence: code);
+                                    },
+                                  )
+                                : SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () => _submit(skip: true),
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size.fromHeight(44),
+                                      ),
+                                      child: const Text('Skip'),
+                                    ),
+                                  ),
+                          )
+                        : _canSubmit(q)
                         ? SprintConfidenceSubmitRow(
                             qType: q.qType,
                             enabled: !_submitting,
@@ -923,6 +926,100 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                 ],
               ),
             ),
+    );
+  }
+}
+
+/// Isolated 1 Hz stopwatch display so ticking never rebuilds `SprintRunnerScreen`,
+/// and no periodic timer runs at all when `showStopwatchProvider` is false.
+class _SprintStopwatchChip extends ConsumerStatefulWidget {
+  final Stopwatch watch;
+  final Duration frozenElapsed;
+  final bool isFrozen;
+  final bool isRunning;
+  final int? expectedSecs;
+  final bool readOnly;
+
+  const _SprintStopwatchChip({
+    required this.watch,
+    required this.frozenElapsed,
+    required this.isFrozen,
+    required this.isRunning,
+    required this.expectedSecs,
+    required this.readOnly,
+  });
+
+  @override
+  ConsumerState<_SprintStopwatchChip> createState() =>
+      _SprintStopwatchChipState();
+}
+
+class _SprintStopwatchChipState extends ConsumerState<_SprintStopwatchChip> {
+  Timer? _timer;
+  bool _visible = true;
+
+  void _syncTimer() {
+    final shouldTick = _visible && widget.isRunning;
+    if (shouldTick && _timer == null) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!shouldTick && _timer != null) {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SprintStopwatchChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = ref.watch(showStopwatchProvider);
+    if (_visible != visible) {
+      _visible = visible;
+    }
+    _syncTimer();
+    if (!visible) return const SizedBox.shrink();
+
+    final cs = Theme.of(context).colorScheme;
+    final elapsed = widget.isFrozen
+        ? widget.frozenElapsed
+        : widget.watch.elapsed;
+    final overTime =
+        widget.expectedSecs != null &&
+        !widget.readOnly &&
+        !widget.isFrozen &&
+        elapsed.inSeconds > widget.expectedSecs!;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PhosphorIcon(
+            PhosphorIconsRegular.clock,
+            size: 16,
+            color: overTime ? cs.error : cs.primary,
+          ),
+          const SizedBox(width: GraterTokens.xs),
+          Text(
+            formatClock(elapsed),
+            style: GraterTokens.captionMono.copyWith(
+              color: overTime ? cs.error : cs.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

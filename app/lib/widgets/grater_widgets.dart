@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../platform/platform_services.dart';
+import '../theme/app_icons.dart';
 import '../theme/grater_theme.dart';
 
 /// Tonal, bordered card matching `card-elevated` / `card-action` in the design system.
-/// Uses `Material` animation for smooth surface transitions and subtle `scale(0.98)`
-/// press feedback when interactive (disabled when `MediaQuery.disableAnimationsOf`).
+///
+/// Controller-free and clip-free by default so dense lists (e.g. Mistakes & History)
+/// allocate zero `AnimationController`s and zero `Clip.antiAlias` paths. Interactive
+/// option cards opt in to `animate` / `pressScale` explicitly.
 class GraterCard extends StatefulWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -14,6 +16,9 @@ class GraterCard extends StatefulWidget {
   final Color? surfaceColor;
   final BorderRadius? borderRadius;
   final BoxBorder? border;
+  final bool animate;
+  final bool pressScale;
+  final Clip clipBehavior;
 
   const GraterCard({
     super.key,
@@ -23,6 +28,9 @@ class GraterCard extends StatefulWidget {
     this.surfaceColor,
     this.borderRadius,
     this.border,
+    this.animate = false,
+    this.pressScale = false,
+    this.clipBehavior = Clip.none,
   });
 
   @override
@@ -35,44 +43,62 @@ class _GraterCardState extends State<GraterCard> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = reducedMotion ? Duration.zero : GraterTokens.stateChange;
     final br =
         widget.borderRadius ?? BorderRadius.circular(GraterTokens.radiusLg);
     final effectiveBorder =
         widget.border ?? Border.all(color: cs.outlineVariant);
+    final bgColor = widget.surfaceColor ?? cs.surfaceContainerLow;
+    final useAnim = widget.animate || widget.pressScale;
+    final reducedMotion = useAnim && MediaQuery.disableAnimationsOf(context);
+    final duration = (!useAnim || reducedMotion)
+        ? Duration.zero
+        : GraterTokens.stateChange;
 
     final body = Padding(
       padding: widget.padding ?? const EdgeInsets.all(GraterTokens.lg),
       child: widget.child,
     );
 
-    final surface = AnimatedContainer(
-      duration: duration,
-      curve: GraterTokens.motionCurve,
-      width: double.infinity,
-      foregroundDecoration: BoxDecoration(
-        borderRadius: br,
-        border: effectiveBorder,
-      ),
-      child: Material(
-        color: widget.surfaceColor ?? cs.surfaceContainerLow,
-        borderRadius: br,
-        animationDuration: duration,
-        clipBehavior: Clip.antiAlias,
-        child: widget.onTap == null
-            ? body
-            : InkWell(
-                onTap: widget.onTap,
-                onHighlightChanged: (v) {
-                  if (_pressed != v) setState(() => _pressed = v);
-                },
-                child: body,
-              ),
-      ),
+    final inner = Material(
+      color: bgColor,
+      borderRadius: br,
+      animationDuration: duration,
+      clipBehavior: widget.clipBehavior,
+      child: widget.onTap == null
+          ? body
+          : InkWell(
+              onTap: widget.onTap,
+              borderRadius: br,
+              onHighlightChanged: widget.pressScale
+                  ? (v) {
+                      if (_pressed != v) setState(() => _pressed = v);
+                    }
+                  : null,
+              child: body,
+            ),
     );
 
-    if (widget.onTap == null) return surface;
+    final surface = widget.animate
+        ? AnimatedContainer(
+            duration: duration,
+            curve: GraterTokens.motionCurve,
+            width: double.infinity,
+            foregroundDecoration: BoxDecoration(
+              borderRadius: br,
+              border: effectiveBorder,
+            ),
+            child: inner,
+          )
+        : Container(
+            width: double.infinity,
+            foregroundDecoration: BoxDecoration(
+              borderRadius: br,
+              border: effectiveBorder,
+            ),
+            child: inner,
+          );
+
+    if (!widget.pressScale || widget.onTap == null) return surface;
     return AnimatedScale(
       scale: (!reducedMotion && _pressed) ? 0.98 : 1.0,
       duration: duration,
@@ -126,7 +152,6 @@ class GraterSegmentedControl<T> extends StatelessWidget {
                   child: Material(
                     color: Colors.transparent,
                     borderRadius: BorderRadius.circular(9999),
-                    clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () => onChanged(value),
                       borderRadius: BorderRadius.circular(9999),
@@ -231,6 +256,8 @@ class SubjectOptionCard extends StatelessWidget {
       selected: selected,
       child: GraterCard(
         onTap: onTap,
+        animate: true,
+        pressScale: true,
         padding: const EdgeInsets.all(GraterTokens.md),
         borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
         surfaceColor: selected ? cs.secondaryContainer : cs.surfaceContainerLow,

@@ -15,6 +15,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -23,11 +24,14 @@ EXPECTED_DEX_STRINGS = (
     b"Lcom/grater/grater/MainActivity;",
     b"com.grater.grater/content_asset",
     b"extractContentDb",
+    b"getAssetsPackLocation",
     b"flutter_assets/assets/content.db",
+    b"flutter_assets/assets/assets.bin",
     b"expectedBytes",
     b"expectedSha256",
     b"SIZE_MISMATCH",
     b"SHA_MISMATCH",
+    b"LOW_STORAGE",
     b"EXTRACT_FAILED",
     b"BAD_ARGS",
 )
@@ -200,7 +204,7 @@ def _check_elf_needed_and_frb_hash(
             ],
             text=True,
         )
-        lo_m = re.search(r"mov\s+w0,\s*#(0x[0-9a-fA-F]+|\d+)", dis)
+        lo_m = re.search(r"(?:mov|movz)\s+w0,\s*#(0x[0-9a-fA-F]+|\d+)", dis)
         hi_m = re.search(
             r"movk\s+w0,\s*#(0x[0-9a-fA-F]+|\d+),\s*lsl\s*#16",
             dis,
@@ -229,6 +233,7 @@ def verify_apk(
     *,
     allowed_abis: set[str] | None = None,
     expected_db: Path | None = None,
+    expected_assets_bin: Path | None = None,
     jnilibs_so: Path | None = None,
     frb_dart: Path | None = None,
     skip_sdk_tools: bool = False,
@@ -238,6 +243,7 @@ def verify_apk(
     if not apk.is_file():
         return [f"APK not found: {apk}"]
 
+    apk_gate_ffi_bytes: bytes | None = None
     with zipfile.ZipFile(apk) as z:
         names = set(z.namelist())
         abis = {
@@ -255,13 +261,18 @@ def verify_apk(
             so_name = f"lib/{abi}/libgate_ffi.so"
             if so_name not in names:
                 errors.append(f"Missing native library: {so_name}")
-                continue
-            info = z.getinfo(so_name)
-            if info.compress_type != zipfile.ZIP_STORED:
-                errors.append(
-                    f"{so_name} must be STORED (compress_type=0), got {info.compress_type}"
-                )
-            _check_elf64_16k_alignment(z.read(so_name), so_name, errors)
+            for entry_name in sorted(
+                n for n in names if n.startswith(f"lib/{abi}/") and n.endswith(".so")
+            ):
+                info = z.getinfo(entry_name)
+                if info.compress_type != zipfile.ZIP_STORED:
+                    errors.append(
+                        f"{entry_name} must be STORED (compress_type=0), got {info.compress_type}"
+                    )
+                so_bytes = z.read(entry_name)
+                _check_elf64_16k_alignment(so_bytes, entry_name, errors)
+                if entry_name == so_name and abi == "arm64-v8a":
+                    apk_gate_ffi_bytes = so_bytes
 
         for sound_name in ("tap.wav", "success.wav"):
             sound_entry = f"assets/flutter_assets/assets/sounds/{sound_name}"
@@ -270,6 +281,7 @@ def verify_apk(
 
         manifest_name = "assets/flutter_assets/assets/pack_manifest.json"
         db_name = "assets/flutter_assets/assets/content.db"
+        assets_bin_name = "assets/flutter_assets/assets/assets.bin"
         if manifest_name not in names:
             errors.append(f"Missing asset: {manifest_name}")
             manifest: dict[str, object] = {}
@@ -302,6 +314,37 @@ def verify_apk(
                         f"content.db mismatch vs {expected_db}: apk=({db_len}, {db_sha}), expected=({exp_len}, {exp_sha})"
                     )
 
+        if assets_bin_name not in names:
+            errors.append(f"Missing asset: {assets_bin_name}")
+        else:
+            ainfo = z.getinfo(assets_bin_name)
+            if ainfo.compress_type != zipfile.ZIP_STORED:
+                errors.append(
+                    f"{assets_bin_name} must be STORED (noCompress), got compress_type={ainfo.compress_type}"
+                )
+            ah = hashlib.sha256()
+            a_len = 0
+            with z.open(assets_bin_name) as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    a_len += len(chunk)
+                    ah.update(chunk)
+            a_sha = ah.hexdigest()
+            if manifest:
+                if manifest.get("assets_bin_bytes") != a_len:
+                    errors.append(
+                        f"assets.bin size mismatch: apk={a_len}, manifest={manifest.get('assets_bin_bytes')}"
+                    )
+                if manifest.get("assets_bin_sha256") != a_sha:
+                    errors.append(
+                        f"assets.bin SHA-256 mismatch: apk={a_sha}, manifest={manifest.get('assets_bin_sha256')}"
+                    )
+            if expected_assets_bin is not None:
+                exp_len, exp_sha = _sha256_file(expected_assets_bin)
+                if a_len != exp_len or a_sha != exp_sha:
+                    errors.append(
+                        f"assets.bin mismatch vs {expected_assets_bin}: apk=({a_len}, {a_sha}), expected=({exp_len}, {exp_sha})"
+                    )
+
         dex_blob = b"".join(
             z.read(n) for n in sorted(names) if re.fullmatch(r"classes\d*\.dex", n)
         )
@@ -316,7 +359,14 @@ def verify_apk(
 
     if not skip_sdk_tools:
         _check_sdk_tools(apk, allowed, errors)
-    _check_elf_needed_and_frb_hash(jnilibs_so, frb_dart, errors)
+    # Inspect the actual libgate_ffi.so packaged inside the APK rather than jniLibs/ on disk.
+    if apk_gate_ffi_bytes is not None:
+        with tempfile.TemporaryDirectory() as tmp:
+            extracted_so = Path(tmp) / "libgate_ffi.so"
+            extracted_so.write_bytes(apk_gate_ffi_bytes)
+            _check_elf_needed_and_frb_hash(extracted_so, frb_dart, errors)
+    else:
+        _check_elf_needed_and_frb_hash(jnilibs_so, frb_dart, errors)
     return errors
 
 
@@ -328,6 +378,7 @@ def main() -> int:
         default=ROOT / "app/build/app/outputs/flutter-apk/app-release.apk",
     )
     ap.add_argument("--expected-db", type=Path, default=ROOT / "out/content.db")
+    ap.add_argument("--expected-assets-bin", type=Path, default=ROOT / "out/assets.bin")
     ap.add_argument(
         "--jnilibs-so",
         type=Path,
@@ -347,6 +398,9 @@ def main() -> int:
         args.apk,
         allowed_abis=allowed,
         expected_db=args.expected_db if args.expected_db.is_file() else None,
+        expected_assets_bin=(
+            args.expected_assets_bin if args.expected_assets_bin.is_file() else None
+        ),
         jnilibs_so=args.jnilibs_so,
         frb_dart=args.frb_dart,
         skip_sdk_tools=args.skip_sdk_tools,
@@ -358,7 +412,7 @@ def main() -> int:
     size_mb = args.apk.stat().st_size / (1024 * 1024)
     print(
         f"OK: {args.apk.name} ({size_mb:.1f} MiB) verified "
-        f"(ABIs={sorted(allowed)}, 16KB aligned, content.db SHA-256, DEX contract)"
+        f"(ABIs={sorted(allowed)}, 16KB aligned, content.db + assets.bin STORED SHA-256, DEX contract)"
     )
     return 0
 

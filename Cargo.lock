@@ -702,7 +702,6 @@ dependencies = [
  "gate_domain",
  "gate_storage",
  "gate_test_support",
- "petgraph",
  "rusqlite",
  "serde",
  "serde_json",

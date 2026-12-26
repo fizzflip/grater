@@ -162,8 +162,8 @@ fn build_synthetic_content_db(path: &Path) {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    prompt_ast, answer_json, solution_ast, search_text
-                 ) VALUES (?1,?2,?3,?4,?5,?6,3,1,'SYN',?7,0,'OFFICIAL','[]',?8,'[]','syn')",
+                    prompt_ast, answer_json, solution_ast
+                 ) VALUES (?1,?2,?3,?4,?5,?6,3,1,'SYN',?7,0,'OFFICIAL','[]',?8,'[]')",
                 params![
                     id,
                     tid,
@@ -230,8 +230,8 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    prompt_ast, answer_json, solution_ast, search_text
-                 ) VALUES (?1,?2,?3,2,?4,165,3,1,'FX',?5,0,'OFFICIAL','[]',?6,'[]','fx')",
+                    prompt_ast, answer_json, solution_ast
+                 ) VALUES (?1,?2,?3,2,?4,165,3,1,'FX',?5,0,'OFFICIAL','[]',?6,'[]')",
                 params![format!("{tid}-Q{qi}"), tid, qt, neg, 2026 - qi as i64, ans],
             )
             .unwrap();

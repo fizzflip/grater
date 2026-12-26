@@ -18,10 +18,11 @@ static RUNTIME_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new
 fn build_synthetic_content_db(path: &Path) {
     let conn = StorageEngine::create_content_db(path, "t6-sim", "test", 1_766_000_000_000).unwrap();
     let webp = b"RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    std::fs::write(path.with_file_name("assets.bin"), webp).unwrap();
     conn.execute(
-        "INSERT INTO assets (asset_id, mime_type, encoding, data)
-         VALUES ('img_raw', 'image/webp', 'raw', ?1)",
-        params![&webp[..]],
+        "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+         VALUES ('img_raw', 'image/webp', 'raw', 0, ?1)",
+        params![webp.len() as i64],
     )
     .unwrap();
     for (id, domain, weight, mins) in [
@@ -46,10 +47,10 @@ fn build_synthetic_content_db(path: &Path) {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    prompt_ast, answer_json, solution_ast, search_text
+                    prompt_ast, answer_json, solution_ast
                  ) VALUES (?1,?2,?3,2,?4,165,3,1,'SIM',?5,0,'OFFICIAL',
                            '[{\"t\":\"asset_image\",\"asset_id\":\"img_raw\",\"alt\":\"sim\"}]',
-                           ?6,'[]','cache scheduling')",
+                           ?6,'[]')",
                 params![qid, id, q_type, neg, 2026 - (qi % 5) as i64, ans],
             )
             .unwrap();
@@ -121,12 +122,12 @@ async fn sim_ffi_sprint_restart_and_persistence() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let real_content = root.join("out/content.db");
     let dir = TempDirGuard::new("ffi_sim");
-    let (content_path, source_label) = if real_content.is_file() {
-        (real_content, "out/content.db")
+    let (content_path, assets_path, source_label) = if real_content.is_file() {
+        (real_content, root.join("out/assets.bin"), "out/content.db")
     } else {
         let p = dir.path().join("content.db");
         build_synthetic_content_db(&p);
-        (p, "synthetic")
+        (p, dir.path().join("assets.bin"), "synthetic")
     };
     let user_path = dir.path().join("user_state.db");
 
@@ -134,16 +135,18 @@ async fn sim_ffi_sprint_restart_and_persistence() {
         init_engine(
             user_path.to_string_lossy().into_owned(),
             content_path.to_string_lossy().into_owned(),
+            assets_path.to_string_lossy().into_owned(),
+            0,
+            -1,
             "sim_device".into(),
             "2027-02-07".into(),
         )
-        .await
         .unwrap(),
         "ready"
     );
 
     let t_plan = Instant::now();
-    let plan = get_daily_plan(60).await.unwrap();
+    let plan = get_daily_plan(60).unwrap();
     let plan_ms = t_plan.elapsed().as_secs_f64() * 1000.0;
     assert!(!plan.items.is_empty());
 
@@ -156,7 +159,7 @@ async fn sim_ffi_sprint_restart_and_persistence() {
 
     for (idx, item) in plan.items.iter().take(20).enumerate() {
         let t0 = Instant::now();
-        let detail = get_question_detail(item.item_id.clone()).await.unwrap();
+        let detail = get_question_detail(item.item_id.clone()).unwrap();
         detail_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
         assert!(detail.gradeable);
         assert!(matches!(detail.marks, Some(1 | 2)));
@@ -168,9 +171,8 @@ async fn sim_ffi_sprint_restart_and_persistence() {
             .and_then(|b| b["asset_id"].as_str())
         {
             let ta = Instant::now();
-            let (mime, bytes) = get_asset_bytes(aid.to_string()).await.unwrap();
+            let bytes = get_asset_bytes(aid.to_string()).unwrap();
             asset_ms.push(ta.elapsed().as_secs_f64() * 1000.0);
-            assert_eq!(mime, "image/webp");
             assert_eq!(&bytes[..4], b"RIFF");
         }
 
@@ -196,7 +198,6 @@ async fn sim_ffi_sprint_restart_and_persistence() {
             conf.into(),
             65_000,
         )
-        .await
         .unwrap();
         submit_ms.push(ts.elapsed().as_secs_f64() * 1000.0);
         if !verdict.is_correct && !verdict.is_skipped {
@@ -205,26 +206,22 @@ async fn sim_ffi_sprint_restart_and_persistence() {
             } else {
                 "CONCEPT_GAP"
             };
-            tag_attempt_error(verdict.attempt_id, tag.into())
-                .await
-                .unwrap();
+            tag_attempt_error(verdict.attempt_id, tag.into()).unwrap();
             tagged += 1;
         }
     }
 
     let t_search = Instant::now();
-    let hits = search_offline("cache".into(), 10).await.unwrap();
+    let hits = search_offline("cache".into(), 10).unwrap();
     search_ms.push(t_search.elapsed().as_secs_f64() * 1000.0);
     assert!(!hits.is_empty());
-    let topic_qs = get_topic_question_ids("coa.cache_mem".into(), 5)
-        .await
-        .unwrap();
+    let topic_qs = get_topic_question_ids("coa.cache_mem".into(), 5).unwrap();
     assert!(!topic_qs.is_empty());
 
     let t_diag = Instant::now();
-    let dash_before = get_diagnostics(14).await.unwrap();
+    let dash_before = get_diagnostics(14).unwrap();
     let diag_ms = t_diag.elapsed().as_secs_f64() * 1000.0;
-    let plan_before = get_daily_plan(60).await.unwrap();
+    let plan_before = get_daily_plan(60).unwrap();
     assert!(tagged > 0);
     assert!(!dash_before.top_roi.is_empty());
 
@@ -233,15 +230,17 @@ async fn sim_ffi_sprint_restart_and_persistence() {
         init_engine(
             user_path.to_string_lossy().into_owned(),
             content_path.to_string_lossy().into_owned(),
+            assets_path.to_string_lossy().into_owned(),
+            0,
+            -1,
             "sim_device".into(),
             "2027-02-07".into(),
         )
-        .await
         .unwrap(),
         "ready"
     );
-    let dash_after = get_diagnostics(14).await.unwrap();
-    let plan_after = get_daily_plan(60).await.unwrap();
+    let dash_after = get_diagnostics(14).unwrap();
+    let plan_after = get_daily_plan(60).unwrap();
     assert_eq!(dash_before, dash_after);
     assert_eq!(
         plan_before
@@ -273,13 +272,16 @@ async fn sim_concurrent_ffi_calls_no_deadlock() {
     let content_path = dir.path().join("content.db");
     build_synthetic_content_db(&content_path);
     let user_path = dir.path().join("user_state.db");
+    let assets_path = dir.path().join("assets.bin");
     init_engine(
         user_path.to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
+        assets_path.to_string_lossy().into_owned(),
+        0,
+        -1,
         "conc_dev".into(),
         "2027-02-07".into(),
     )
-    .await
     .unwrap();
 
     let mut handles = Vec::new();
@@ -295,28 +297,21 @@ async fn sim_concurrent_ffi_calls_no_deadlock() {
                         "FIFTY".into(),
                         10_000,
                     )
-                    .await
                     .unwrap();
-                    tag_attempt_error(v.attempt_id, "TIME_PRESSURE".into())
-                        .await
-                        .unwrap();
+                    tag_attempt_error(v.attempt_id, "TIME_PRESSURE".into()).unwrap();
                 }
                 1 => {
-                    let _ = get_daily_plan(60).await.unwrap();
-                    let _ = get_question_detail("coa.cache_mem-Q00".into())
-                        .await
-                        .unwrap();
+                    let _ = get_daily_plan(60).unwrap();
+                    let _ = get_question_detail("coa.cache_mem-Q00".into()).unwrap();
                 }
                 2 => {
-                    let (_, bytes) = get_asset_bytes("img_raw".into()).await.unwrap();
+                    let bytes = get_asset_bytes("img_raw".into()).unwrap();
                     assert_eq!(&bytes[..4], b"RIFF");
-                    let _ = search_offline("cache".into(), 5).await.unwrap();
+                    let _ = search_offline("cache".into(), 5).unwrap();
                 }
                 _ => {
-                    let _ = get_diagnostics(14).await.unwrap();
-                    let _ = get_topic_question_ids("os.scheduling".into(), 5)
-                        .await
-                        .unwrap();
+                    let _ = get_diagnostics(14).unwrap();
+                    let _ = get_topic_question_ids("os.scheduling".into(), 5).unwrap();
                 }
             }
         }));
@@ -340,9 +335,11 @@ fn frb_dart_binding_contract_matches_api_rs() {
 
     let mut rust_cmds = Vec::new();
     for line in api_rs.lines() {
-        if let Some(rest) = line.trim_start().strip_prefix("pub async fn ") {
+        if let Some(rest) = line.trim_start().strip_prefix("pub fn ") {
             let name = rest.split('(').next().unwrap().trim();
-            rust_cmds.push(name.to_string());
+            if name != "init_app" {
+                rust_cmds.push(name.to_string());
+            }
         }
     }
     assert_eq!(

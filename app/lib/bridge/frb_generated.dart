@@ -82,7 +82,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiFinishSprintSession({required String sessionId});
 
-  Future<(String, Uint8List)> crateApiGetAssetBytes({required String assetId});
+  Future<Uint8List> crateApiGetAssetBytes({required String assetId});
 
   Future<DailyPlanDto> crateApiGetDailyPlan({required int budgetMins});
 
@@ -122,6 +122,9 @@ abstract class RustLibApi extends BaseApi {
   Future<String> crateApiInitEngine({
     required String userDbPath,
     required String contentDbPath,
+    required String assetsPackPath,
+    required PlatformInt64 assetsPackOffset,
+    required PlatformInt64 assetsPackLen,
     required String deviceId,
     required String examDateIso,
   });
@@ -223,7 +226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<(String, Uint8List)> crateApiGetAssetBytes({required String assetId}) {
+  Future<Uint8List> crateApiGetAssetBytes({required String assetId}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -237,7 +240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_record_string_list_prim_u_8_strict,
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiGetAssetBytesConstMeta,
@@ -587,6 +590,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<String> crateApiInitEngine({
     required String userDbPath,
     required String contentDbPath,
+    required String assetsPackPath,
+    required PlatformInt64 assetsPackOffset,
+    required PlatformInt64 assetsPackLen,
     required String deviceId,
     required String examDateIso,
   }) {
@@ -596,6 +602,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(userDbPath, serializer);
           sse_encode_String(contentDbPath, serializer);
+          sse_encode_String(assetsPackPath, serializer);
+          sse_encode_i_64(assetsPackOffset, serializer);
+          sse_encode_i_64(assetsPackLen, serializer);
           sse_encode_String(deviceId, serializer);
           sse_encode_String(examDateIso, serializer);
           pdeCallFfi(
@@ -610,7 +619,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiInitEngineConstMeta,
-        argValues: [userDbPath, contentDbPath, deviceId, examDateIso],
+        argValues: [
+          userDbPath,
+          contentDbPath,
+          assetsPackPath,
+          assetsPackOffset,
+          assetsPackLen,
+          deviceId,
+          examDateIso,
+        ],
         apiImpl: this,
       ),
     );
@@ -618,7 +635,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiInitEngineConstMeta => const TaskConstMeta(
     debugName: "init_engine",
-    argNames: ["userDbPath", "contentDbPath", "deviceId", "examDateIso"],
+    argNames: [
+      "userDbPath",
+      "contentDbPath",
+      "assetsPackPath",
+      "assetsPackOffset",
+      "assetsPackLen",
+      "deviceId",
+      "examDateIso",
+    ],
   );
 
   @override
@@ -952,8 +977,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DiagnosticDashboardDto dco_decode_diagnostic_dashboard_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return DiagnosticDashboardDto(
       bleed: dco_decode_list_bleed_row_dto(arr[0]),
       quadrants: dco_decode_list_quadrant_row_dto(arr[1]),
@@ -961,6 +986,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       topRoi: dco_decode_list_roi_row_dto(arr[3]),
       recommendedDetox: dco_decode_detox_prescription_dto(arr[4]),
       detoxReason: dco_decode_String(arr[5]),
+      mistakesCount: dco_decode_u_32(arr[6]),
+      sprintsCount: dco_decode_u_32(arr[7]),
     );
   }
 
@@ -1139,8 +1166,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   QuestionDetailDto dco_decode_question_detail_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return QuestionDetailDto(
       id: dco_decode_String(arr[0]),
       topicId: dco_decode_String(arr[1]),
@@ -1155,21 +1182,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deprecated2027: dco_decode_bool(arr[10]),
       promptAst: dco_decode_String(arr[11]),
       optionsJson: dco_decode_opt_String(arr[12]),
-      hintsAst: dco_decode_opt_String(arr[13]),
-      solutionAst: dco_decode_String(arr[14]),
+      solutionAst: dco_decode_String(arr[13]),
     );
-  }
-
-  @protected
-  (String, Uint8List) dco_decode_record_string_list_prim_u_8_strict(
-    dynamic raw,
-  ) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2) {
-      throw Exception('Expected 2 elements, got ${arr.length}');
-    }
-    return (dco_decode_String(arr[0]), dco_decode_list_prim_u_8_strict(arr[1]));
   }
 
   @protected
@@ -1393,6 +1407,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_topRoi = sse_decode_list_roi_row_dto(deserializer);
     var var_recommendedDetox = sse_decode_detox_prescription_dto(deserializer);
     var var_detoxReason = sse_decode_String(deserializer);
+    var var_mistakesCount = sse_decode_u_32(deserializer);
+    var var_sprintsCount = sse_decode_u_32(deserializer);
     return DiagnosticDashboardDto(
       bleed: var_bleed,
       quadrants: var_quadrants,
@@ -1400,6 +1416,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       topRoi: var_topRoi,
       recommendedDetox: var_recommendedDetox,
       detoxReason: var_detoxReason,
+      mistakesCount: var_mistakesCount,
+      sprintsCount: var_sprintsCount,
     );
   }
 
@@ -1698,7 +1716,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deprecated2027 = sse_decode_bool(deserializer);
     var var_promptAst = sse_decode_String(deserializer);
     var var_optionsJson = sse_decode_opt_String(deserializer);
-    var var_hintsAst = sse_decode_opt_String(deserializer);
     var var_solutionAst = sse_decode_String(deserializer);
     return QuestionDetailDto(
       id: var_id,
@@ -1714,19 +1731,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deprecated2027: var_deprecated2027,
       promptAst: var_promptAst,
       optionsJson: var_optionsJson,
-      hintsAst: var_hintsAst,
       solutionAst: var_solutionAst,
     );
-  }
-
-  @protected
-  (String, Uint8List) sse_decode_record_string_list_prim_u_8_strict(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_field0 = sse_decode_String(deserializer);
-    var var_field1 = sse_decode_list_prim_u_8_strict(deserializer);
-    return (var_field0, var_field1);
   }
 
   @protected
@@ -1932,6 +1938,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_roi_row_dto(self.topRoi, serializer);
     sse_encode_detox_prescription_dto(self.recommendedDetox, serializer);
     sse_encode_String(self.detoxReason, serializer);
+    sse_encode_u_32(self.mistakesCount, serializer);
+    sse_encode_u_32(self.sprintsCount, serializer);
   }
 
   @protected
@@ -2195,18 +2203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.deprecated2027, serializer);
     sse_encode_String(self.promptAst, serializer);
     sse_encode_opt_String(self.optionsJson, serializer);
-    sse_encode_opt_String(self.hintsAst, serializer);
     sse_encode_String(self.solutionAst, serializer);
-  }
-
-  @protected
-  void sse_encode_record_string_list_prim_u_8_strict(
-    (String, Uint8List) self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.$1, serializer);
-    sse_encode_list_prim_u_8_strict(self.$2, serializer);
   }
 
   @protected

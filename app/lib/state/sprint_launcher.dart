@@ -29,7 +29,7 @@ Future<void> finishActiveSprintSession(
         .read(bridgeProvider)
         .finishSprintSession(sessionId: active.sessionId)
         .timeout(timeout);
-    ref.invalidate(sprintHistoryProvider);
+    markOrInvalidateTabs(ref, history: true);
   } catch (e) {
     if (kDebugMode) {
       debugPrint('Failed to finish active sprint ${active.sessionId}: $e');

@@ -71,8 +71,8 @@ fn build_fixture_content_db(path: &Path) {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    discrepancy_ids, prompt_ast, answer_json, solution_ast, search_text
-                 ) VALUES (?1,?2,?3,?4,?5,?6,3,1,'FX',?7,0,'OFFICIAL','[]','[]',?8,'[]','fx')",
+                    discrepancy_ids, prompt_ast, answer_json, solution_ast
+                 ) VALUES (?1,?2,?3,?4,?5,?6,3,1,'FX',?7,0,'OFFICIAL','[]','[]',?8,'[]')",
                 params![qid, topic, q_type, marks, neg, secs, year, ans],
             )
             .unwrap();
@@ -121,8 +121,8 @@ fn build_fixture_content_db(path: &Path) {
             "INSERT INTO questions (
                 id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                 gradeable, source_label, year, deprecated_2027, answer_source,
-                discrepancy_ids, prompt_ast, answer_json, solution_ast, search_text
-             ) VALUES (?1,?2,?3,?4,0.0,90,3,0,'BAD',2020,?5,?6,'[]','[]',?7,'[]','bad')",
+                discrepancy_ids, prompt_ast, answer_json, solution_ast
+             ) VALUES (?1,?2,?3,?4,0.0,90,3,0,'BAD',2020,?5,?6,'[]','[]',?7,'[]')",
             params![id, topic, q_type, marks, dep, src, ans],
         )
         .unwrap();

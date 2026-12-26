@@ -1,7 +1,9 @@
-//! Coarse async commands bridging Flutter to Rust core.
+//! Coarse synchronous commands bridging Flutter to Rust core.
 //!
-//! All reads/writes hit local SQLite with 0 ms latency; no network or LLM calls.
-//! Return types are local DTOs so FRB generates Dart value classes (not opaque handles).
+//! FRB executes sync `pub fn` commands on its worker pool (`wrap_normal`),
+//! avoiding a redundant `tokio::spawn_blocking` double hop while still exposing
+//! `Future<...>` to Dart. Content reads use a dedicated read-only `content.db`
+//! connection, and WebP reads use lock-free `pread` on `assets.bin` / APK.
 
 use anyhow::{Context, Result, bail};
 use fsrs::FSRS;
@@ -15,37 +17,110 @@ use gate_scheduler::{
     build_daily_plan, evaluate_and_schedule,
 };
 use gate_storage::StorageEngine;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-struct EngineRuntime {
+struct RwEngine {
     storage: StorageEngine,
     fsrs: FSRS,
     exam_ms: i64,
 }
 
-static RUNTIME: OnceLock<Arc<Mutex<Option<EngineRuntime>>>> = OnceLock::new();
-
-fn runtime_arc() -> Arc<Mutex<Option<EngineRuntime>>> {
-    Arc::clone(RUNTIME.get_or_init(|| Arc::new(Mutex::new(None))))
+struct AssetStore {
+    file: File,
+    base_offset: u64,
+    total_len: u64,
 }
 
-async fn with_runtime<T, F>(f: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(&mut EngineRuntime) -> Result<T> + Send + 'static,
-{
-    let rt_mutex = runtime_arc();
-    tokio::task::spawn_blocking(move || {
-        let mut guard = rt_mutex
-            .lock()
-            .map_err(|_| anyhow::anyhow!("engine runtime mutex poisoned"))?;
-        let rt = guard.as_mut().context("engine not initialized")?;
-        f(rt)
-    })
-    .await
-    .context("engine worker task failed")?
+impl AssetStore {
+    fn open(path: &Path, base_offset: i64, expected_len: i64) -> Result<Self> {
+        if base_offset < 0 {
+            bail!("negative assets_pack_offset: {base_offset}");
+        }
+        let file =
+            File::open(path).with_context(|| format!("opening assets pack {}", path.display()))?;
+        let file_len = file.metadata()?.len();
+        let base_u64 = base_offset as u64;
+        if base_u64 > file_len {
+            bail!("assets_pack_offset {base_u64} exceeds file length {file_len}");
+        }
+        let total_len = if expected_len < 0 {
+            file_len - base_u64
+        } else {
+            let len_u64 = expected_len as u64;
+            let end = base_u64
+                .checked_add(len_u64)
+                .context("assets pack offset+len overflow")?;
+            if end > file_len {
+                bail!("assets pack span ({base_u64}..{end}) exceeds file length {file_len}");
+            }
+            len_u64
+        };
+        Ok(Self {
+            file,
+            base_offset: base_u64,
+            total_len,
+        })
+    }
+
+    fn read_exact(&self, byte_offset: i64, byte_len: i64) -> Result<Vec<u8>> {
+        if byte_offset < 0 || byte_len <= 0 {
+            bail!("invalid asset span: offset={byte_offset}, len={byte_len}");
+        }
+        let off = byte_offset as u64;
+        let len = byte_len as u64;
+        let end = off.checked_add(len).context("asset span overflow")?;
+        if end > self.total_len {
+            bail!(
+                "asset span ({off}..{end}) exceeds assets pack length {}",
+                self.total_len
+            );
+        }
+        let abs_off = self
+            .base_offset
+            .checked_add(off)
+            .context("asset absolute offset overflow")?;
+        let cap = usize::try_from(len).context("asset length exceeds usize")?;
+        let mut buf = vec![0u8; cap];
+        self.file
+            .read_exact_at(&mut buf, abs_off)
+            .with_context(|| format!("pread asset at {abs_off} ({len} bytes)"))?;
+        Ok(buf)
+    }
+}
+
+static RW_RUNTIME: OnceLock<Mutex<Option<RwEngine>>> = OnceLock::new();
+static RO_CONTENT: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
+static ASSET_STORE: OnceLock<RwLock<Option<Arc<AssetStore>>>> = OnceLock::new();
+
+fn with_rw<T>(f: impl FnOnce(&mut RwEngine) -> Result<T>) -> Result<T> {
+    let mut guard = RW_RUNTIME
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("engine runtime mutex poisoned"))?;
+    let rt = guard.as_mut().context("engine not initialized")?;
+    f(rt)
+}
+
+fn with_ro<T>(f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    let mut guard = RO_CONTENT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("content reader mutex poisoned"))?;
+    let conn = guard.as_mut().context("engine not initialized")?;
+    f(conn)
+}
+
+fn current_asset_store() -> Result<Arc<AssetStore>> {
+    let guard = ASSET_STORE
+        .get_or_init(|| RwLock::new(None))
+        .read()
+        .map_err(|_| anyhow::anyhow!("asset store rwlock poisoned"))?;
+    guard.clone().context("engine not initialized")
 }
 
 // ---------- Dart-facing DTOs ----------
@@ -66,7 +141,6 @@ pub struct QuestionDetailDto {
     pub deprecated_2027: bool,
     pub prompt_ast: String,
     pub options_json: Option<String>,
-    pub hints_ast: Option<String>,
     pub solution_ast: String,
 }
 
@@ -321,6 +395,8 @@ pub struct DiagnosticDashboardDto {
     pub top_roi: Vec<RoiRowDto>,
     pub recommended_detox: DetoxPrescriptionDto,
     pub detox_reason: String,
+    pub mistakes_count: u32,
+    pub sprints_count: u32,
 }
 
 impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
@@ -332,6 +408,8 @@ impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
             top_roi: d.top_roi.into_iter().map(Into::into).collect(),
             recommended_detox: d.recommended_detox.into(),
             detox_reason: d.detox_reason,
+            mistakes_count: d.mistakes_count,
+            sprints_count: d.sprints_count,
         }
     }
 }
@@ -406,13 +484,20 @@ fn parse_error_tag(raw: &str) -> Result<ErrorCategory> {
 }
 
 /// Builds a char-boundary-safe snippet around the first case-insensitive match.
+/// Fast-paths pure ASCII inputs with zero intermediate char/lowercase buffers.
+#[cfg(test)]
 fn extract_snippet(body: &str, needle: &str) -> String {
-    if body.is_empty() {
-        return String::new();
-    }
+    let needle_lower = if needle.is_ascii() {
+        String::new()
+    } else {
+        needle.to_lowercase()
+    };
+    extract_snippet_with_lower(body, needle, &needle_lower)
+}
+
+fn extract_snippet_unicode(body: &str, needle_lower: &str) -> String {
     let chars: Vec<(usize, char)> = body.char_indices().collect();
-    if !needle.is_empty() {
-        let needle_lower = needle.to_lowercase();
+    if !needle_lower.is_empty() {
         let mut lower_buf = String::with_capacity(body.len());
         // Map every byte in lower_buf back to its originating char index in body
         // so 1->N lowercase expansions (e.g. Turkish 'İ') never skew the window.
@@ -425,7 +510,7 @@ fn extract_snippet(body: &str, needle: &str) -> String {
                 orig_char_at_lower_byte.extend(std::iter::repeat_n(ci, s.len()));
             }
         }
-        if let Some(byte_pos) = lower_buf.find(&needle_lower) {
+        if let Some(byte_pos) = lower_buf.find(needle_lower) {
             let char_pos = orig_char_at_lower_byte[byte_pos];
             let start_char = char_pos.saturating_sub(40);
             let end_char = (char_pos + 80).min(chars.len());
@@ -441,6 +526,33 @@ fn extract_snippet(body: &str, needle: &str) -> String {
     }
     let end_byte = chars.get(100).map_or(body.len(), |(i, _)| *i);
     body[..end_byte].to_string()
+}
+
+fn extract_snippet_with_lower(body: &str, needle: &str, needle_lower: &str) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    if body.is_ascii() && needle.is_ascii() {
+        if !needle.is_empty() {
+            let nb = needle.as_bytes();
+            if let Some(pos) = body
+                .as_bytes()
+                .windows(nb.len())
+                .position(|w| w.eq_ignore_ascii_case(nb))
+            {
+                let start = pos.saturating_sub(40);
+                let end = (pos + 80).min(body.len());
+                return format!(
+                    "{}{}{}",
+                    if start > 0 { "..." } else { "" },
+                    body[start..end].trim(),
+                    if end < body.len() { "..." } else { "" }
+                );
+            }
+        }
+        return body[..100.min(body.len())].to_string();
+    }
+    extract_snippet_unicode(body, needle_lower)
 }
 
 // ---------- Commands ----------
@@ -477,61 +589,80 @@ fn read_exam_date_pref(conn: &rusqlite::Connection) -> Result<Option<String>> {
     }
 }
 
-/// Opens user_state.db, attaches read-only content.db and loads the exam date.
-/// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
-/// a non-empty `YYYY-MM-DD` is validated and saved. 09:30 IST = 04:00 UTC.
-pub async fn init_engine(
+/// Opens `user_state.db`, attaches read-only `content.db`, opens a dedicated
+/// read-only content connection, and binds `AssetStore` (`pread` on `assets.bin`
+/// or the Android APK uncompressed entry). Pass `assets_pack_len < 0` to use the
+/// remaining file length after `assets_pack_offset`.
+pub fn init_engine(
     user_db_path: String,
     content_db_path: String,
+    assets_pack_path: String,
+    assets_pack_offset: i64,
+    assets_pack_len: i64,
     device_id: String,
     exam_date_iso: String,
 ) -> Result<String> {
-    let rt_mutex = runtime_arc();
-    tokio::task::spawn_blocking(move || {
-        let mut storage = StorageEngine::open(
-            std::path::Path::new(&user_db_path),
-            std::path::Path::new(&content_db_path),
-            device_id,
+    let content_path = Path::new(&content_db_path);
+    let mut storage = StorageEngine::open(Path::new(&user_db_path), content_path, device_id)?;
+    let ro_conn = StorageEngine::open_content_readonly(content_path)?;
+    let asset_store = Arc::new(AssetStore::open(
+        Path::new(&assets_pack_path),
+        assets_pack_offset,
+        assets_pack_len,
+    )?);
+    finalize_orphaned_sessions(&mut storage, now_ms())?;
+
+    // Strict date validation: only an exactly empty string means "use saved pref".
+    let provided = exam_date_iso.as_str();
+    let exam_ms = if provided.is_empty() {
+        match read_exam_date_pref(&storage.conn)? {
+            Some(iso) => parse_exam_date_ms(&iso)?,
+            None => i64::MAX, // no exam date set -> ratchet stays at 0.88
+        }
+    } else {
+        let ms = parse_exam_date_ms(provided)?;
+        storage.record_event(
+            now_ms(),
+            &SyncEventPayload::PrefUpdated {
+                key: EXAM_DATE_PREF_KEY.into(),
+                val_json: serde_json::to_string(provided)?,
+            },
         )?;
-        finalize_orphaned_sessions(&mut storage, now_ms())?;
+        ms
+    };
 
-        // Strict date validation: only an exactly empty string means "use saved pref".
-        let provided = exam_date_iso.as_str();
-        let exam_ms = if provided.is_empty() {
-            match read_exam_date_pref(&storage.conn)? {
-                Some(iso) => parse_exam_date_ms(&iso)?,
-                None => i64::MAX, // no exam date set -> ratchet stays at 0.88
-            }
-        } else {
-            let ms = parse_exam_date_ms(provided)?;
-            storage.record_event(
-                now_ms(),
-                &SyncEventPayload::PrefUpdated {
-                    key: EXAM_DATE_PREF_KEY.into(),
-                    val_json: serde_json::to_string(provided)?,
-                },
-            )?;
-            ms
-        };
-
-        let mut guard = rt_mutex
+    {
+        let mut rw_guard = RW_RUNTIME
+            .get_or_init(|| Mutex::new(None))
             .lock()
             .map_err(|_| anyhow::anyhow!("engine runtime mutex poisoned"))?;
-        *guard = Some(EngineRuntime {
+        *rw_guard = Some(RwEngine {
             storage,
             fsrs: FSRS::default(),
             exam_ms,
         });
-        Ok("ready".into())
-    })
-    .await
-    .context("engine worker task failed")?
+    }
+    {
+        let mut ro_guard = RO_CONTENT
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .map_err(|_| anyhow::anyhow!("content reader mutex poisoned"))?;
+        *ro_guard = Some(ro_conn);
+    }
+    {
+        let mut a_guard = ASSET_STORE
+            .get_or_init(|| RwLock::new(None))
+            .write()
+            .map_err(|_| anyhow::anyhow!("asset store rwlock poisoned"))?;
+        *a_guard = Some(asset_store);
+    }
+    Ok("ready".into())
 }
 
 /// Sets the user's GATE exam date (`YYYY-MM-DD`) and persists it in `user_prefs`.
-pub async fn set_exam_date(exam_date_iso: String) -> Result<String> {
+pub fn set_exam_date(exam_date_iso: String) -> Result<String> {
     let ms = parse_exam_date_ms(&exam_date_iso)?;
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         rt.storage.record_event(
             now_ms(),
             &SyncEventPayload::PrefUpdated {
@@ -542,16 +673,15 @@ pub async fn set_exam_date(exam_date_iso: String) -> Result<String> {
         rt.exam_ms = ms;
         Ok(exam_date_iso)
     })
-    .await
 }
 
 /// Returns the saved exam date (`YYYY-MM-DD`), or None if not yet chosen.
-pub async fn get_exam_date() -> Result<Option<String>> {
-    with_runtime(|rt| read_exam_date_pref(&rt.storage.conn)).await
+pub fn get_exam_date() -> Result<Option<String>> {
+    with_rw(|rt| read_exam_date_pref(&rt.storage.conn))
 }
 
-pub async fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
-    with_runtime(move |rt| {
+pub fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
+    with_rw(move |rt| {
         Ok(build_daily_plan(
             &rt.storage.conn,
             &rt.fsrs,
@@ -561,57 +691,46 @@ pub async fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
         )?
         .into())
     })
-    .await
 }
 
-pub async fn get_question_detail(question_id: String) -> Result<QuestionDetailDto> {
-    with_runtime(move |rt| {
-        rt.storage
-            .conn
-            .query_row(
-                "SELECT id, topic_id, q_type, marks, neg_marks, expected_secs,
-                        source_label, year, answer_source, gradeable, deprecated_2027,
-                        prompt_ast, options_json, hints_ast, solution_ast
-                 FROM content.questions WHERE id = ?1",
-                params![question_id],
-                |r| {
-                    Ok(QuestionDetailDto {
-                        id: r.get(0)?,
-                        topic_id: r.get(1)?,
-                        q_type: r.get(2)?,
-                        marks: r.get(3)?,
-                        neg_marks: r.get(4)?,
-                        expected_secs: r.get(5)?,
-                        source_label: r.get(6)?,
-                        year: r.get(7)?,
-                        answer_source: r.get(8)?,
-                        gradeable: r.get::<_, i64>(9)? != 0,
-                        deprecated_2027: r.get::<_, i64>(10)? != 0,
-                        prompt_ast: r.get(11)?,
-                        options_json: r.get(12)?,
-                        hints_ast: r.get(13)?,
-                        solution_ast: r.get(14)?,
-                    })
-                },
-            )
-            .with_context(|| format!("question not found: {question_id}"))
+pub fn get_question_detail(question_id: String) -> Result<QuestionDetailDto> {
+    with_ro(move |conn| {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, topic_id, q_type, marks, neg_marks, expected_secs,
+                    source_label, year, answer_source, gradeable, deprecated_2027,
+                    prompt_ast, options_json, solution_ast
+             FROM questions WHERE id = ?1",
+        )?;
+        stmt.query_row(params![question_id], |r| {
+            Ok(QuestionDetailDto {
+                id: r.get(0)?,
+                topic_id: r.get(1)?,
+                q_type: r.get(2)?,
+                marks: r.get(3)?,
+                neg_marks: r.get(4)?,
+                expected_secs: r.get(5)?,
+                source_label: r.get(6)?,
+                year: r.get(7)?,
+                answer_source: r.get(8)?,
+                gradeable: r.get::<_, i64>(9)? != 0,
+                deprecated_2027: r.get::<_, i64>(10)? != 0,
+                prompt_ast: r.get(11)?,
+                options_json: r.get(12)?,
+                solution_ast: r.get(13)?,
+            })
+        })
+        .with_context(|| format!("question not found: {question_id}"))
     })
-    .await
 }
 
 /// Returns the formatted canonical answer string for read-only reference lookup
 /// (`None` when `answer_json` is NULL). Kept separate from `QuestionDetailDto` so
 /// active Sprint questions never receive answers prior to submission.
-pub async fn get_question_answer(question_id: String) -> Result<Option<String>> {
-    with_runtime(move |rt| {
-        let answer_json: Option<String> = rt
-            .storage
-            .conn
-            .query_row(
-                "SELECT answer_json FROM content.questions WHERE id = ?1",
-                params![question_id],
-                |r| r.get(0),
-            )
+pub fn get_question_answer(question_id: String) -> Result<Option<String>> {
+    with_ro(move |conn| {
+        let mut stmt = conn.prepare_cached("SELECT answer_json FROM questions WHERE id = ?1")?;
+        let answer_json: Option<String> = stmt
+            .query_row(params![question_id], |r| r.get(0))
             .with_context(|| format!("question not found: {question_id}"))?;
         let Some(raw) = answer_json else {
             return Ok(None);
@@ -620,34 +739,33 @@ pub async fn get_question_answer(question_id: String) -> Result<Option<String>> 
             .with_context(|| format!("parsing answer_json for {question_id}"))?;
         Ok(Some(spec.format_display()))
     })
-    .await
 }
 
-pub async fn get_asset_bytes(asset_id: String) -> Result<(String, Vec<u8>)> {
-    with_runtime(move |rt| {
-        let (mime, encoding, data): (String, String, Vec<u8>) = rt
-            .storage
-            .conn
-            .query_row(
-                "SELECT mime_type, encoding, data FROM content.assets WHERE asset_id = ?1",
-                params![asset_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .with_context(|| format!("asset not found: {asset_id}"))?;
-        let bytes = match encoding.as_str() {
-            "raw" => data,
-            "zstd" => zstd::decode_all(data.as_slice()).context("decompressing zstd asset")?,
-            other => bail!("unsupported asset encoding: {other}"),
-        };
-        Ok((mime, bytes))
-    })
-    .await
+/// Reads an image blob via lock-free `pread` from `assets.bin` (or Android APK).
+/// Offset lookup uses the dedicated read-only connection, and the file read runs
+/// completely outside any mutex.
+pub fn get_asset_bytes(asset_id: String) -> Result<Vec<u8>> {
+    let store = current_asset_store()?;
+    let (encoding, byte_offset, byte_len): (String, i64, i64) = with_ro(|conn| {
+        let mut stmt = conn.prepare_cached(
+            "SELECT encoding, byte_offset, byte_len FROM assets WHERE asset_id = ?1",
+        )?;
+        stmt.query_row(params![asset_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .with_context(|| format!("asset not found: {asset_id}"))
+    })?;
+    let data = store.read_exact(byte_offset, byte_len)?;
+    match encoding.as_str() {
+        "raw" => Ok(data),
+        #[cfg(feature = "zstd-assets")]
+        "zstd" => zstd::decode_all(data.as_slice()).context("decompressing zstd asset"),
+        other => bail!("unsupported asset encoding: {other}"),
+    }
 }
 
 /// Grades a response, updates FSRS-7 state and appends an immutable attempt event.
 /// `response_json` is a serialized `gate_scheduler::UserResponse`; `confidence_str`
 /// is one of `SURE`, `FIFTY`, `GUESS`.
-pub async fn submit_attempt(
+pub fn submit_attempt(
     session_id: Option<String>,
     item_id: String,
     response_json: String,
@@ -658,7 +776,7 @@ pub async fn submit_attempt(
         serde_json::from_str(&response_json).context("invalid response_json")?;
     let confidence = parse_confidence(&confidence_str)?;
     let ts_ms = now_ms();
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         let req = AttemptRequest {
             session_id,
             item_id: &item_id,
@@ -672,12 +790,11 @@ pub async fn submit_attempt(
         rt.storage.record_event(ts_ms, &payload)?;
         Ok(verdict.into())
     })
-    .await
 }
 
-pub async fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<()> {
+pub fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<()> {
     let tag = parse_error_tag(&error_tag)?;
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         let exists: Option<i64> = rt
             .storage
             .conn
@@ -694,21 +811,16 @@ pub async fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<
             .record_event(now_ms(), &SyncEventPayload::ErrorTag { attempt_id, tag })?;
         Ok(())
     })
-    .await
 }
 
-pub async fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto> {
-    with_runtime(move |rt| Ok(build_dashboard(&rt.storage.conn, now_ms(), window_days)?.into()))
-        .await
+pub fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto> {
+    with_rw(move |rt| Ok(build_dashboard(&rt.storage.conn, now_ms(), window_days)?.into()))
 }
 
 /// Human-readable syllabus topic titles from `content.topics` (source: syllabus.yaml).
-pub async fn get_topic_titles() -> Result<Vec<TopicTitleDto>> {
-    with_runtime(|rt| {
-        let mut stmt = rt
-            .storage
-            .conn
-            .prepare("SELECT id, title FROM content.topics ORDER BY id ASC")?;
+pub fn get_topic_titles() -> Result<Vec<TopicTitleDto>> {
+    with_ro(|conn| {
+        let mut stmt = conn.prepare_cached("SELECT id, title FROM topics ORDER BY id ASC")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(TopicTitleDto {
@@ -719,13 +831,12 @@ pub async fn get_topic_titles() -> Result<Vec<TopicTitleDto>> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
-    .await
 }
 
-pub async fn get_topic_question_ids(topic_id: String, limit: u32) -> Result<Vec<String>> {
-    with_runtime(move |rt| {
-        let mut stmt = rt.storage.conn.prepare(
-            "SELECT id FROM content.questions
+pub fn get_topic_question_ids(topic_id: String, limit: u32) -> Result<Vec<String>> {
+    with_ro(move |conn| {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id FROM questions
              WHERE topic_id = ?1 AND gradeable = 1 AND deprecated_2027 = 0
              ORDER BY year DESC, id ASC LIMIT ?2",
         )?;
@@ -736,31 +847,49 @@ pub async fn get_topic_question_ids(topic_id: String, limit: u32) -> Result<Vec<
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids)
     })
-    .await
 }
 
 /// Sanitizes user text into a safe FTS5 prefix MATCH expression.
 fn sanitize_fts5_query(raw: &str) -> String {
-    raw.split_whitespace()
-        .map(|tok| tok.replace('"', ""))
-        .filter(|tok| !tok.is_empty())
-        .map(|tok| format!("\"{tok}\"*"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::with_capacity(raw.len() + 8);
+    for tok in raw.split_whitespace() {
+        let clean_start = out.len();
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let content_start = out.len();
+        out.push('"');
+        let before = out.len();
+        for ch in tok.chars() {
+            if ch != '"' {
+                out.push(ch);
+            }
+        }
+        if out.len() == before {
+            out.truncate(clean_start);
+            continue;
+        }
+        out.push_str("\"*");
+        let _ = content_start;
+    }
+    out
 }
 
-pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDto>> {
+pub fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDto>> {
     let expr = sanitize_fts5_query(&query);
     if expr.is_empty() {
         return Ok(Vec::new());
     }
-    with_runtime(move |rt| {
-        // Order by FTS5 BM25 `rank` (supported on attached DBs; schema-qualified
-        // `bm25(content.search_fts)` is rejected by SQLite) and build UTF-8-safe
-        // snippets in Rust.
-        let mut stmt = rt.storage.conn.prepare(
+    let needle = query.split_whitespace().next().unwrap_or("");
+    let needle_lower = if needle.is_ascii() {
+        String::new()
+    } else {
+        needle.to_lowercase()
+    };
+    with_ro(move |conn| {
+        let mut stmt = conn.prepare_cached(
             "SELECT entity_type, entity_id, topic_id, title, body
-             FROM content.search_fts
+             FROM search_fts
              WHERE search_fts MATCH ?1
              ORDER BY rank, entity_id ASC
              LIMIT ?2",
@@ -776,11 +905,10 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let needle = query.split_whitespace().next().unwrap_or("");
         let hits = rows
             .into_iter()
             .map(|(entity_type, entity_id, topic_id, title, body)| {
-                let snippet = extract_snippet(&body, needle);
+                let snippet = extract_snippet_with_lower(&body, needle, &needle_lower);
                 SearchHitDto {
                     entity_type,
                     entity_id,
@@ -792,11 +920,10 @@ pub async fn search_offline(query: String, limit: u32) -> Result<Vec<SearchHitDt
             .collect();
         Ok(hits)
     })
-    .await
 }
 
 /// Recent tagged or wrong attempts for the Mistakes & History screen.
-pub async fn get_mistakes(
+pub fn get_mistakes(
     window_days: u32,
     error_tag: Option<String>,
     limit: u32,
@@ -804,53 +931,69 @@ pub async fn get_mistakes(
     if let Some(ref tag) = error_tag {
         parse_error_tag(tag)?;
     }
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         let cutoff = now_ms().saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
-        let tag = error_tag.as_deref();
-        let mut stmt = rt.storage.conn.prepare(
-            "SELECT a.attempt_id, a.item_id, a.topic_id,
-                    COALESCE(t.title, a.topic_id) AS topic_title,
-                    COALESCE(q.source_label, a.item_id) AS source_label,
-                    a.q_type, a.score_delta, a.confidence, a.error_tag,
-                    a.elapsed_ms, a.attempted_at_ms,
-                    (a.confidence = 'SURE' AND a.is_correct = 0 AND a.is_skipped = 0) AS false_mastery
-             FROM attempts a
-             LEFT JOIN content.topics t ON t.id = a.topic_id
-             LEFT JOIN content.questions q ON q.id = a.item_id
-             WHERE a.attempted_at_ms >= ?1
-               AND (a.is_correct = 0 OR a.error_tag IS NOT NULL)
-               AND (?2 IS NULL OR a.error_tag = ?2)
-             ORDER BY a.attempted_at_ms DESC, a.attempt_id DESC
-             LIMIT ?3",
-        )?;
-        let rows = stmt
-            .query_map(params![cutoff, tag, i64::from(limit)], |r| {
-                Ok(MistakeRowDto {
-                    attempt_id: r.get(0)?,
-                    item_id: r.get(1)?,
-                    topic_id: r.get(2)?,
-                    topic_title: r.get(3)?,
-                    source_label: r.get(4)?,
-                    q_type: r.get(5)?,
-                    score_delta: r.get(6)?,
-                    confidence: r.get(7)?,
-                    error_tag: r.get(8)?,
-                    elapsed_ms: r.get(9)?,
-                    attempted_at_ms: r.get(10)?,
-                    false_mastery: r.get::<_, i64>(11)? != 0,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let map_row = |r: &rusqlite::Row<'_>| {
+            Ok(MistakeRowDto {
+                attempt_id: r.get(0)?,
+                item_id: r.get(1)?,
+                topic_id: r.get(2)?,
+                topic_title: r.get(3)?,
+                source_label: r.get(4)?,
+                q_type: r.get(5)?,
+                score_delta: r.get(6)?,
+                confidence: r.get(7)?,
+                error_tag: r.get(8)?,
+                elapsed_ms: r.get(9)?,
+                attempted_at_ms: r.get(10)?,
+                false_mastery: r.get::<_, i64>(11)? != 0,
+            })
+        };
+        let rows = if let Some(tag) = error_tag.as_deref() {
+            let mut stmt = rt.storage.conn.prepare_cached(
+                "SELECT a.attempt_id, a.item_id, a.topic_id,
+                        COALESCE(t.title, a.topic_id) AS topic_title,
+                        COALESCE(q.source_label, a.item_id) AS source_label,
+                        a.q_type, a.score_delta, a.confidence, a.error_tag,
+                        a.elapsed_ms, a.attempted_at_ms,
+                        (a.confidence = 'SURE' AND a.is_correct = 0 AND a.is_skipped = 0) AS false_mastery
+                 FROM attempts a
+                 LEFT JOIN content.topics t ON t.id = a.topic_id
+                 LEFT JOIN content.questions q ON q.id = a.item_id
+                 WHERE a.error_tag = ?1 AND a.attempted_at_ms >= ?2
+                 ORDER BY a.attempted_at_ms DESC, a.attempt_id DESC
+                 LIMIT ?3",
+            )?;
+            stmt.query_map(params![tag, cutoff, i64::from(limit)], map_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            let mut stmt = rt.storage.conn.prepare_cached(
+                "SELECT a.attempt_id, a.item_id, a.topic_id,
+                        COALESCE(t.title, a.topic_id) AS topic_title,
+                        COALESCE(q.source_label, a.item_id) AS source_label,
+                        a.q_type, a.score_delta, a.confidence, a.error_tag,
+                        a.elapsed_ms, a.attempted_at_ms,
+                        (a.confidence = 'SURE' AND a.is_correct = 0 AND a.is_skipped = 0) AS false_mastery
+                 FROM attempts a
+                 LEFT JOIN content.topics t ON t.id = a.topic_id
+                 LEFT JOIN content.questions q ON q.id = a.item_id
+                 WHERE a.attempted_at_ms >= ?1
+                   AND (a.is_correct = 0 OR a.error_tag IS NOT NULL)
+                 ORDER BY a.attempted_at_ms DESC, a.attempt_id DESC
+                 LIMIT ?2",
+            )?;
+            stmt.query_map(params![cutoff, i64::from(limit)], map_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
         Ok(rows)
     })
-    .await
 }
 
 /// Starts a deterministic sprint session recorded in `sync_events` and projected into `mock_sessions`.
-pub async fn start_sprint_session(mode: String) -> Result<String> {
+pub fn start_sprint_session(mode: String) -> Result<String> {
     let valid_mode = parse_session_mode(&mode)?.to_string();
     let ts_ms = now_ms();
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         let session_id = ulid::Ulid::generate().to_string();
         rt.storage.record_event(
             ts_ms,
@@ -861,19 +1004,18 @@ pub async fn start_sprint_session(mode: String) -> Result<String> {
         )?;
         Ok(session_id)
     })
-    .await
 }
 
-fn aggregate_session_scores(conn: &rusqlite::Connection, session_id: &str) -> Result<(f64, f64)> {
-    let (total_score, neg_bleed): (f64, f64) = conn.query_row(
+fn aggregate_session_scores(conn: &Connection, session_id: &str) -> Result<(f64, f64)> {
+    let mut stmt = conn.prepare_cached(
         "SELECT
             COALESCE(SUM(score_delta), 0.0),
             COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0)
          FROM attempts
          WHERE session_id = ?1",
-        params![session_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let (total_score, neg_bleed): (f64, f64) =
+        stmt.query_row(params![session_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok((total_score, neg_bleed))
 }
 
@@ -882,7 +1024,7 @@ fn aggregate_session_scores(conn: &rusqlite::Connection, session_id: &str) -> Re
 /// Empty 0-attempt stubs are left unfinalized so Sprint History stays clean.
 fn finalize_orphaned_sessions(storage: &mut StorageEngine, ts_ms: i64) -> Result<()> {
     let orphans: Vec<String> = {
-        let mut stmt = storage.conn.prepare(
+        let mut stmt = storage.conn.prepare_cached(
             "SELECT s.session_id
              FROM mock_sessions s
              WHERE s.finished_at_ms IS NULL
@@ -907,9 +1049,9 @@ fn finalize_orphaned_sessions(storage: &mut StorageEngine, ts_ms: i64) -> Result
 }
 
 /// Finalizes a sprint session by aggregating its recorded attempts from SQLite.
-pub async fn finish_sprint_session(session_id: String) -> Result<()> {
+pub fn finish_sprint_session(session_id: String) -> Result<()> {
     let ts_ms = now_ms();
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         let exists: Option<i64> = rt
             .storage
             .conn
@@ -933,13 +1075,12 @@ pub async fn finish_sprint_session(session_id: String) -> Result<()> {
         )?;
         Ok(())
     })
-    .await
 }
 
 /// Completed sprint sessions with per-session attempt aggregates.
-pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> {
-    with_runtime(move |rt| {
-        let mut stmt = rt.storage.conn.prepare(
+pub fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> {
+    with_rw(move |rt| {
+        let mut stmt = rt.storage.conn.prepare_cached(
             "SELECT s.session_id, s.mode, s.started_at_ms, s.finished_at_ms,
                     COALESCE(s.total_score, 0.0), COALESCE(s.neg_bleed, 0.0),
                     COUNT(a.attempt_id),
@@ -974,16 +1115,15 @@ pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> 
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
-    .await
 }
 
 /// All local user preferences from `user_prefs`.
-pub async fn get_user_prefs() -> Result<Vec<UserPrefDto>> {
-    with_runtime(|rt| {
+pub fn get_user_prefs() -> Result<Vec<UserPrefDto>> {
+    with_rw(|rt| {
         let mut stmt = rt
             .storage
             .conn
-            .prepare("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
+            .prepare_cached("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(UserPrefDto {
@@ -994,111 +1134,167 @@ pub async fn get_user_prefs() -> Result<Vec<UserPrefDto>> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     })
-    .await
 }
 
 /// Persists a local user preference via the deterministic event log.
-pub async fn set_user_pref(key: String, val_json: String) -> Result<()> {
+pub fn set_user_pref(key: String, val_json: String) -> Result<()> {
     if key.is_empty() || key.len() > 128 {
         bail!("invalid pref key");
     }
     serde_json::from_str::<serde_json::Value>(&val_json).context("val_json must be valid JSON")?;
-    with_runtime(move |rt| {
+    with_rw(move |rt| {
         rt.storage
             .record_event(now_ms(), &SyncEventPayload::PrefUpdated { key, val_json })?;
         Ok(())
     })
-    .await
+}
+
+#[derive(Serialize)]
+struct ExportFsrsRow {
+    item_id: String,
+    scope: String,
+    stability: f64,
+    stability_fast: f64,
+    difficulty: f64,
+    due_at_ms: i64,
+    last_review_ms: i64,
+    reps: i64,
+    lapses: i64,
+    false_mastery_flag: i64,
+}
+
+#[derive(Serialize)]
+struct ExportAttemptRow {
+    attempt_id: String,
+    session_id: Option<String>,
+    item_id: String,
+    topic_id: String,
+    q_type: String,
+    marks: i64,
+    score_delta: f64,
+    is_correct: i64,
+    is_skipped: i64,
+    elapsed_ms: i64,
+    expected_ms: i64,
+    confidence: String,
+    error_tag: Option<String>,
+    fsrs_rating: i64,
+    attempted_at_ms: i64,
+}
+
+#[derive(Serialize)]
+struct ExportSessionRow {
+    session_id: String,
+    mode: String,
+    started_at_ms: i64,
+    finished_at_ms: Option<i64>,
+    total_score: Option<f64>,
+    neg_bleed: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct ExportSnapshot {
+    version: u32,
+    exported_at_ms: i64,
+    prefs: Vec<(String, String)>,
+    fsrs_states: Vec<ExportFsrsRow>,
+    attempts: Vec<ExportAttemptRow>,
+    sessions: Vec<ExportSessionRow>,
 }
 
 /// Local JSON snapshot of FSRS state, attempts, sessions and preferences (offline export).
-pub async fn export_user_data() -> Result<String> {
-    with_runtime(|rt| {
-        let conn = &rt.storage.conn;
-        let mut stmt = conn.prepare("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
-        let prefs: Vec<(String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = conn.prepare(
-            "SELECT item_id, item_scope, stability, stability_fast, difficulty, due_at_ms,
-                    last_review_ms, reps, lapses, false_mastery_flag
-             FROM fsrs_states ORDER BY item_id ASC",
-        )?;
-        let fsrs: Vec<serde_json::Value> = stmt
-            .query_map([], |r| {
-                Ok(serde_json::json!({
-                    "item_id": r.get::<_, String>(0)?,
-                    "scope": r.get::<_, String>(1)?,
-                    "stability": r.get::<_, f64>(2)?,
-                    "stability_fast": r.get::<_, f64>(3)?,
-                    "difficulty": r.get::<_, f64>(4)?,
-                    "due_at_ms": r.get::<_, i64>(5)?,
-                    "last_review_ms": r.get::<_, i64>(6)?,
-                    "reps": r.get::<_, i64>(7)?,
-                    "lapses": r.get::<_, i64>(8)?,
-                    "false_mastery_flag": r.get::<_, i64>(9)?,
-                }))
+pub fn export_user_data() -> Result<String> {
+    with_rw(|rt| {
+        let tx = rt.storage.conn.transaction()?;
+        let prefs: Vec<(String, String)> = {
+            let mut stmt =
+                tx.prepare_cached("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let fsrs_states: Vec<ExportFsrsRow> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT item_id, item_scope, stability, stability_fast, difficulty, due_at_ms,
+                        last_review_ms, reps, lapses, false_mastery_flag
+                 FROM fsrs_states ORDER BY item_id ASC",
+            )?;
+            stmt.query_map([], |r| {
+                Ok(ExportFsrsRow {
+                    item_id: r.get(0)?,
+                    scope: r.get(1)?,
+                    stability: r.get(2)?,
+                    stability_fast: r.get(3)?,
+                    difficulty: r.get(4)?,
+                    due_at_ms: r.get(5)?,
+                    last_review_ms: r.get(6)?,
+                    reps: r.get(7)?,
+                    lapses: r.get(8)?,
+                    false_mastery_flag: r.get(9)?,
+                })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = conn.prepare(
-            "SELECT attempt_id, session_id, item_id, topic_id, q_type, marks, score_delta,
-                    is_correct, is_skipped, elapsed_ms, expected_ms, confidence, error_tag,
-                    fsrs_rating, attempted_at_ms
-             FROM attempts ORDER BY attempted_at_ms ASC, attempt_id ASC",
-        )?;
-        let attempts: Vec<serde_json::Value> = stmt
-            .query_map([], |r| {
-                Ok(serde_json::json!({
-                    "attempt_id": r.get::<_, String>(0)?,
-                    "session_id": r.get::<_, Option<String>>(1)?,
-                    "item_id": r.get::<_, String>(2)?,
-                    "topic_id": r.get::<_, String>(3)?,
-                    "q_type": r.get::<_, String>(4)?,
-                    "marks": r.get::<_, i64>(5)?,
-                    "score_delta": r.get::<_, f64>(6)?,
-                    "is_correct": r.get::<_, i64>(7)?,
-                    "is_skipped": r.get::<_, i64>(8)?,
-                    "elapsed_ms": r.get::<_, i64>(9)?,
-                    "expected_ms": r.get::<_, i64>(10)?,
-                    "confidence": r.get::<_, String>(11)?,
-                    "error_tag": r.get::<_, Option<String>>(12)?,
-                    "fsrs_rating": r.get::<_, i64>(13)?,
-                    "attempted_at_ms": r.get::<_, i64>(14)?,
-                }))
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let attempts: Vec<ExportAttemptRow> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT attempt_id, session_id, item_id, topic_id, q_type, marks, score_delta,
+                        is_correct, is_skipped, elapsed_ms, expected_ms, confidence, error_tag,
+                        fsrs_rating, attempted_at_ms
+                 FROM attempts ORDER BY attempted_at_ms ASC, attempt_id ASC",
+            )?;
+            stmt.query_map([], |r| {
+                Ok(ExportAttemptRow {
+                    attempt_id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    item_id: r.get(2)?,
+                    topic_id: r.get(3)?,
+                    q_type: r.get(4)?,
+                    marks: r.get(5)?,
+                    score_delta: r.get(6)?,
+                    is_correct: r.get(7)?,
+                    is_skipped: r.get(8)?,
+                    elapsed_ms: r.get(9)?,
+                    expected_ms: r.get(10)?,
+                    confidence: r.get(11)?,
+                    error_tag: r.get(12)?,
+                    fsrs_rating: r.get(13)?,
+                    attempted_at_ms: r.get(14)?,
+                })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = conn.prepare(
-            "SELECT session_id, mode, started_at_ms, finished_at_ms, total_score, neg_bleed
-             FROM mock_sessions ORDER BY started_at_ms ASC",
-        )?;
-        let sessions: Vec<serde_json::Value> = stmt
-            .query_map([], |r| {
-                Ok(serde_json::json!({
-                    "session_id": r.get::<_, String>(0)?,
-                    "mode": r.get::<_, String>(1)?,
-                    "started_at_ms": r.get::<_, i64>(2)?,
-                    "finished_at_ms": r.get::<_, Option<i64>>(3)?,
-                    "total_score": r.get::<_, Option<f64>>(4)?,
-                    "neg_bleed": r.get::<_, Option<f64>>(5)?,
-                }))
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let sessions: Vec<ExportSessionRow> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT session_id, mode, started_at_ms, finished_at_ms, total_score, neg_bleed
+                 FROM mock_sessions ORDER BY started_at_ms ASC",
+            )?;
+            stmt.query_map([], |r| {
+                Ok(ExportSessionRow {
+                    session_id: r.get(0)?,
+                    mode: r.get(1)?,
+                    started_at_ms: r.get(2)?,
+                    finished_at_ms: r.get(3)?,
+                    total_score: r.get(4)?,
+                    neg_bleed: r.get(5)?,
+                })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(serde_json::to_string_pretty(&serde_json::json!({
-            "version": 1,
-            "exported_at_ms": now_ms(),
-            "prefs": prefs,
-            "fsrs_states": fsrs,
-            "attempts": attempts,
-            "sessions": sessions,
-        }))?)
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        drop(tx);
+        Ok(serde_json::to_string_pretty(&ExportSnapshot {
+            version: 1,
+            exported_at_ms: now_ms(),
+            prefs,
+            fsrs_states,
+            attempts,
+            sessions,
+        })?)
     })
-    .await
 }
 
 /// Clears local review history and mistake tags while preserving the offline corpus,
 /// exam date, and onboarding completion flag. Removes the corresponding events so replay stays deterministic.
-pub async fn reset_progress() -> Result<()> {
-    with_runtime(|rt| {
+pub fn reset_progress() -> Result<()> {
+    with_rw(|rt| {
         let exam_date = read_exam_date_pref(&rt.storage.conn)?;
         let onboarding_done: Option<String> = rt
             .storage
@@ -1139,7 +1335,6 @@ pub async fn reset_progress() -> Result<()> {
         }
         Ok(())
     })
-    .await
 }
 
 #[cfg(test)]

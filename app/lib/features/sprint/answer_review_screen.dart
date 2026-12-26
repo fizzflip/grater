@@ -1,11 +1,9 @@
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../core/app_constants.dart';
 import '../../render/ast_renderer.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 
@@ -21,7 +19,9 @@ class AnswerReviewScreen extends StatefulWidget {
   final int index;
   final int total;
   final String topicTitle;
-  final Future<(String, Uint8List)> Function(String) assetLoader;
+  final List<Map<String, dynamic>>? predecodedPromptBlocks;
+  final List<Map<String, dynamic>>? predecodedSolutionBlocks;
+  final AstAssetLoader assetLoader;
   final AstAssetCache assetCache;
   final Future<void> Function(String) onTag;
   final VoidCallback? onPrevious;
@@ -38,6 +38,8 @@ class AnswerReviewScreen extends StatefulWidget {
     required this.index,
     required this.total,
     required this.topicTitle,
+    this.predecodedPromptBlocks,
+    this.predecodedSolutionBlocks,
     required this.assetLoader,
     required this.assetCache,
     required this.onTag,
@@ -53,11 +55,23 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   bool _showPrompt = false;
   String? _taggedError;
   String? _tagError;
+  List<Map<String, dynamic>>? _promptBlocks;
+  List<Map<String, dynamic>>? _solutionBlocks;
+
+  void _syncDecodedAst() {
+    _promptBlocks =
+        widget.predecodedPromptBlocks ??
+        decodeAstBlocks(widget.question.promptAst);
+    _solutionBlocks =
+        widget.predecodedSolutionBlocks ??
+        decodeAstBlocks(widget.question.solutionAst);
+  }
 
   @override
   void initState() {
     super.initState();
     _taggedError = widget.taggedError;
+    _syncDecodedAst();
   }
 
   @override
@@ -67,6 +81,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
       _showPrompt = false;
       _taggedError = widget.taggedError;
       _tagError = null;
+      _syncDecodedAst();
     }
   }
 
@@ -283,6 +298,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                   children: [
                     AstView(
                       astJson: widget.question.promptAst,
+                      predecodedBlocks: _promptBlocks,
                       assetLoader: widget.assetLoader,
                       assetCache: widget.assetCache,
                     ),
@@ -311,6 +327,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                   const SizedBox(height: GraterTokens.md),
                   AstView(
                     astJson: widget.question.solutionAst,
+                    predecodedBlocks: _solutionBlocks,
                     assetLoader: widget.assetLoader,
                     assetCache: widget.assetCache,
                   ),

@@ -230,6 +230,7 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
         }
 
         let assets_obj = manifest["assets"].as_object().unwrap();
+        let mut asset_offset = 0i64;
         if has_crops {
             for (sha, meta) in assets_obj {
                 let file = meta["file"].as_str().unwrap();
@@ -238,12 +239,14 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
                 assert_eq!(&bytes[..4], b"RIFF", "{file}");
                 assert_eq!(&bytes[8..12], b"WEBP", "{file}");
                 raw_webp_bytes += bytes.len() as u64;
+                let byte_len = bytes.len() as i64;
                 tx.execute(
-                    "INSERT INTO assets (asset_id, mime_type, encoding, data)
-                     VALUES (?1, 'image/webp', 'raw', ?2)",
-                    params![sha, bytes],
+                    "INSERT INTO assets (asset_id, mime_type, encoding, byte_offset, byte_len)
+                     VALUES (?1, 'image/webp', 'raw', ?2, ?3)",
+                    params![sha, asset_offset, byte_len],
                 )
                 .unwrap();
+                asset_offset += byte_len;
                 loaded_assets += 1;
             }
         }
@@ -285,8 +288,8 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
                     gradeable, source_label, year, deprecated_2027, answer_source,
-                    discrepancy_ids, prompt_ast, answer_json, solution_ast, search_text
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,'[]',?16)",
+                    discrepancy_ids, answer_json, prompt_ast, solution_ast
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,'[]')",
                 params![
                     id,
                     topic_id,
@@ -301,9 +304,8 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
                     deprecated,
                     answer_source,
                     disc_ids,
-                    prompt_ast,
                     answer_json,
-                    search_text,
+                    prompt_ast,
                 ],
             )
             .unwrap();

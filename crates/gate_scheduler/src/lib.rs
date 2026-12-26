@@ -8,8 +8,6 @@ use gate_domain::{
     AnswerSpec, ConfidenceLevel, DETOX_METRICS_SQL, DetoxPrescription, MS_PER_DAY_MS, QuestionType,
     ROI_SCORE_SQL, SyncEventPayload, classify_detox,
 };
-use petgraph::Direction;
-use petgraph::graph::DiGraph;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -366,16 +364,17 @@ pub fn build_daily_plan(
     let mut total_used = 0u32;
 
     // Bucket 1 (35%): Overdue decay rescue + sticky false-mastery.
+    // Omit ORDER BY f.item_id and CROSS JOIN from fsrs_states so SQLite drives via idx_fsrs_due;
+    // candidates.sort_by below enforces total deterministic ordering.
     let b1_cap = (f64::from(budget_secs) * 0.35) as u32;
     {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT f.item_id, q.topic_id, q.expected_secs, t.cs_weight,
                     f.stability, f.stability_fast, f.difficulty, f.last_review_ms, f.false_mastery_flag
              FROM fsrs_states f
-             JOIN content.questions q ON q.id = f.item_id
-             JOIN content.topics t ON t.id = q.topic_id
-             WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND f.due_at_ms <= ?1
-             ORDER BY f.item_id ASC",
+             CROSS JOIN content.questions q ON q.id = f.item_id
+             CROSS JOIN content.topics t ON t.id = q.topic_id
+             WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND f.due_at_ms <= ?1",
         )?;
         let rows = stmt.query_map(params![now_ms + MS_PER_DAY_MS / 2], |r| {
             Ok((
@@ -445,31 +444,12 @@ pub fn build_daily_plan(
         }
     }
 
-    // Build prerequisite DAG once (used by Bucket 2).
-    let mut graph = DiGraph::<String, ()>::new();
-    let mut node_map = HashMap::new();
-    {
-        let mut ts =
-            conn.prepare("SELECT id FROM content.topics WHERE deprecated_2027 = 0 ORDER BY id")?;
-        for row in ts.query_map([], |r| r.get::<_, String>(0))? {
-            let id = row?;
-            let n = graph.add_node(id.clone());
-            node_map.insert(id, n);
-        }
-        let mut es = conn.prepare("SELECT prereq_id, topic_id FROM content.topic_prereqs")?;
-        for row in es.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-            let pair = row?;
-            if let (Some(&u), Some(&v)) = (node_map.get(&pair.0), node_map.get(&pair.1)) {
-                graph.add_edge(u, v, ());
-            }
-        }
-    }
-
     // Bucket 2 (20%): 1-hop prerequisite remediation for recent CONCEPT_GAPs.
+    // Direct SQL lookup skips graph allocation entirely when gap_topics is empty.
     let b2_cap = (f64::from(budget_secs) * 0.20) as u32;
     let since_7d = now_ms - 7 * MS_PER_DAY_MS;
     {
-        let mut gap_stmt = conn.prepare(
+        let mut gap_stmt = conn.prepare_cached(
             "SELECT DISTINCT topic_id FROM attempts
              WHERE error_tag = 'CONCEPT_GAP' AND attempted_at_ms >= ?1
              ORDER BY topic_id ASC",
@@ -477,61 +457,75 @@ pub fn build_daily_plan(
         let gap_topics: Vec<String> = gap_stmt
             .query_map(params![since_7d], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for failed_topic in gap_topics {
-            if used.b2 >= b2_cap {
-                break;
+        if !gap_topics.is_empty() && used.b2 < b2_cap {
+            let mut prereq_stmt = conn.prepare_cached(
+                "SELECT p.prereq_id FROM content.topic_prereqs p
+                 JOIN content.topics t ON t.id = p.prereq_id
+                 JOIN content.topics g ON g.id = p.topic_id
+                 WHERE p.topic_id = ?1 AND t.deprecated_2027 = 0 AND g.deprecated_2027 = 0
+                 ORDER BY p.prereq_id ASC",
+            )?;
+            let mut mastery_map: HashMap<String, f64> = HashMap::new();
+            let mut m_stmt = conn.prepare_cached(
+                "SELECT topic_id, COALESCE(AVG(CASE WHEN fsrs_rating = 1 THEN 0.0 ELSE is_correct END), 0.0)
+                 FROM attempts
+                 WHERE is_skipped = 0
+                 GROUP BY topic_id",
+            )?;
+            for row in
+                m_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))?
+            {
+                let (tid, acc) = row?;
+                mastery_map.insert(tid, acc);
             }
-            let Some(&node) = node_map.get(&failed_topic) else {
-                continue;
-            };
-            let mut prereqs: Vec<String> = graph
-                .neighbors_directed(node, Direction::Incoming)
-                .map(|n| graph[n].clone())
-                .collect();
-            prereqs.sort();
-            for prereq_id in prereqs {
+            let mut q_stmt = conn.prepare_cached(
+                "SELECT q.id, q.expected_secs FROM content.questions q
+                 LEFT JOIN fsrs_states f ON f.item_id = q.id
+                 WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
+                 ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 2",
+            )?;
+            for failed_topic in gap_topics {
                 if used.b2 >= b2_cap {
                     break;
                 }
-                let mastery: f64 = conn.query_row(
-                    "SELECT COALESCE(AVG(CASE WHEN fsrs_rating = 1 THEN 0.0 ELSE is_correct END), 0.0)
-                     FROM attempts WHERE topic_id = ?1 AND is_skipped = 0",
-                    params![prereq_id],
-                    |r| r.get(0),
-                )?;
-                if mastery >= 0.75 {
-                    continue;
-                }
-                let mut q_stmt = conn.prepare(
-                    "SELECT q.id, q.expected_secs FROM content.questions q
-                     LEFT JOIN fsrs_states f ON f.item_id = q.id
-                     WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
-                     ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 2",
-                )?;
-                for row in q_stmt.query_map(params![prereq_id], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
-                    ))
-                })? {
-                    let row = row?;
-                    if used.b2 + row.1 > b2_cap && used.b2 > 0 {
+                let prereqs: Vec<String> = prereq_stmt
+                    .query_map(params![failed_topic], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for prereq_id in prereqs {
+                    if used.b2 >= b2_cap {
                         break;
                     }
-                    if total_used + row.1 > budget_secs && total_used > 0 {
+                    let mastery = mastery_map.get(&prereq_id).copied().unwrap_or(0.0);
+                    if mastery >= 0.75 {
                         continue;
                     }
-                    if seen.insert(row.0.clone()) {
-                        used.b2 += row.1;
-                        total_used += row.1;
-                        items.push(PlannedItem {
-                            item_id: row.0,
-                            item_scope: "QUESTION".into(),
-                            topic_id: prereq_id.clone(),
-                            bucket: PlanBucket::PrereqRemediation,
-                            est_secs: row.1,
-                            rationale: format!("Foundation drill before retrying {failed_topic}"),
-                        });
+                    for row in q_stmt.query_map(params![prereq_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            sql_i64_to_u32(1, r.get::<_, i64>(1)?)?,
+                        ))
+                    })? {
+                        let row = row?;
+                        if used.b2 + row.1 > b2_cap && used.b2 > 0 {
+                            break;
+                        }
+                        if total_used + row.1 > budget_secs && total_used > 0 {
+                            continue;
+                        }
+                        if seen.insert(row.0.clone()) {
+                            used.b2 += row.1;
+                            total_used += row.1;
+                            items.push(PlannedItem {
+                                item_id: row.0,
+                                item_scope: "QUESTION".into(),
+                                topic_id: prereq_id.clone(),
+                                bucket: PlanBucket::PrereqRemediation,
+                                est_secs: row.1,
+                                rationale: format!(
+                                    "Foundation drill before retrying {failed_topic}"
+                                ),
+                            });
+                        }
                     }
                 }
             }
@@ -558,7 +552,7 @@ pub fn build_daily_plan(
     };
     let mut b4_items = Vec::new();
     {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT q.id, q.topic_id, q.expected_secs FROM content.questions q
              LEFT JOIN fsrs_states f ON f.item_id = q.id
              WHERE q.gradeable = 1 AND q.deprecated_2027 = 0 AND q.q_type = ?1
@@ -597,7 +591,7 @@ pub fn build_daily_plan(
     let since_30d = now_ms - 30 * MS_PER_DAY_MS;
     let b3_cap = budget_secs.saturating_sub(total_used);
     {
-        let mut q_stmt = conn.prepare(
+        let mut q_stmt = conn.prepare_cached(
             "SELECT q.id, q.expected_secs FROM content.questions q
              LEFT JOIN fsrs_states f ON f.item_id = q.id
              WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
@@ -627,7 +621,7 @@ pub fn build_daily_plan(
              WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
              ORDER BY {ROI_SCORE_SQL} DESC, t.id ASC"
         );
-        let mut roi_stmt = conn.prepare(&roi_sql)?;
+        let mut roi_stmt = conn.prepare_cached(&roi_sql)?;
         let mut roi_topics: Vec<(String, String, f64, f64, f64, bool, f64)> = roi_stmt
             .query_map(params![since_30d], |r| {
                 let id: String = r.get(0)?;
@@ -1018,9 +1012,9 @@ mod tests {
                     "INSERT INTO questions
                         (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
                          answer_json, answer_source, gradeable, deprecated_2027,
-                         prompt_ast, solution_ast, source_label, search_text)
+                         prompt_ast, solution_ast, source_label)
                      VALUES (?1, 'os.sync', ?2, 2, 0.0, 120, 3, 2026,
-                             ?3, 'OFFICIAL', 1, 0, '[]', '[]', ?1, ?1)",
+                             ?3, 'OFFICIAL', 1, 0, '[]', '[]', ?1)",
                     params![id, q_type, ans],
                 )
                 .unwrap();
@@ -1087,10 +1081,10 @@ mod tests {
                 "INSERT INTO questions
                     (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
                      answer_json, answer_source, gradeable, deprecated_2027,
-                     prompt_ast, solution_ast, source_label, search_text)
+                     prompt_ast, solution_ast, source_label)
                  VALUES ('BAD-1', 'ga.quant', 'MCQ', 1, -0.33, -10, 3, 2026,
                          '{\"mode\":\"mcq\",\"alternatives\":[0]}', 'OFFICIAL', 1, 0,
-                         '[]', '[]', 'BAD-1', 'BAD-1')",
+                         '[]', '[]', 'BAD-1')",
                 [],
             )
             .unwrap();
@@ -1141,10 +1135,10 @@ mod tests {
                     "INSERT INTO questions
                         (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
                          answer_json, answer_source, gradeable, deprecated_2027,
-                         prompt_ast, solution_ast, source_label, search_text)
+                         prompt_ast, solution_ast, source_label)
                      VALUES (?1, ?2, ?3, 1, 0.0, 90, 3, 2026,
                              ?4, 'OFFICIAL', 1, 0,
-                             '[]', '[]', ?1, ?1)",
+                             '[]', '[]', ?1)",
                     params![id, topic, q_type, ans],
                 )
                 .unwrap();
