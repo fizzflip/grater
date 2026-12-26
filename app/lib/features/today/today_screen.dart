@@ -259,45 +259,49 @@ class TodayScreen extends ConsumerWidget {
                         cs,
                         dark,
                       );
-                      return InkWell(
-                        onTap: () => launchSprintQueue(
-                          context,
-                          ref,
-                          questionIds: questionIds,
-                          mode: 'DAILY_SPRINT',
-                          originTab: 0,
-                          startIndex: idx,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: GraterTokens.md,
+                      return Semantics(
+                        hint: 'Starts a focused drill for this topic',
+                        child: InkWell(
+                          onTap: () => launchTopicDrill(
+                            context,
+                            ref,
+                            topicId: item.topicId,
+                            topicTitle: titles[item.topicId] ?? item.topicId,
+                            originTab: 0,
+                            leadItemId: item.itemId,
                           ),
-                          child: Row(
-                            children: [
-                              PhosphorIcon(icon, size: 20, color: iconColor),
-                              const SizedBox(width: GraterTokens.md),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${titles[item.topicId] ?? item.topicId}'
-                                      ' · ${_bucketLabel(item.bucket)}',
-                                      style: tt.titleSmall,
-                                    ),
-                                    const SizedBox(height: GraterTokens.xs),
-                                    Text(item.rationale, style: tt.bodySmall),
-                                  ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: GraterTokens.md,
+                            ),
+                            child: Row(
+                              children: [
+                                PhosphorIcon(icon, size: 20, color: iconColor),
+                                const SizedBox(width: GraterTokens.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${titles[item.topicId] ?? item.topicId}'
+                                        ' · ${_bucketLabel(item.bucket)}',
+                                        style: tt.titleSmall,
+                                      ),
+                                      const SizedBox(height: GraterTokens.xs),
+                                      Text(item.rationale, style: tt.bodySmall),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: GraterTokens.sm),
-                              Text(
-                                '${(item.estSecs / 60).ceil()}m',
-                                style: GraterTokens.captionMono.copyWith(
-                                  color: cs.onSurfaceVariant,
+                                const SizedBox(width: GraterTokens.sm),
+                                Text(
+                                  '${(item.estSecs / 60).ceil()}m',
+                                  style: GraterTokens.captionMono.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       );

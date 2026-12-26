@@ -118,7 +118,7 @@ class SettingsScreen extends ConsumerWidget {
       ref.read(soundEnabledProvider.notifier).set(false);
       ref.read(mistakeTagFilterProvider.notifier).set(null);
       clearSprintState(ref);
-      ref.invalidate(mistakesProvider);
+      ref.invalidate(allMistakesProvider);
       ref.invalidate(sprintHistoryProvider);
       ref.invalidate(diagnosticsProvider);
       ref.invalidate(dailyPlanProvider);

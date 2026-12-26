@@ -50,34 +50,15 @@ class AnalyticsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     String topicId,
-  ) async {
-    try {
-      final ids = await ref
-          .read(bridgeProvider)
-          .getTopicQuestionIds(topicId: topicId, limit: 8);
-      if (!context.mounted) return;
-      if (ids.isEmpty) {
-        final titles = ref.read(topicTitlesProvider).value ?? const {};
-        final label = titles[topicId] ?? topicId;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('No active questions for $label')),
-        );
-        return;
-      }
-      await launchSprintQueue(
-        context,
-        ref,
-        questionIds: ids,
-        mode: 'TOPIC_DRILL',
-        originTab: 3,
-      );
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    }
+  ) {
+    final titles = ref.read(topicTitlesProvider).value ?? const {};
+    return launchTopicDrill(
+      context,
+      ref,
+      topicId: topicId,
+      topicTitle: titles[topicId] ?? topicId,
+      originTab: 3,
+    );
   }
 
   @override
@@ -87,7 +68,7 @@ class AnalyticsScreen extends ConsumerWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
-    final mistakesCount = ref.watch(mistakesProvider).value?.length;
+    final mistakesCount = ref.watch(allMistakesProvider).value?.length;
     final sprintsCount = ref.watch(sprintHistoryProvider).value?.length;
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
     final historySubtitle = (mistakesCount != null && sprintsCount != null)

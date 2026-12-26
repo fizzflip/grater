@@ -34,6 +34,7 @@ class SprintSummarySheet extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onViewProgress;
   final VoidCallback? onReviewAnswers;
+  final ValueChanged<int>? onReviewIndex;
   final ColorScheme cs;
   final TextTheme tt;
 
@@ -47,6 +48,7 @@ class SprintSummarySheet extends StatelessWidget {
     required this.onClose,
     required this.onViewProgress,
     this.onReviewAnswers,
+    this.onReviewIndex,
     required this.cs,
     required this.tt,
   });
@@ -195,63 +197,69 @@ class SprintSummarySheet extends StatelessWidget {
                     children: [
                       for (var i = 0; i < verdicts.length; i++) ...[
                         if (i > 0) const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: GraterTokens.md,
-                            vertical: GraterTokens.sm,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      reviews.isNotEmpty && i < reviews.length
-                                          ? reviews[i].topicTitle
-                                          : 'Question ${i + 1}',
-                                      style: tt.titleSmall,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${reviews.isNotEmpty && i < reviews.length ? '${reviews[i].qType} · ' : ''}'
-                                      '${verdicts[i].isSkipped
-                                          ? 'Skipped'
-                                          : verdicts[i].isCorrect
-                                          ? 'Correct'
-                                          : 'Incorrect'}'
-                                      '${verdicts[i].falseMastery ? ' (False mastery)' : ''}'
-                                      ' · ${formatSignedMarks(verdicts[i].scoreDelta)} marks',
-                                      style: tt.bodySmall,
-                                    ),
-                                  ],
+                        InkWell(
+                          onTap: onReviewIndex == null
+                              ? null
+                              : () => onReviewIndex!(i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GraterTokens.md,
+                              vertical: GraterTokens.sm,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        reviews.isNotEmpty && i < reviews.length
+                                            ? reviews[i].topicTitle
+                                            : 'Question ${i + 1}',
+                                        style: tt.titleSmall,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${reviews.isNotEmpty && i < reviews.length ? '${reviews[i].qType} · ' : ''}'
+                                        '${verdicts[i].isSkipped
+                                            ? 'Skipped'
+                                            : verdicts[i].isCorrect
+                                            ? 'Correct'
+                                            : 'Incorrect'}'
+                                        '${verdicts[i].falseMastery ? ' (False mastery)' : ''}'
+                                        ' · ${formatSignedMarks(verdicts[i].scoreDelta)} marks',
+                                        style: tt.bodySmall,
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: GraterTokens.sm),
-                              StatusBadge(
-                                label: verdicts[i].falseMastery
-                                    ? 'Reset: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d'
-                                    : 'Next: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d',
-                                background: verdicts[i].isCorrect
-                                    ? GraterTokens.successContainer(dark)
-                                    : verdicts[i].isSkipped
-                                    ? GraterTokens.warningContainer(dark)
-                                    : cs.errorContainer,
-                                foreground: verdicts[i].isCorrect
-                                    ? GraterTokens.onSuccessContainer(dark)
-                                    : verdicts[i].isSkipped
-                                    ? GraterTokens.onWarningContainer(dark)
-                                    : cs.onErrorContainer,
-                              ),
-                              if (onReviewAnswers != null) ...[
-                                const SizedBox(width: GraterTokens.xs),
-                                PhosphorIcon(
-                                  PhosphorIconsRegular.caretRight,
-                                  size: 16,
-                                  color: cs.onSurfaceVariant,
+                                const SizedBox(width: GraterTokens.sm),
+                                StatusBadge(
+                                  label: verdicts[i].falseMastery
+                                      ? 'Reset: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d'
+                                      : 'Next: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d',
+                                  background: verdicts[i].isCorrect
+                                      ? GraterTokens.successContainer(dark)
+                                      : verdicts[i].isSkipped
+                                      ? GraterTokens.warningContainer(dark)
+                                      : cs.errorContainer,
+                                  foreground: verdicts[i].isCorrect
+                                      ? GraterTokens.onSuccessContainer(dark)
+                                      : verdicts[i].isSkipped
+                                      ? GraterTokens.onWarningContainer(dark)
+                                      : cs.onErrorContainer,
                                 ),
+                                if (onReviewIndex != null) ...[
+                                  const SizedBox(width: GraterTokens.xs),
+                                  PhosphorIcon(
+                                    PhosphorIconsRegular.caretRight,
+                                    size: 16,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ],

@@ -8,6 +8,7 @@ import '../state/providers.dart';
 import '../state/sprint_launcher.dart';
 import '../theme/grater_theme.dart';
 import '../widgets/grater_widgets.dart';
+import 'search/question_viewer_screen.dart';
 
 /// "Progress · Mistakes & History" matching the Stitch HTML spec:
 /// contextual 2-line header, pill 2-way segmented switcher, tonal Re-drill
@@ -37,30 +38,36 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
     }
   }
 
-  Future<void> _redrill(BuildContext context) async {
-    try {
-      final mistakes = await ref
-          .read(bridgeProvider)
-          .getMistakes(
-            windowDays: ref.read(diagnosticsWindowProvider),
-            errorTag: ref.read(mistakeTagFilterProvider),
-            limit: 40,
-          );
-      if (!context.mounted) return;
-      final ids = mistakes.map((m) => m.itemId).toList();
-      if (ids.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No mistakes match the current filter')),
-        );
-        return;
-      }
-      _openInSprint(context, ids);
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to start re-drill: $e')));
+  Future<void> _redrill(
+    BuildContext context,
+    List<rust_api.MistakeRowDto> visibleMistakes,
+  ) async {
+    final seen = <String>{};
+    final ids = <String>[
+      for (final m in visibleMistakes)
+        if (seen.add(m.itemId)) m.itemId,
+    ];
+    if (ids.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No mistakes match the current filter')),
+      );
+      return;
     }
+    await _openInSprint(context, ids);
+  }
+
+  void _openMistakeViewer(BuildContext context, rust_api.MistakeRowDto row) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => QuestionViewerScreen(
+          questionId: row.itemId,
+          topicId: row.topicId,
+          topicTitle: row.topicTitle,
+          originTab: 3,
+          backTooltip: 'Back to Mistakes',
+        ),
+      ),
+    );
   }
 
   @override
@@ -69,6 +76,7 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
     final tt = Theme.of(context).textTheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final windowDays = ref.watch(diagnosticsWindowProvider);
+    final allMistakes = ref.watch(allMistakesProvider).value ?? const [];
     final mistakesAsync = ref.watch(mistakesProvider);
     final historyAsync = ref.watch(sprintHistoryProvider);
     final selectedTag = ref.watch(mistakeTagFilterProvider);
@@ -77,17 +85,11 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
     final hasMistakes = loadedMistakes.isNotEmpty;
     final filterTags = <(String?, String)>[(null, 'All'), ...kErrorTags];
 
-    // Counts are truthful: only show per-tag counts when unfiltered (All)
-    // or on the currently selected tag filter.
     String chipLabel(String? code, String label) {
-      if (selectedTag == null) {
-        final count = code == null
-            ? loadedMistakes.length
-            : loadedMistakes.where((m) => m.errorTag == code).length;
-        return '$label ($count)';
-      }
-      if (selectedTag == code) return '$label (${loadedMistakes.length})';
-      return label;
+      final count = code == null
+          ? allMistakes.length
+          : allMistakes.where((m) => m.errorTag == code).length;
+      return '$label ($count)';
     }
 
     return Scaffold(
@@ -212,7 +214,7 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
                               const SizedBox(width: GraterTokens.md),
                               FilledButton.icon(
                                 onPressed: hasMistakes
-                                    ? () => _redrill(context)
+                                    ? () => _redrill(context, loadedMistakes)
                                     : null,
                                 icon: PhosphorIcon(
                                   PhosphorIconsFill.play,
@@ -309,9 +311,8 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
                                   children: [
                                     for (final row in rows) ...[
                                       GraterCard(
-                                        onTap: () => _openInSprint(context, [
-                                          row.itemId,
-                                        ]),
+                                        onTap: () =>
+                                            _openMistakeViewer(context, row),
                                         surfaceColor: cs.surfaceContainerLowest,
                                         borderRadius: BorderRadius.circular(
                                           GraterTokens.radiusLg,
@@ -519,26 +520,14 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
                                             const SizedBox(
                                               height: GraterTokens.xs,
                                             ),
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    '${row.correct} right · ${row.skipped} skipped · '
-                                                    '${row.wrong} wrong · ${formatElapsedMs(row.elapsedMs)}',
-                                                    style: tt.bodySmall?.copyWith(
-                                                      fontFeatures: const [
-                                                        FontFeature.tabularFigures(),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                                PhosphorIcon(
-                                                  PhosphorIconsRegular
-                                                      .caretRight,
-                                                  size: 16,
-                                                  color: cs.onSurfaceVariant,
-                                                ),
-                                              ],
+                                            Text(
+                                              '${row.correct} right · ${row.skipped} skipped · '
+                                              '${row.wrong} wrong · ${formatElapsedMs(row.elapsedMs)}',
+                                              style: tt.bodySmall?.copyWith(
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
                                             ),
                                           ],
                                         ),

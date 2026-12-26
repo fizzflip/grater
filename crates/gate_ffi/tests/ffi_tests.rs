@@ -674,3 +674,49 @@ async fn design_support_commands_round_trip() {
             .any(|p| p.key == "onboarding_done" && p.val_json == "true")
     );
 }
+
+#[tokio::test]
+async fn orphaned_sessions_finalize_on_reinit() {
+    let _guard = RUNTIME_TEST_LOCK.lock().await;
+    let dir = TempDirGuard::new("ffi_orphan_sessions");
+    let content_path = dir.path().join("content.db");
+    seed_edge_content_db(&content_path);
+    let user_path = dir.path().join("user.db");
+    let user_s = user_path.to_string_lossy().into_owned();
+    let content_s = content_path.to_string_lossy().into_owned();
+
+    init_engine(
+        user_s.clone(),
+        content_s.clone(),
+        "dev_orph".into(),
+        "".into(),
+    )
+    .await
+    .unwrap();
+
+    // Start two sessions without calling finish_sprint_session: one with an attempt, one empty.
+    let sid_with_attempt = start_sprint_session("DAILY_SPRINT".into()).await.unwrap();
+    let _sid_empty = start_sprint_session("TOPIC_DRILL".into()).await.unwrap();
+    submit_attempt(
+        Some(sid_with_attempt.clone()),
+        "q_mcq".into(),
+        r#"{"mode":"mcq","idx":0}"#.into(),
+        "SURE".into(),
+        4_000,
+    )
+    .await
+    .unwrap();
+    assert!(get_sprint_history(10).await.unwrap().is_empty());
+
+    // Simulated process restart: init_engine recovers the session with attempts and hides the empty one.
+    init_engine(user_s, content_s, "dev_orph".into(), "".into())
+        .await
+        .unwrap();
+    let history = get_sprint_history(10).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].session_id, sid_with_attempt);
+    assert_eq!(history[0].total_questions, 1);
+    assert!(history[0].finished_at_ms.is_some());
+    assert!((history[0].total_score - (-2.0 / 3.0)).abs() < 1e-4);
+    assert!((history[0].neg_bleed - (2.0 / 3.0)).abs() < 1e-4);
+}

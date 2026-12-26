@@ -97,7 +97,15 @@ void main() {
 
       // Seed an active in-progress sprint with 1 submitted attempt.
       container.read(sprintQueueProvider.notifier).set(['SPRINT-Q1']);
-      container.read(activeSprintSessionIdProvider.notifier).set('sess-live');
+      container
+          .read(activeSprintSessionProvider.notifier)
+          .set(
+            const ActiveSprintSession(
+              sessionId: 'sess-live',
+              savedCount: 1,
+              totalCount: 1,
+            ),
+          );
       container.read(tabIndexProvider.notifier).set(2); // Search tab
       await tester.pumpAndSettle();
 
@@ -168,7 +176,10 @@ void main() {
 
       // Active Sprint state must be completely untouched.
       expect(container.read(sprintQueueProvider), ['SPRINT-Q1']);
-      expect(container.read(activeSprintSessionIdProvider), 'sess-live');
+      expect(
+        container.read(activeSprintSessionProvider)?.sessionId,
+        'sess-live',
+      );
       expect(container.read(tabIndexProvider), 2);
 
       // Back returns straight to Search query and results.

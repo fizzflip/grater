@@ -11,7 +11,30 @@ void clearSprintState(WidgetRef ref) {
   ref.read(sprintStartIndexProvider.notifier).set(0);
   ref.read(sprintOriginTabProvider.notifier).set(0);
   ref.read(sprintSessionModeProvider.notifier).set('DAILY_SPRINT');
-  ref.read(activeSprintSessionIdProvider.notifier).set(null);
+  ref.read(activeSprintSessionProvider.notifier).set(null);
+}
+
+/// Finalizes the currently active sprint session in SQLite (if any) and clears
+/// [activeSprintSessionProvider] atomically so callers never double-finalize or
+/// leave stale session references across exit paths.
+Future<void> finishActiveSprintSession(
+  WidgetRef ref, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final active = ref.read(activeSprintSessionProvider);
+  if (active == null) return;
+  ref.read(activeSprintSessionProvider.notifier).set(null);
+  try {
+    await ref
+        .read(bridgeProvider)
+        .finishSprintSession(sessionId: active.sessionId)
+        .timeout(timeout);
+    ref.invalidate(sprintHistoryProvider);
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('Failed to finish active sprint ${active.sessionId}: $e');
+    }
+  }
 }
 
 /// Launches or switches into a Sprint queue safely.
@@ -19,7 +42,7 @@ void clearSprintState(WidgetRef ref) {
 /// - If an identical queue is already loaded, jumps to [startIndex] without
 ///   resetting saved attempts or prompting.
 /// - If an active unfinalized sprint session exists
-///   (`activeSprintSessionIdProvider != null`), asks the user to confirm
+///   (`activeSprintSessionProvider != null`), asks the user to confirm
 ///   replacement and finalizes the old session in SQLite before swapping
 ///   providers atomically so `mock_sessions` rows are never orphaned.
 Future<bool> launchSprintQueue(
@@ -39,15 +62,16 @@ Future<bool> launchSprintQueue(
     return true;
   }
 
-  final activeSessionId = ref.read(activeSprintSessionIdProvider);
-  if (activeSessionId != null) {
+  final active = ref.read(activeSprintSessionProvider);
+  if (active != null) {
     final replace = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Replace active sprint?'),
-        content: const Text(
-          'Your current sprint has saved attempts. Replacing it will save and '
-          'close that session in Sprint History before starting the new queue.',
+        content: Text(
+          '${active.savedCount} of ${active.totalCount} questions are saved in '
+          'your current sprint. Replacing it will save and close that session '
+          'in Sprint History before starting the new queue.',
         ),
         actions: [
           Row(
@@ -71,19 +95,7 @@ Future<bool> launchSprintQueue(
       ),
     );
     if (replace != true || !context.mounted) return false;
-    try {
-      await ref
-          .read(bridgeProvider)
-          .finishSprintSession(sessionId: activeSessionId);
-      ref.invalidate(sprintHistoryProvider);
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint(
-          'Failed to finalize previous sprint session $activeSessionId: $e',
-        );
-      }
-    }
-    ref.read(activeSprintSessionIdProvider.notifier).set(null);
+    await finishActiveSprintSession(ref);
   }
 
   ref.read(sprintSessionModeProvider.notifier).set(mode);
@@ -92,4 +104,54 @@ Future<bool> launchSprintQueue(
   ref.read(sprintQueueProvider.notifier).set(questionIds);
   ref.read(tabIndexProvider.notifier).set(1);
   return true;
+}
+
+/// Fetches gradeable questions for [topicId] and launches a focused
+/// `TOPIC_DRILL` starting at `1 / N`. When [leadItemId] is provided, it is
+/// placed first and deduplicated so tapping a queue row never drops the user
+/// midway into the full daily sprint.
+Future<bool> launchTopicDrill(
+  BuildContext context,
+  WidgetRef ref, {
+  required String topicId,
+  required String topicTitle,
+  required int originTab,
+  String? leadItemId,
+  int limit = 8,
+}) async {
+  try {
+    final fetched = await ref
+        .read(bridgeProvider)
+        .getTopicQuestionIds(topicId: topicId, limit: limit);
+    if (!context.mounted) return false;
+    final seen = <String>{};
+    final ordered = <String>[];
+    if (leadItemId != null && leadItemId.isNotEmpty) {
+      if (seen.add(leadItemId)) ordered.add(leadItemId);
+    }
+    for (final id in fetched) {
+      if (ordered.length >= limit) break;
+      if (seen.add(id)) ordered.add(id);
+    }
+    if (ordered.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No active questions for $topicTitle')),
+      );
+      return false;
+    }
+    return await launchSprintQueue(
+      context,
+      ref,
+      questionIds: ordered,
+      mode: 'TOPIC_DRILL',
+      originTab: originTab,
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
+    return false;
+  }
 }

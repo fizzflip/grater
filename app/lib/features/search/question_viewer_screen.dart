@@ -10,7 +10,8 @@ import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
 
-/// Standalone, read-only reference viewer pushed on top of SearchScreen.
+/// Standalone, read-only reference viewer pushed from SearchScreen or
+/// MistakesHistoryScreen.
 ///
 /// Leaves active sprints, stopwatch, FSRS intervals, and Sprint History
 /// completely untouched. Answers are lazy-fetched via `getQuestionAnswer`
@@ -20,12 +21,16 @@ class QuestionViewerScreen extends ConsumerStatefulWidget {
   final String questionId;
   final String topicId;
   final String topicTitle;
+  final int originTab;
+  final String backTooltip;
 
   const QuestionViewerScreen({
     super.key,
     required this.questionId,
     required this.topicId,
     required this.topicTitle,
+    this.originTab = 2,
+    this.backTooltip = 'Back to Search',
   });
 
   @override
@@ -117,33 +122,16 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
     if (_launchingDrill) return;
     setState(() => _launchingDrill = true);
     try {
-      final ids = await ref
-          .read(bridgeProvider)
-          .getTopicQuestionIds(topicId: widget.topicId, limit: 8);
-      if (!mounted) return;
-      if (ids.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('No active questions for ${widget.topicTitle}'),
-          ),
-        );
-        return;
-      }
-      final launched = await launchSprintQueue(
+      final launched = await launchTopicDrill(
         context,
         ref,
-        questionIds: ids,
-        mode: 'TOPIC_DRILL',
-        originTab: 2,
+        topicId: widget.topicId,
+        topicTitle: widget.topicTitle,
+        originTab: widget.originTab,
       );
       if (launched && mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
+        Navigator.of(context).popUntil((r) => r.isFirst);
       }
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
     } finally {
       if (mounted) setState(() => _launchingDrill = false);
     }
@@ -162,7 +150,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Back to Search',
+          tooltip: widget.backTooltip,
           icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),

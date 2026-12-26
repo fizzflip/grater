@@ -223,10 +223,38 @@ final sprintSessionModeProvider =
       () => StringSettingNotifier('DAILY_SPRINT'),
     );
 
-/// Active unfinalized `mock_sessions` ID once a sprint has recorded >= 1 attempt.
-final activeSprintSessionIdProvider =
-    NotifierProvider<StringSettingNotifier, String?>(
-      () => StringSettingNotifier(null),
+/// Live unfinalized sprint session metadata shared across `SprintRunnerScreen`,
+/// `AppShell` (`PopScope` / `onExitRequested`), and `sprint_launcher.dart`.
+class ActiveSprintSession {
+  final String sessionId;
+  final int savedCount;
+  final int totalCount;
+
+  const ActiveSprintSession({
+    required this.sessionId,
+    required this.savedCount,
+    required this.totalCount,
+  });
+
+  ActiveSprintSession copyWith({int? savedCount, int? totalCount}) =>
+      ActiveSprintSession(
+        sessionId: sessionId,
+        savedCount: savedCount ?? this.savedCount,
+        totalCount: totalCount ?? this.totalCount,
+      );
+}
+
+class ActiveSprintSessionNotifier extends Notifier<ActiveSprintSession?> {
+  @override
+  ActiveSprintSession? build() => null;
+
+  void set(ActiveSprintSession? value) => state = value;
+}
+
+/// Active unfinalized `mock_sessions` state once a sprint has >= 1 saved attempt.
+final activeSprintSessionProvider =
+    NotifierProvider<ActiveSprintSessionNotifier, ActiveSprintSession?>(
+      ActiveSprintSessionNotifier.new,
     );
 
 /// Question IDs for the active sprint (populated by Today / Search / Analytics).
@@ -259,12 +287,24 @@ final userPrefsProvider = FutureProvider<Map<String, String>>((ref) async {
   return {for (final row in rows) row.key: row.valJson};
 });
 
-final mistakesProvider =
+/// All mistakes in the active diagnostics window, unaffected by the chip filter.
+final allMistakesProvider =
     FutureProvider.autoDispose<List<rust_api.MistakeRowDto>>((ref) async {
       final bridge = ref.watch(bridgeProvider);
       final window = ref.watch(diagnosticsWindowProvider);
+      return bridge.getMistakes(windowDays: window, errorTag: null, limit: 200);
+    });
+
+/// Filtered mistakes derived synchronously from [allMistakesProvider] so chip
+/// switches incur zero extra SQLite queries and never corrupt Progress counts.
+final mistakesProvider =
+    Provider.autoDispose<AsyncValue<List<rust_api.MistakeRowDto>>>((ref) {
+      final all = ref.watch(allMistakesProvider);
       final tag = ref.watch(mistakeTagFilterProvider);
-      return bridge.getMistakes(windowDays: window, errorTag: tag, limit: 100);
+      return all.whenData(
+        (rows) =>
+            tag == null ? rows : rows.where((m) => m.errorTag == tag).toList(),
+      );
     });
 
 final sprintHistoryProvider =

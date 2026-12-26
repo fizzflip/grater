@@ -5,6 +5,7 @@ import 'package:grater/bridge/api.dart' as rust_api;
 import 'package:grater/core/app_constants.dart';
 import 'package:grater/features/mistakes_history_screen.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
+import 'package:grater/features/search/question_viewer_screen.dart';
 import 'package:grater/features/settings/settings_screen.dart';
 import 'package:grater/features/sprint/answer_review_screen.dart';
 import 'package:grater/features/sprint/sprint_runner_screen.dart';
@@ -585,6 +586,7 @@ void main() {
       nextDueMs: 0,
       correctAnswerDisplay: 'Option C',
     );
+    int? tappedIndex;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -611,6 +613,7 @@ void main() {
               targetRetention: 0.96,
               onClose: () {},
               onViewProgress: () {},
+              onReviewIndex: (i) => tappedIndex = i,
               cs: Theme.of(ctx).colorScheme,
               tt: Theme.of(ctx).textTheme,
             ),
@@ -622,60 +625,116 @@ void main() {
     expect(find.text('0.33 / 3 marks'), findsOneWidget);
     expect(find.textContaining('96% FSRS target retention'), findsOneWidget);
     expect(find.text('Reset: 0.5d'), findsOneWidget);
+    await tester.tap(find.text('Cache'));
+    await tester.pumpAndSettle();
+    expect(tappedIndex, 1);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('MistakesHistoryScreen pops on Practice tap', (tester) async {
-    final bridge = FakeGraterBridge(
-      mistakes: [
-        const rust_api.MistakeRowDto(
-          attemptId: 'a1',
-          itemId: 'Q1',
-          topicId: 'coa.cache_mem',
-          topicTitle: 'Cache',
-          sourceLabel: 'Q1',
-          qType: 'MCQ',
-          scoreDelta: -0.67,
-          confidence: 'SURE',
-          errorTag: 'CONCEPT_GAP',
-          elapsedMs: 1000,
-          attemptedAtMs: 1766100000000,
-          falseMastery: true,
-        ),
-      ],
-    );
-    final container = ProviderContainer(
-      overrides: [bridgeProvider.overrideWithValue(bridge)],
-    );
-    addTearDown(container.dispose);
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          home: Builder(
-            builder: (ctx) => Scaffold(
-              body: ElevatedButton(
-                onPressed: () => Navigator.of(ctx).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const MistakesHistoryScreen(),
+  testWidgets(
+    'MistakesHistoryScreen dedupes Re-drill, preserves chip counts, and previews single row',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        questions: {
+          'Q1': const rust_api.QuestionDetailDto(
+            id: 'Q1',
+            topicId: 'coa.cache_mem',
+            qType: 'MCQ',
+            marks: 2,
+            negMarks: -0.67,
+            expectedSecs: 120,
+            sourceLabel: 'GATE Q1',
+            year: 2026,
+            answerSource: 'OFFICIAL',
+            gradeable: true,
+            deprecated2027: false,
+            promptAst:
+                '[{"t":"paragraph","inlines":[{"t":"text","v":"Mistake Q1"}]}]',
+            solutionAst: '[]',
+          ),
+        },
+        mistakes: [
+          const rust_api.MistakeRowDto(
+            attemptId: 'a1',
+            itemId: 'Q1',
+            topicId: 'coa.cache_mem',
+            topicTitle: 'Cache',
+            sourceLabel: 'Q1',
+            qType: 'MCQ',
+            scoreDelta: -0.67,
+            confidence: 'SURE',
+            errorTag: 'CONCEPT_GAP',
+            elapsedMs: 1000,
+            attemptedAtMs: 1766100000000,
+            falseMastery: true,
+          ),
+          const rust_api.MistakeRowDto(
+            attemptId: 'a2',
+            itemId: 'Q1',
+            topicId: 'coa.cache_mem',
+            topicTitle: 'Cache',
+            sourceLabel: 'Q1',
+            qType: 'MCQ',
+            scoreDelta: -0.67,
+            confidence: 'GUESS',
+            errorTag: 'MISREAD',
+            elapsedMs: 1000,
+            attemptedAtMs: 1766100005000,
+            falseMastery: false,
+          ),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MistakesHistoryScreen(),
+                    ),
                   ),
+                  child: const Text('Open Mistakes'),
                 ),
-                child: const Text('Open Mistakes'),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Open Mistakes'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MistakesHistoryScreen), findsOneWidget);
-    await tester.tap(find.text('Practice'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MistakesHistoryScreen), findsNothing);
-    expect(container.read(tabIndexProvider), 1);
-    expect(container.read(sprintQueueProvider), ['Q1']);
-  });
+      );
+      await tester.tap(find.text('Open Mistakes'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MistakesHistoryScreen), findsOneWidget);
+
+      // Filter chips retain truthful window counts even when filtered.
+      await tester.tap(find.text('Concept (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('All (2)'), findsOneWidget);
+      expect(find.text('Misread (1)'), findsOneWidget);
+
+      // Single row tap opens read-only QuestionViewerScreen (not Sprint).
+      await tester.tap(find.text('Q1'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QuestionViewerScreen), findsOneWidget);
+      expect(find.text('Mistake Q1'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to Mistakes'));
+      await tester.pumpAndSettle();
+
+      // Clear filter and tap Practice -> dedupes repeated Q1 into ['Q1'].
+      await tester.tap(find.text('All (2)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Practice'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MistakesHistoryScreen), findsNothing);
+      expect(container.read(tabIndexProvider), 1);
+      expect(container.read(sprintQueueProvider), ['Q1']);
+    },
+  );
 
   testWidgets('FocusSubjectsScreen shows error and Retry on load failure', (
     tester,

@@ -493,6 +493,7 @@ pub async fn init_engine(
             std::path::Path::new(&content_db_path),
             device_id,
         )?;
+        finalize_orphaned_sessions(&mut storage, now_ms())?;
 
         // Strict date validation: only an exactly empty string means "use saved pref".
         let provided = exam_date_iso.as_str();
@@ -863,6 +864,48 @@ pub async fn start_sprint_session(mode: String) -> Result<String> {
     .await
 }
 
+fn aggregate_session_scores(conn: &rusqlite::Connection, session_id: &str) -> Result<(f64, f64)> {
+    let (total_score, neg_bleed): (f64, f64) = conn.query_row(
+        "SELECT
+            COALESCE(SUM(score_delta), 0.0),
+            COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0)
+         FROM attempts
+         WHERE session_id = ?1",
+        params![session_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((total_score, neg_bleed))
+}
+
+/// Closes unfinished sessions that recorded at least one attempt before a prior
+/// process exit (e.g. Android task swipe, force-stop, or desktop kill).
+/// Empty 0-attempt stubs are left unfinalized so Sprint History stays clean.
+fn finalize_orphaned_sessions(storage: &mut StorageEngine, ts_ms: i64) -> Result<()> {
+    let orphans: Vec<String> = {
+        let mut stmt = storage.conn.prepare(
+            "SELECT s.session_id
+             FROM mock_sessions s
+             WHERE s.finished_at_ms IS NULL
+               AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.session_id)
+             ORDER BY s.started_at_ms ASC",
+        )?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for session_id in orphans {
+        let (total_score, neg_bleed) = aggregate_session_scores(&storage.conn, &session_id)?;
+        storage.record_event(
+            ts_ms,
+            &SyncEventPayload::SessionFinished {
+                session_id,
+                total_score,
+                neg_bleed,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Finalizes a sprint session by aggregating its recorded attempts from SQLite.
 pub async fn finish_sprint_session(session_id: String) -> Result<()> {
     let ts_ms = now_ms();
@@ -879,15 +922,7 @@ pub async fn finish_sprint_session(session_id: String) -> Result<()> {
         if exists.is_none() {
             bail!("session not found: {session_id}");
         }
-        let (total_score, neg_bleed): (f64, f64) = rt.storage.conn.query_row(
-            "SELECT
-                COALESCE(SUM(score_delta), 0.0),
-                COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0)
-             FROM attempts
-             WHERE session_id = ?1",
-            params![session_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (total_score, neg_bleed) = aggregate_session_scores(&rt.storage.conn, &session_id)?;
         rt.storage.record_event(
             ts_ms,
             &SyncEventPayload::SessionFinished {
@@ -916,6 +951,7 @@ pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> 
              LEFT JOIN attempts a ON a.session_id = s.session_id
              WHERE s.finished_at_ms IS NOT NULL
              GROUP BY s.session_id
+             HAVING COUNT(a.attempt_id) > 0
              ORDER BY s.started_at_ms DESC
              LIMIT ?1",
         )?;

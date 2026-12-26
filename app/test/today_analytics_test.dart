@@ -467,6 +467,9 @@ void main() {
 
     final bridge = FakeGraterBridge(
       examDate: _isoOffsetDays(45),
+      topicQuestionIds: {
+        'ga.verbal': ['Q3', 'Q2'],
+      },
       dailyPlan: const rust_api.DailyPlanDto(
         daysToExam: 45,
         targetRetention: 0.90,
@@ -524,6 +527,22 @@ void main() {
               '[{"t":"paragraph","inlines":[{"t":"text","v":"Queue Q2"}]}]',
           solutionAst: '[]',
         ),
+        'Q3': const rust_api.QuestionDetailDto(
+          id: 'Q3',
+          topicId: 'ga.verbal',
+          qType: 'MCQ',
+          marks: 1,
+          negMarks: -0.3333,
+          expectedSecs: 90,
+          sourceLabel: 'GATE Q3',
+          year: 2025,
+          answerSource: 'OFFICIAL',
+          gradeable: true,
+          deprecated2027: false,
+          promptAst:
+              '[{"t":"paragraph","inlines":[{"t":"text","v":"Queue Q3"}]}]',
+          solutionAst: '[]',
+        ),
       },
     );
     final container = ProviderContainer(
@@ -537,11 +556,66 @@ void main() {
     expect(find.text('Start Daily Sprint (2 questions)'), findsOneWidget);
     await tester.tap(find.text('Second item'));
     await tester.pumpAndSettle();
-    expect(find.text('2 / 2'), findsOneWidget);
+    // Focused topic drill starts at 1 / N with the tapped item first (never 2 / 2 midway).
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(container.read(sprintQueueProvider), ['Q2', 'Q3']);
+    expect(container.read(sprintSessionModeProvider), 'TOPIC_DRILL');
     expect(find.text('Queue Q2'), findsOneWidget);
     expect(find.text('OFFICIAL'), findsOneWidget);
     expect(find.textContaining('GATE Q2'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AnalyticsScreen Mistakes count ignores active tag filter', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge(
+      examDate: _isoOffsetDays(45),
+      mistakes: const [
+        rust_api.MistakeRowDto(
+          attemptId: 'a1',
+          itemId: 'Q1',
+          topicId: 'coa.cache_mem',
+          topicTitle: 'Cache',
+          sourceLabel: 'Q1',
+          qType: 'MCQ',
+          scoreDelta: -0.67,
+          confidence: 'SURE',
+          errorTag: 'CONCEPT_GAP',
+          elapsedMs: 1000,
+          attemptedAtMs: 1766100000000,
+          falseMastery: true,
+        ),
+        rust_api.MistakeRowDto(
+          attemptId: 'a2',
+          itemId: 'Q2',
+          topicId: 'os.mem',
+          topicTitle: 'OS',
+          sourceLabel: 'Q2',
+          qType: 'MCQ',
+          scoreDelta: -0.33,
+          confidence: 'GUESS',
+          errorTag: 'MISREAD',
+          elapsedMs: 1000,
+          attemptedAtMs: 1766100000000,
+          falseMastery: false,
+        ),
+      ],
+    );
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    container.read(mistakeTagFilterProvider.notifier).set('MSQ_PARTIAL');
+    container.read(tabIndexProvider.notifier).set(3);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const GraterApp()),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('2 missed questions · 0 completed sprints'),
+      findsOneWidget,
+    );
   });
 
   testWidgets(
