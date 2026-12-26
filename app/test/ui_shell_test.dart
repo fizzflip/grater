@@ -153,10 +153,15 @@ void main() {
       isNotNull,
     );
 
-    // Resize below 900px (NavigationRail -> NavigationBar): state must survive.
+    // Active Sprint hides NavigationRail on desktop and NavigationBar on phone.
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+
+    // Resize below 900px: nav chrome stays hidden and Sprint state survives.
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('Resize Q2'), findsOneWidget);
     expect(
@@ -166,10 +171,11 @@ void main() {
       isNotNull,
     );
 
-    // Resize back above 900px: state still intact.
+    // Resize back above 900px: state still intact and nav chrome stays hidden.
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('Resize Q2'), findsOneWidget);
     expect(tester.takeException(), isNull);

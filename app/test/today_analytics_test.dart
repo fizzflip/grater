@@ -228,7 +228,18 @@ void main() {
         -200,
       );
 
-      // Pinned 7d/14d/30d selector stays mounted while reloading diagnostics.
+      // Day selector lives in the scrollable body and stays mounted on reload.
+      await tester.scrollUntilVisible(
+        find.byType(GraterSegmentedControl<int>),
+        -200,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(GraterSegmentedControl<int>),
+        ),
+        findsOneWidget,
+      );
       final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
       bridge.onGetDiagnostics = (_) => reloadGate.future;
       await tester.tap(find.text('30d'));
@@ -242,10 +253,12 @@ void main() {
 
       // Scroll down to verify ROI marks unit and bleed row drill launch.
       final roiSubtitle = find.text('Weight: 5.5m · Mastery: 0%');
-      await tester.scrollUntilVisible(roiSubtitle, 200);
+      await tester.ensureVisible(roiSubtitle);
+      await tester.pumpAndSettle();
       expect(roiSubtitle, findsOneWidget);
       final bleedTile = find.text('coa.cache_mem');
-      await tester.scrollUntilVisible(bleedTile, -200);
+      await tester.ensureVisible(bleedTile);
+      await tester.pumpAndSettle();
       await tester.tap(bleedTile);
       await tester.pumpAndSettle();
       expect(find.text('Drill Q1'), findsOneWidget);
@@ -337,13 +350,9 @@ void main() {
     await tester.tap(find.text('Start Daily Sprint (1 question)'));
     await tester.pumpAndSettle();
     expect(find.text('Cache & Memory Hierarchy · MCQ · 2m'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
 
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('Progress'),
-      ),
-    );
+    container.read(tabIndexProvider.notifier).set(3);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Cache & Memory Hierarchy'), 200);
     expect(find.text('Cache & Memory Hierarchy'), findsOneWidget);
@@ -438,13 +447,9 @@ void main() {
       await tester.tap(find.text('Start Daily Sprint (1 question)'));
       await tester.pumpAndSettle();
       expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
 
-      await tester.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Progress'),
-        ),
-      );
+      container.read(tabIndexProvider.notifier).set(3);
       await tester.pumpAndSettle();
       expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
       final bleedTile = find.text(longTitle);

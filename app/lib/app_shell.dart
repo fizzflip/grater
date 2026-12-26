@@ -99,6 +99,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final queue = ref.watch(sprintQueueProvider);
     final startIdx = ref.watch(sprintStartIndexProvider);
     final active = ref.watch(activeSprintSessionProvider);
+    final hideNavChrome = tab == 1 && queue.isNotEmpty;
     final pages = <Widget>[
       const TodayScreen(),
       SprintRunnerScreen(
@@ -118,7 +119,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         _handleBackPop(tab, active);
       },
       child: Scaffold(
-        body: isWide
+        body: isWide && !hideNavChrome
             ? Row(
                 children: [
                   NavigationRail(
@@ -141,7 +142,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ],
               )
             : stack,
-        bottomNavigationBar: isWide
+        bottomNavigationBar: (isWide || hideNavChrome)
             ? null
             : NavigationBar(
                 selectedIndex: tab,
