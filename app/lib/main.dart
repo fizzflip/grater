@@ -178,26 +178,35 @@ class BootstrapLoadingScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final wide =
+        MediaQuery.sizeOf(context).width >= GraterTokens.wideBreakpoint;
     return Scaffold(
       body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'grater',
-              style: tt.displayMedium?.copyWith(color: cs.primary),
-            ),
-            const SizedBox(height: GraterTokens.xl),
-            const SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(strokeWidth: 2.5),
-            ),
-            const SizedBox(height: GraterTokens.lg),
-            Text('Loading grater', style: tt.titleSmall),
-            const SizedBox(height: GraterTokens.xs),
-            Text('Preparing offline question bank…', style: tt.bodySmall),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(GraterTokens.pageMargin),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'grater',
+                style: (wide ? tt.displayLarge : tt.displayMedium)?.copyWith(
+                  color: cs.onSurface,
+                ),
+              ),
+              const SizedBox(height: GraterTokens.lg),
+              SizedBox(
+                width: 240,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(9999),
+                  child: LinearProgressIndicator(
+                    minHeight: 6,
+                    backgroundColor: cs.surfaceContainerHighest,
+                    color: cs.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -230,53 +239,108 @@ class StartupErrorScreen extends StatelessWidget {
       darkTheme: graterTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: Scaffold(
-        appBar: AppBar(title: const Text('Startup Error')),
-        body: ResponsiveColumn(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: GraterTokens.xl),
-              PhosphorIcon(
-                PhosphorIconsFill.warningCircle,
-                size: 40,
-                color: cs.error,
-              ),
-              const SizedBox(height: GraterTokens.lg),
-              Text(
-                'Could not open local study store',
-                style: tt.headlineMedium,
-              ),
-              const SizedBox(height: GraterTokens.sm),
-              Text(
-                'The offline SQLite database or GATE CS question corpus failed to '
-                'initialize on this device. Your existing revision history has not '
-                'been modified.',
-                style: tt.bodyMedium,
-              ),
-              const SizedBox(height: GraterTokens.lg),
-              GraterCard(
-                surfaceColor: cs.surfaceContainerHighest,
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(GraterTokens.pageMargin),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 448),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Diagnostic log', style: tt.titleSmall),
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: cs.errorContainer,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: PhosphorIcon(
+                        PhosphorIconsFill.warningCircle,
+                        size: 24,
+                        color: cs.error,
+                      ),
+                    ),
+                    const SizedBox(height: GraterTokens.lg),
+                    Text(
+                      'Startup Error',
+                      style: tt.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: GraterTokens.xs),
+                    Text(
+                      'Could not open local study store',
+                      style: tt.headlineLarge,
+                    ),
                     const SizedBox(height: GraterTokens.sm),
-                    SelectableText(
-                      'ERR_CORPUS_INIT\n$error\n'
-                      'store: $storeLine\n'
-                      'corpus: $corpusLine',
-                      style: GraterTokens.captionMono,
+                    Text(
+                      'The offline SQLite database or GATE CS question corpus failed to '
+                      'initialize on this device. Your existing revision history has not '
+                      'been modified.',
+                      style: tt.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: GraterTokens.lg),
+                    GraterCard(
+                      surfaceColor: cs.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(
+                        GraterTokens.radiusMd,
+                      ),
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GraterTokens.md,
+                              vertical: GraterTokens.sm,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Diagnostic log', style: tt.titleSmall),
+                                Text(
+                                  'ERR_CORPUS_INIT',
+                                  style: GraterTokens.captionMono.copyWith(
+                                    color: cs.error,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          Padding(
+                            padding: const EdgeInsets.all(GraterTokens.md),
+                            child: SelectableText(
+                              '$error\nstore: $storeLine\ncorpus: $corpusLine',
+                              style: GraterTokens.captionMono.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: GraterTokens.lg),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: onRetry,
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.arrowClockwise,
+                          size: 18,
+                        ),
+                        label: const Text('Retry initialization'),
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: GraterTokens.lg),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: PhosphorIcon(PhosphorIconsFill.arrowClockwise, size: 18),
-                label: const Text('Retry initialization'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -318,10 +382,18 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   static const _destinations = [
-    (PhosphorIconsFill.calendarBlank, 'Today'),
-    (PhosphorIconsFill.listChecks, 'Sprint'),
-    (PhosphorIconsFill.magnifyingGlass, 'Search'),
-    (PhosphorIconsFill.chartBar, 'Progress'),
+    (
+      PhosphorIconsRegular.calendarCheck,
+      PhosphorIconsFill.calendarCheck,
+      'Today',
+    ),
+    (PhosphorIconsRegular.lightning, PhosphorIconsFill.lightning, 'Sprint'),
+    (
+      PhosphorIconsRegular.magnifyingGlass,
+      PhosphorIconsFill.magnifyingGlass,
+      'Search',
+    ),
+    (PhosphorIconsRegular.chartBar, PhosphorIconsFill.chartBar, 'Progress'),
   ];
 
   // Preserves tab state (stopwatch, selected answers, sprint index, scroll)
@@ -356,11 +428,12 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onDestinationSelected: (i) =>
                       ref.read(tabIndexProvider.notifier).set(i),
                   labelType: NavigationRailLabelType.all,
-                  minWidth: 96,
+                  minWidth: 80,
                   destinations: [
-                    for (final (icon, label) in _destinations)
+                    for (final (icon, selectedIcon, label) in _destinations)
                       NavigationRailDestination(
-                        icon: PhosphorIcon(icon, size: 22),
+                        icon: PhosphorIcon(icon, size: 20),
+                        selectedIcon: PhosphorIcon(selectedIcon, size: 20),
                         label: Text(label),
                       ),
                   ],
@@ -377,9 +450,10 @@ class _AppShellState extends ConsumerState<AppShell> {
               onDestinationSelected: (i) =>
                   ref.read(tabIndexProvider.notifier).set(i),
               destinations: [
-                for (final (icon, label) in _destinations)
+                for (final (icon, selectedIcon, label) in _destinations)
                   NavigationDestination(
-                    icon: PhosphorIcon(icon, size: 22),
+                    icon: PhosphorIcon(icon, size: 20),
+                    selectedIcon: PhosphorIcon(selectedIcon, size: 20),
                     label: label,
                   ),
               ],

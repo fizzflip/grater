@@ -16,6 +16,7 @@ abstract interface class GraterBridge {
   Future<rust_api.QuestionDetailDto> getQuestionDetail({
     required String questionId,
   });
+  Future<String?> getQuestionAnswer({required String questionId});
   Future<(String, Uint8List)> getAssetBytes({required String assetId});
   Future<rust_api.AttemptVerdictDto> submitAttempt({
     String? sessionId,
@@ -74,6 +75,10 @@ class RustGraterBridge implements GraterBridge {
   Future<rust_api.QuestionDetailDto> getQuestionDetail({
     required String questionId,
   }) => rust_api.getQuestionDetail(questionId: questionId);
+
+  @override
+  Future<String?> getQuestionAnswer({required String questionId}) =>
+      rust_api.getQuestionAnswer(questionId: questionId);
 
   @override
   Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
@@ -216,6 +221,12 @@ final sprintOriginTabProvider = NotifierProvider<IntSettingNotifier, int>(
 final sprintSessionModeProvider =
     NotifierProvider<StringSettingNotifier, String?>(
       () => StringSettingNotifier('DAILY_SPRINT'),
+    );
+
+/// Active unfinalized `mock_sessions` ID once a sprint has recorded >= 1 attempt.
+final activeSprintSessionIdProvider =
+    NotifierProvider<StringSettingNotifier, String?>(
+      () => StringSettingNotifier(null),
     );
 
 /// Question IDs for the active sprint (populated by Today / Search / Analytics).

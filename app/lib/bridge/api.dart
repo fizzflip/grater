@@ -8,7 +8,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `days_from_civil`, `days_in_month`, `extract_snippet`, `is_leap_year`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `parse_session_mode`, `read_exam_date_pref`, `runtime_arc`, `sanitize_fts5_query`, `with_runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Opens user_state.db, attaches read-only content.db and loads the exam date.
 /// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
@@ -37,6 +37,12 @@ Future<DailyPlanDto> getDailyPlan({required int budgetMins}) =>
 
 Future<QuestionDetailDto> getQuestionDetail({required String questionId}) =>
     RustLib.instance.api.crateApiGetQuestionDetail(questionId: questionId);
+
+/// Returns the formatted canonical answer string for read-only reference lookup
+/// (`None` when `answer_json` is NULL). Kept separate from `QuestionDetailDto` so
+/// active Sprint questions never receive answers prior to submission.
+Future<String?> getQuestionAnswer({required String questionId}) =>
+    RustLib.instance.api.crateApiGetQuestionAnswer(questionId: questionId);
 
 Future<(String, Uint8List)> getAssetBytes({required String assetId}) =>
     RustLib.instance.api.crateApiGetAssetBytes(assetId: assetId);
@@ -134,6 +140,7 @@ class AttemptVerdictDto {
   final bool falseMastery;
   final double nextIntervalDays;
   final PlatformInt64 nextDueMs;
+  final String correctAnswerDisplay;
 
   const AttemptVerdictDto({
     required this.attemptId,
@@ -144,6 +151,7 @@ class AttemptVerdictDto {
     required this.falseMastery,
     required this.nextIntervalDays,
     required this.nextDueMs,
+    required this.correctAnswerDisplay,
   });
 
   @override
@@ -155,7 +163,8 @@ class AttemptVerdictDto {
       fsrsRating.hashCode ^
       falseMastery.hashCode ^
       nextIntervalDays.hashCode ^
-      nextDueMs.hashCode;
+      nextDueMs.hashCode ^
+      correctAnswerDisplay.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -169,7 +178,8 @@ class AttemptVerdictDto {
           fsrsRating == other.fsrsRating &&
           falseMastery == other.falseMastery &&
           nextIntervalDays == other.nextIntervalDays &&
-          nextDueMs == other.nextDueMs;
+          nextDueMs == other.nextDueMs &&
+          correctAnswerDisplay == other.correctAnswerDisplay;
 }
 
 class BleedRowDto {

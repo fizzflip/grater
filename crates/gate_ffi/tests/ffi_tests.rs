@@ -2,9 +2,10 @@
 
 use gate_ffi::api::{
     export_user_data, finish_sprint_session, get_asset_bytes, get_daily_plan, get_diagnostics,
-    get_exam_date, get_mistakes, get_question_detail, get_sprint_history, get_topic_question_ids,
-    get_topic_titles, get_user_prefs, init_engine, reset_progress, search_offline, set_exam_date,
-    set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
+    get_exam_date, get_mistakes, get_question_answer, get_question_detail, get_sprint_history,
+    get_topic_question_ids, get_topic_titles, get_user_prefs, init_engine, reset_progress,
+    search_offline, set_exam_date, set_user_pref, start_sprint_session, submit_attempt,
+    tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
@@ -112,6 +113,7 @@ async fn full_corpus_ffi_roundtrip() {
     .unwrap();
     assert_eq!(verdict.fsrs_rating, 1);
     assert!(!verdict.false_mastery);
+    assert!(!verdict.correct_answer_display.is_empty());
     tag_attempt_error(verdict.attempt_id, "CONCEPT_GAP".into())
         .await
         .unwrap();
@@ -243,10 +245,19 @@ async fn error_paths_and_guardrails() {
     .await
     .unwrap();
 
-    // Legacy NULL marks decodes cleanly as None.
+    // Legacy NULL marks decodes cleanly as None; answer lookup matches anti-leak semantics.
     let legacy = get_question_detail("q_legacy_null".into()).await.unwrap();
     assert_eq!(legacy.marks, None);
     assert!(!legacy.gradeable);
+    assert_eq!(
+        get_question_answer("q_mcq".into()).await.unwrap(),
+        Some("Option B".into())
+    );
+    assert_eq!(
+        get_question_answer("q_legacy_null".into()).await.unwrap(),
+        None
+    );
+    assert!(get_question_answer("NO-SUCH".into()).await.is_err());
 
     assert!(get_question_detail("NO-SUCH".into()).await.is_err());
     assert!(get_asset_bytes("NO-SUCH".into()).await.is_err());
@@ -302,6 +313,20 @@ async fn error_paths_and_guardrails() {
         .await
         .is_err()
     );
+
+    // Verify post-submit verdict exposes canonical answer display (never leaked on QuestionDetailDto).
+    let graded = submit_attempt(
+        None,
+        "q_mcq".into(),
+        r#"{"mode":"mcq","idx":0}"#.into(),
+        "SURE".into(),
+        5000,
+    )
+    .await
+    .unwrap();
+    assert!(!graded.is_correct);
+    assert!(graded.false_mastery);
+    assert_eq!(graded.correct_answer_display, "Option B");
 
     // Invalid tag and nonexistent attempt_id must both fail without writing dangling events.
     assert!(

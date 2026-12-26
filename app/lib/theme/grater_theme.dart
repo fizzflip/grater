@@ -27,11 +27,17 @@ abstract final class GraterTokens {
   static const wideBreakpoint = 900.0;
 
   static Color success(bool dark) => Color(dark ? 0xFF86D996 : 0xFF146C2E);
+  static Color onSuccess(bool dark) => Color(dark ? 0xFF003915 : 0xFFFFFFFF);
   static Color successContainer(bool dark) =>
       Color(dark ? 0xFF145225 : 0xFFD3F2D9);
+  static Color onSuccessContainer(bool dark) =>
+      Color(dark ? 0xFFD3F2D9 : 0xFF0B3D1A);
   static Color warning(bool dark) => Color(dark ? 0xFFF5C056 : 0xFF7A4F01);
+  static Color onWarning(bool dark) => Color(dark ? 0xFF3D2600 : 0xFFFFFFFF);
   static Color warningContainer(bool dark) =>
       Color(dark ? 0xFF5C3C00 : 0xFFFFE8B8);
+  static Color onWarningContainer(bool dark) =>
+      Color(dark ? 0xFFFFE8B8 : 0xFF3D2600);
 
   static const fontDisplay = 'Manrope';
   static const fontMono = 'Geist Mono';
@@ -100,6 +106,7 @@ ThemeData graterTheme(Brightness brightness) {
       foregroundColor: scheme.onSurface,
       surfaceTintColor: Colors.transparent,
       centerTitle: false,
+      shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       titleTextStyle: TextStyle(
         fontFamily: GraterTokens.fontDisplay,
         fontSize: 20,
@@ -159,9 +166,7 @@ ThemeData graterTheme(Brightness brightness) {
           horizontal: GraterTokens.xl,
           vertical: GraterTokens.md,
         ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(GraterTokens.radius),
-        ),
+        shape: const StadiumBorder(),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -169,9 +174,11 @@ ThemeData graterTheme(Brightness brightness) {
         foregroundColor: scheme.primary,
         side: BorderSide(color: scheme.outline),
         textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(GraterTokens.radius),
+        padding: const EdgeInsets.symmetric(
+          horizontal: GraterTokens.lg,
+          vertical: GraterTokens.md,
         ),
+        shape: const StadiumBorder(),
       ),
     ),
     chipTheme: ChipThemeData(

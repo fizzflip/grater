@@ -237,6 +237,67 @@ pub enum AnswerSpec {
     Nat { ranges: Vec<(f64, f64)> },
 }
 
+impl AnswerSpec {
+    /// Human-readable canonical answer string for post-submit review.
+    #[must_use]
+    pub fn format_display(&self) -> String {
+        fn letter(idx: u8) -> String {
+            match idx {
+                0 => "A".into(),
+                1 => "B".into(),
+                2 => "C".into(),
+                3 => "D".into(),
+                other => other.to_string(),
+            }
+        }
+        fn format_num(v: f64) -> String {
+            let v = if v == 0.0 { 0.0 } else { v };
+            if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+                format!("{:.0}", v.round())
+            } else {
+                format!("{v}")
+            }
+        }
+        match self {
+            Self::Mcq { alternatives } => {
+                let parts: Vec<String> = alternatives.iter().map(|&i| letter(i)).collect();
+                format!("Option {}", parts.join(" or "))
+            }
+            Self::Msq { alternatives } => {
+                let mut groups = Vec::with_capacity(alternatives.len());
+                let mut single_bit = false;
+                for &mask in alternatives {
+                    let letters: Vec<&str> = ["A", "B", "C", "D"]
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| ((mask >> i) & 1) == 1)
+                        .map(|(_, s)| s)
+                        .collect();
+                    if alternatives.len() == 1 && letters.len() == 1 {
+                        single_bit = true;
+                    }
+                    groups.push(letters.join(", "));
+                }
+                let prefix = if single_bit { "Option" } else { "Options" };
+                format!("{prefix} {}", groups.join(" or "))
+            }
+            Self::Nat { ranges } => {
+                let parts: Vec<String> = ranges
+                    .iter()
+                    .map(|&(lo, hi)| {
+                        if (lo - hi).abs() < 1e-9 {
+                            format_num(lo)
+                        } else {
+                            format!("{} to {}", format_num(lo), format_num(hi))
+                        }
+                    })
+                    .collect();
+                parts.join(" or ")
+            }
+        }
+    }
+}
+
 /// Returns true for marks-to-all keys, which must be dropped from the graded bank.
 #[must_use]
 pub fn is_mta(raw: &str) -> bool {
@@ -869,5 +930,72 @@ mod tests {
         );
         assert_eq!(DetoxPrescription::CalcSprint.target_q_type(), "NAT");
         assert_eq!(DetoxPrescription::SpeedLadder.target_q_type(), "MCQ");
+    }
+
+    #[test]
+    fn answer_spec_format_display_covers_all_variants() {
+        assert_eq!(
+            AnswerSpec::Mcq {
+                alternatives: vec![1]
+            }
+            .format_display(),
+            "Option B"
+        );
+        assert_eq!(
+            AnswerSpec::Mcq {
+                alternatives: vec![2, 3]
+            }
+            .format_display(),
+            "Option C or D"
+        );
+        assert_eq!(
+            AnswerSpec::Msq {
+                alternatives: vec![1]
+            }
+            .format_display(),
+            "Option A"
+        );
+        assert_eq!(
+            AnswerSpec::Msq {
+                alternatives: vec![5]
+            }
+            .format_display(),
+            "Options A, C"
+        );
+        assert_eq!(
+            AnswerSpec::Msq {
+                alternatives: vec![12, 13]
+            }
+            .format_display(),
+            "Options C, D or A, C, D"
+        );
+        assert_eq!(
+            AnswerSpec::Nat {
+                ranges: vec![(10.0, 10.0)]
+            }
+            .format_display(),
+            "10"
+        );
+        assert_eq!(
+            AnswerSpec::Nat {
+                ranges: vec![(-0.0, -0.0)]
+            }
+            .format_display(),
+            "0"
+        );
+        assert_eq!(
+            AnswerSpec::Nat {
+                ranges: vec![(10.0, 10.5)]
+            }
+            .format_display(),
+            "10 to 10.5"
+        );
+        assert_eq!(
+            AnswerSpec::Nat {
+                ranges: vec![(13.3, 13.3), (13.5, 13.5)]
+            }
+            .format_display(),
+            "13.3 or 13.5"
+        );
     }
 }

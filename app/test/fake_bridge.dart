@@ -20,6 +20,7 @@ class FakeGraterBridge implements GraterBridge {
   rust_api.DailyPlanDto dailyPlan;
   rust_api.DiagnosticDashboardDto dashboard;
   Map<String, rust_api.QuestionDetailDto> questions;
+  Map<String, String?> answers;
   Map<String, List<String>> topicQuestionIds;
   Map<String, (String, Uint8List)> assets;
   List<rust_api.MistakeRowDto> mistakes;
@@ -30,6 +31,8 @@ class FakeGraterBridge implements GraterBridge {
   List<rust_api.TopicTitleDto> topicTitles;
 
   Future<rust_api.QuestionDetailDto> Function(String questionId)? onGetDetail;
+  Future<String?> Function(String questionId)? onGetAnswer;
+  int getQuestionAnswerCalls = 0;
   Future<rust_api.AttemptVerdictDto> Function(
     String itemId,
     String responseJson,
@@ -55,6 +58,7 @@ class FakeGraterBridge implements GraterBridge {
     rust_api.DailyPlanDto? dailyPlan,
     rust_api.DiagnosticDashboardDto? dashboard,
     Map<String, rust_api.QuestionDetailDto>? questions,
+    Map<String, String?>? answers,
     Map<String, List<String>>? topicQuestionIds,
     Map<String, (String, Uint8List)>? assets,
     List<rust_api.TopicTitleDto>? topicTitles,
@@ -81,6 +85,7 @@ class FakeGraterBridge implements GraterBridge {
              detoxReason: 'No acute bleed.',
            ),
        questions = questions ?? {},
+       answers = answers ?? {},
        topicQuestionIds = topicQuestionIds ?? {},
        assets = assets ?? {},
        mistakes = mistakes ?? const [],
@@ -119,6 +124,13 @@ class FakeGraterBridge implements GraterBridge {
   }
 
   @override
+  Future<String?> getQuestionAnswer({required String questionId}) async {
+    getQuestionAnswerCalls++;
+    if (onGetAnswer != null) return onGetAnswer!(questionId);
+    return answers[questionId];
+  }
+
+  @override
   Future<(String, Uint8List)> getAssetBytes({required String assetId}) async {
     final hit = assets[assetId];
     if (hit == null) throw StateError('asset not found: $assetId');
@@ -147,6 +159,7 @@ class FakeGraterBridge implements GraterBridge {
       falseMastery: !isSkipped && confidenceStr == 'SURE',
       nextIntervalDays: 1.0,
       nextDueMs: 1766100000000,
+      correctAnswerDisplay: 'Option B',
     );
   }
 

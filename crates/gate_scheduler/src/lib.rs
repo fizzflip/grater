@@ -35,6 +35,7 @@ pub struct AttemptVerdict {
     pub false_mastery: bool,
     pub next_interval_days: f32,
     pub next_due_ms: i64,
+    pub correct_answer_display: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,6 +329,7 @@ pub fn evaluate_and_schedule(
         false_mastery,
         next_interval_days: interval_days,
         next_due_ms,
+        correct_answer_display: answer.format_display(),
     };
     Ok((verdict, payload))
 }

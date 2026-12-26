@@ -6,6 +6,8 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
 import '../../state/providers.dart';
+import '../../theme/grater_theme.dart';
+import 'question_viewer_screen.dart';
 
 /// Offline FTS5 BM25-ranked question search (4th top-level tab).
 class SearchScreen extends ConsumerStatefulWidget {
@@ -74,27 +76,46 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
-  void _openHit(String questionId) {
-    ref.read(sprintSessionModeProvider.notifier).set('TOPIC_DRILL');
-    ref.read(sprintOriginTabProvider.notifier).set(2);
-    ref.read(sprintStartIndexProvider.notifier).set(0);
-    ref.read(sprintQueueProvider.notifier).set([questionId]);
-    ref.read(tabIndexProvider.notifier).set(1);
+  void _openHit(rust_api.SearchHitDto hit) {
+    if (hit.entityType != 'QUESTION') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unsupported search result: ${hit.entityType}')),
+      );
+      return;
+    }
+    final titles = ref.read(topicTitlesProvider).value ?? const {};
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => QuestionViewerScreen(
+          questionId: hit.entityId,
+          topicId: hit.topicId,
+          topicTitle: titles[hit.topicId] ?? hit.topicId,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Search')),
+      appBar: AppBar(title: Text('Search', style: tt.headlineMedium)),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+          constraints: const BoxConstraints(maxWidth: 768),
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                padding: const EdgeInsets.fromLTRB(
+                  GraterTokens.pageMargin,
+                  GraterTokens.md,
+                  GraterTokens.pageMargin,
+                  GraterTokens.sm,
+                ),
                 child: ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _ctrl,
                   builder: (_, value, _) => TextField(
@@ -107,16 +128,39 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     },
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      hintText: 'Search topics, algorithms, keywords',
+                      filled: true,
+                      fillColor: cs.surfaceContainerLowest,
+                      hintText: 'Search topics, algorithms, keywords…',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          GraterTokens.radiusMd,
+                        ),
+                        borderSide: BorderSide(color: cs.outline),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          GraterTokens.radiusMd,
+                        ),
+                        borderSide: BorderSide(color: cs.outline),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          GraterTokens.radiusMd,
+                        ),
+                        borderSide: BorderSide(color: cs.primary, width: 1.5),
+                      ),
                       prefixIcon: PhosphorIcon(
-                        PhosphorIconsFill.magnifyingGlass,
+                        PhosphorIconsRegular.magnifyingGlass,
                         size: 20,
                       ),
                       suffixIcon: value.text.isEmpty
                           ? null
                           : IconButton(
                               tooltip: 'Clear search',
-                              icon: PhosphorIcon(PhosphorIconsFill.x, size: 18),
+                              icon: PhosphorIcon(
+                                PhosphorIconsRegular.x,
+                                size: 18,
+                              ),
                               onPressed: () {
                                 _ctrl.clear();
                                 _onQueryChanged('');
@@ -126,48 +170,98 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
               ),
-              if (_loading) const LinearProgressIndicator(),
+              if (_loading)
+                LinearProgressIndicator(
+                  minHeight: 4,
+                  backgroundColor: cs.surfaceContainerHigh,
+                  color: cs.primary,
+                ),
               Expanded(
                 child: _error != null
                     ? Center(
                         child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text('Search error: $_error'),
+                          padding: const EdgeInsets.all(GraterTokens.xl),
+                          child: Text(
+                            'Search error: $_error',
+                            style: tt.bodyMedium?.copyWith(color: cs.error),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       )
                     : _lastQuery.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'Type keywords to search all 3,406 questions offline.',
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(GraterTokens.xl),
+                          child: Text(
+                            'Type keywords to search all 3,406 questions offline.',
+                            style: tt.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       )
                     : _hits.isEmpty && !_loading
-                    ? Center(child: Text('No matches for "$_lastQuery".'))
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(GraterTokens.xl),
+                          child: Text(
+                            'No matches for "$_lastQuery".',
+                            style: tt.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      )
                     : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                        padding: const EdgeInsets.fromLTRB(
+                          GraterTokens.pageMargin,
+                          GraterTokens.xs,
+                          GraterTokens.pageMargin,
+                          GraterTokens.lg,
+                        ),
                         itemCount: _hits.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
                         itemBuilder: (ctx, i) {
                           final hit = _hits[i];
                           final topic = titles[hit.topicId] ?? hit.topicId;
-                          return ListTile(
-                            title: Text(hit.title),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '$topic · ${hit.entityId}',
-                                  style: Theme.of(ctx).textTheme.labelSmall,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  hit.snippet,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
+                          return InkWell(
+                            onTap: () => _openHit(hit),
+                            borderRadius: BorderRadius.circular(
+                              GraterTokens.radius,
                             ),
-                            onTap: () => _openHit(hit.entityId),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GraterTokens.sm,
+                                vertical: GraterTokens.md,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(hit.title, style: tt.titleSmall),
+                                  const SizedBox(height: GraterTokens.xs),
+                                  Text(
+                                    '$topic · ${hit.entityId}',
+                                    style: tt.labelSmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: GraterTokens.xs),
+                                  Text(
+                                    hit.snippet,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tt.bodyMedium?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           );
                         },
                       ),

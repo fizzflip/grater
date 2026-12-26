@@ -7,6 +7,7 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../core/app_constants.dart';
 import '../../state/providers.dart';
+import '../../state/sprint_launcher.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 
@@ -16,7 +17,8 @@ Future<void> showSettingsSheet(BuildContext context) {
   ).push<void>(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
 }
 
-/// Full Settings screen copied from the Stitch design, including Focus Subjects.
+/// Full Settings screen matching the Stitch HTML spec while preserving real
+/// corpus stats (140.5 MB / 134 MiB) and enabled Dark theme mode.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -115,10 +117,7 @@ class SettingsScreen extends ConsumerWidget {
       ref.read(hapticsEnabledProvider.notifier).set(true);
       ref.read(soundEnabledProvider.notifier).set(false);
       ref.read(mistakeTagFilterProvider.notifier).set(null);
-      ref.read(sprintQueueProvider.notifier).set(const []);
-      ref.read(sprintStartIndexProvider.notifier).set(0);
-      ref.read(sprintOriginTabProvider.notifier).set(0);
-      ref.read(sprintSessionModeProvider.notifier).set('DAILY_SPRINT');
+      clearSprintState(ref);
       ref.invalidate(mistakesProvider);
       ref.invalidate(sprintHistoryProvider);
       ref.invalidate(diagnosticsProvider);
@@ -156,7 +155,9 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final budget = ref.watch(budgetMinsProvider);
     final examAsync = ref.watch(examDateProvider);
     final examIso = examAsync.value;
@@ -173,16 +174,16 @@ class SettingsScreen extends ConsumerWidget {
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Back',
-          icon: PhosphorIcon(PhosphorIconsFill.arrowLeft, size: 20),
+          icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('Settings'),
+        title: Text('Settings', style: tt.headlineMedium),
       ),
       body: ResponsiveColumn(
         maxWidth: 720,
         child: ListView(
           children: [
-            const SizedBox(height: GraterTokens.lg),
+            const SizedBox(height: GraterTokens.sm),
             Text('Study & FSRS', style: tt.titleMedium),
             const SizedBox(height: GraterTokens.sm),
             GraterCard(
@@ -201,7 +202,7 @@ class SettingsScreen extends ConsumerWidget {
                         style: tt.bodySmall,
                       ),
                       trailing: PhosphorIcon(
-                        PhosphorIconsFill.caretRight,
+                        PhosphorIconsRegular.caretRight,
                         size: 18,
                       ),
                       onTap: () => _pickExamDate(context, ref, examIso),
@@ -209,25 +210,36 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   Padding(
-                    padding: const EdgeInsets.only(bottom: GraterTokens.sm),
-                    child: Text(
-                      'Daily time budget · ~${(budget / 5).round()} questions/day',
-                      style: tt.titleSmall,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: GraterTokens.sm,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: GraterTokens.sm,
+                        runSpacing: GraterTokens.xs,
+                        children: [
+                          Text('Daily time budget', style: tt.titleSmall),
+                          Text(
+                            '~${(budget / 5).round()} questions/day',
+                            style: GraterTokens.captionMono.copyWith(
+                              color: cs.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  Wrap(
-                    spacing: GraterTokens.sm,
-                    children: [
-                      for (final m in kBudgetOptions)
-                        ChoiceChip(
-                          label: Text('${m}m'),
-                          selected: budget == m,
-                          onSelected: (_) {
-                            ref.read(budgetMinsProvider.notifier).set(m);
-                            _savePref(context, ref, 'budget_mins', m);
-                          },
-                        ),
-                    ],
+                  GraterSegmentedControl<int>(
+                    semanticLabel: 'Daily time budget',
+                    segments: [for (final m in kBudgetOptions) (m, '${m}m')],
+                    selected: budget,
+                    onChanged: (m) {
+                      ref.read(budgetMinsProvider.notifier).set(m);
+                      _savePref(context, ref, 'budget_mins', m);
+                    },
                   ),
                   const Divider(height: GraterTokens.xl),
                   Material(
@@ -242,7 +254,7 @@ class SettingsScreen extends ConsumerWidget {
                         style: tt.bodySmall,
                       ),
                       trailing: PhosphorIcon(
-                        PhosphorIconsFill.caretRight,
+                        PhosphorIconsRegular.caretRight,
                         size: 18,
                       ),
                       onTap: () => Navigator.of(context).push<void>(
@@ -319,28 +331,18 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   Text('Theme', style: tt.titleSmall),
                   const SizedBox(height: GraterTokens.sm),
-                  Wrap(
-                    spacing: GraterTokens.sm,
-                    children: [
-                      for (final entry in const [
-                        (ThemeMode.system, 'System'),
-                        (ThemeMode.light, 'Light'),
-                        (ThemeMode.dark, 'Dark'),
-                      ])
-                        ChoiceChip(
-                          label: Text(entry.$2),
-                          selected: themeMode == entry.$1,
-                          onSelected: (_) {
-                            ref.read(themeModeProvider.notifier).set(entry.$1);
-                            _savePref(
-                              context,
-                              ref,
-                              'theme_mode',
-                              entry.$1.name,
-                            );
-                          },
-                        ),
+                  GraterSegmentedControl<ThemeMode>(
+                    semanticLabel: 'Theme mode',
+                    segments: const [
+                      (ThemeMode.system, 'System'),
+                      (ThemeMode.light, 'Light'),
+                      (ThemeMode.dark, 'Dark'),
                     ],
+                    selected: themeMode,
+                    onChanged: (mode) {
+                      ref.read(themeModeProvider.notifier).set(mode);
+                      _savePref(context, ref, 'theme_mode', mode.name);
+                    },
                   ),
                 ],
               ),
@@ -364,42 +366,80 @@ class SettingsScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: GraterTokens.xs),
                             Text(
-                              '1991–2026 · 3,406 questions · 135 MB',
+                              '1991–2026 · 3,406 questions · 140.5 MB (134 MiB)',
                               style: tt.bodySmall,
                             ),
                           ],
                         ),
                       ),
-                      const StatusBadge(label: 'READY'),
+                      StatusBadge(
+                        label: 'READY',
+                        background: GraterTokens.successContainer(dark),
+                        foreground: GraterTokens.onSuccessContainer(dark),
+                      ),
                     ],
                   ),
                   const Divider(height: GraterTokens.lg),
-                  Text('Study backup', style: tt.titleSmall),
-                  const SizedBox(height: GraterTokens.xs),
-                  Text(
-                    'Save FSRS intervals & error tags locally',
-                    style: tt.bodySmall,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Study backup', style: tt.titleSmall),
+                            const SizedBox(height: GraterTokens.xs),
+                            Text(
+                              'Save FSRS intervals & error tags locally',
+                              style: tt.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: GraterTokens.md),
+                      OutlinedButton.icon(
+                        onPressed: () => _export(context, ref),
+                        icon: PhosphorIcon(
+                          PhosphorIconsRegular.downloadSimple,
+                          size: 18,
+                        ),
+                        label: const Text('Export JSON'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: GraterTokens.md),
-                  OutlinedButton.icon(
-                    onPressed: () => _export(context, ref),
-                    icon: PhosphorIcon(
-                      PhosphorIconsFill.downloadSimple,
-                      size: 18,
+                ],
+              ),
+            ),
+            const SizedBox(height: GraterTokens.lg),
+            // Isolated destructive reset section
+            GraterCard(
+              surfaceColor: cs.errorContainer.withValues(alpha: 0.4),
+              border: Border.all(color: cs.error.withValues(alpha: 0.3)),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Reset local history',
+                          style: tt.titleSmall?.copyWith(color: cs.error),
+                        ),
+                        const SizedBox(height: GraterTokens.xs),
+                        Text(
+                          'Clears FSRS history & tags; keeps the offline corpus intact.',
+                          style: tt.bodySmall,
+                        ),
+                      ],
                     ),
-                    label: const Text('Export JSON'),
                   ),
-                  const Divider(height: GraterTokens.lg),
-                  Text('Reset local history', style: tt.titleSmall),
-                  const SizedBox(height: GraterTokens.xs),
-                  Text(
-                    'Keeps the offline question corpus intact',
-                    style: tt.bodySmall,
-                  ),
-                  const SizedBox(height: GraterTokens.md),
-                  OutlinedButton.icon(
+                  const SizedBox(width: GraterTokens.md),
+                  FilledButton.icon(
                     onPressed: () => _confirmReset(context, ref),
-                    icon: PhosphorIcon(PhosphorIconsFill.trash, size: 18),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: cs.errorContainer,
+                      foregroundColor: cs.onErrorContainer,
+                    ),
+                    icon: PhosphorIcon(PhosphorIconsRegular.trash, size: 16),
                     label: const Text('Reset'),
                   ),
                 ],
@@ -497,10 +537,21 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Back to Settings',
-          icon: PhosphorIcon(PhosphorIconsFill.arrowLeft, size: 20),
+          icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text('Focus subjects'),
+        title: Text('Focus subjects', style: tt.headlineMedium),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
+            child: Center(
+              child: Text(
+                '${_selected.length} selected',
+                style: GraterTokens.captionMono.copyWith(color: cs.primary),
+              ),
+            ),
+          ),
+        ],
       ),
       body: ResponsiveColumn(
         maxWidth: 720,
@@ -523,72 +574,43 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
               )
             : ListView(
                 children: [
-                  const SizedBox(height: GraterTokens.lg),
-                  Text(
-                    'GATE CS subjects · ${_selected.length} selected',
-                    style: tt.titleSmall,
-                  ),
-                  const SizedBox(height: GraterTokens.xs),
                   Text(
                     'Selected domains receive a gentle 1.15× priority boost in your daily ROI queue.',
                     style: tt.bodySmall,
                   ),
                   const SizedBox(height: GraterTokens.md),
-                  for (final s in kSubjectOptions)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: GraterTokens.sm),
-                      child: GraterCard(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GraterTokens.lg,
-                          vertical: GraterTokens.sm,
-                        ),
-                        onTap: () => setState(() {
-                          if (_selected.contains(s.$1)) {
-                            _selected.remove(s.$1);
-                          } else {
-                            _selected.add(s.$1);
-                          }
-                        }),
-                        child: Row(
-                          children: [
-                            Checkbox(
-                              value: _selected.contains(s.$1),
-                              onChanged: (_) => setState(() {
-                                if (_selected.contains(s.$1)) {
-                                  _selected.remove(s.$1);
-                                } else {
-                                  _selected.add(s.$1);
-                                }
-                              }),
-                            ),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(s.$2, style: tt.titleSmall),
-                                  Text(s.$3, style: tt.bodySmall),
-                                ],
-                              ),
-                            ),
-                            if (_selected.contains(s.$1))
-                              PhosphorIcon(
-                                PhosphorIconsFill.checkCircle,
-                                size: 20,
-                                color: cs.primary,
-                              ),
-                          ],
-                        ),
-                      ),
+                  for (final s in kSubjectOptions) ...[
+                    SubjectOptionCard(
+                      selected: _selected.contains(s.$1),
+                      title: s.$2,
+                      subtitle: s.$3,
+                      onTap: () => setState(() {
+                        if (_selected.contains(s.$1)) {
+                          _selected.remove(s.$1);
+                        } else {
+                          _selected.add(s.$1);
+                        }
+                      }),
                     ),
-                  const SizedBox(height: GraterTokens.lg),
-                  FilledButton(
-                    onPressed: (!_loaded || _saving) ? null : _save,
-                    child: const Text('Save subjects'),
-                  ),
-                  const SizedBox(height: GraterTokens.section),
+                    const SizedBox(height: GraterTokens.sm),
+                  ],
+                  const SizedBox(height: GraterTokens.md),
                 ],
               ),
       ),
+      bottomNavigationBar: _loadError != null
+          ? null
+          : GraterBottomActionBar(
+              maxWidth: 720,
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: (!_loaded || _saving) ? null : _save,
+                  icon: PhosphorIcon(PhosphorIconsRegular.check, size: 18),
+                  label: const Text('Save focus subjects'),
+                ),
+              ),
+            ),
     );
   }
 }

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
+import 'package:grater/widgets/grater_widgets.dart';
 
 import 'fake_bridge.dart';
 
@@ -233,13 +234,14 @@ void main() {
       await tester.tap(find.text('30d'));
       await tester.pump();
       expect(bridge.lastWindowDays, 30);
-      expect(find.byType(SegmentedButton<int>), findsOneWidget);
+      expect(find.byType(GraterSegmentedControl<int>), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       reloadGate.complete(bridge.dashboard);
       await tester.pumpAndSettle();
 
       // Scroll down to verify ROI marks unit and bleed row drill launch.
-      final roiSubtitle = find.text('Weight: 5.5 marks · Mastery: 0%');
+      final roiSubtitle = find.text('Weight: 5.5m · Mastery: 0%');
       await tester.scrollUntilVisible(roiSubtitle, 200);
       expect(roiSubtitle, findsOneWidget);
       final bleedTile = find.text('coa.cache_mem');
@@ -247,6 +249,7 @@ void main() {
       await tester.tap(bleedTile);
       await tester.pumpAndSettle();
       expect(find.text('Drill Q1'), findsOneWidget);
+      expect(find.byType(Card), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -534,10 +537,10 @@ void main() {
     expect(find.text('Start Daily Sprint (2 questions)'), findsOneWidget);
     await tester.tap(find.text('Second item'));
     await tester.pumpAndSettle();
-    expect(find.text('Sprint (2/2)'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('Queue Q2'), findsOneWidget);
-    expect(find.text('Official key'), findsOneWidget);
-    expect(find.textContaining('target 01:30'), findsOneWidget);
+    expect(find.text('OFFICIAL'), findsOneWidget);
+    expect(find.textContaining('GATE Q2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

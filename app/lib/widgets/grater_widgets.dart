@@ -1,15 +1,19 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../platform/platform_services.dart';
 import '../theme/grater_theme.dart';
 
 /// Tonal, bordered card matching `card-elevated` / `card-action` in the design system.
-class GraterCard extends StatelessWidget {
+/// Uses `Material` animation for smooth surface transitions and subtle `scale(0.98)`
+/// press feedback when interactive (disabled when `MediaQuery.disableAnimationsOf`).
+class GraterCard extends StatefulWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
   final VoidCallback? onTap;
   final Color? surfaceColor;
   final BorderRadius? borderRadius;
+  final BoxBorder? border;
 
   const GraterCard({
     super.key,
@@ -18,29 +22,258 @@ class GraterCard extends StatelessWidget {
     this.onTap,
     this.surfaceColor,
     this.borderRadius,
+    this.border,
+  });
+
+  @override
+  State<GraterCard> createState() => _GraterCardState();
+}
+
+class _GraterCardState extends State<GraterCard> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reducedMotion ? Duration.zero : GraterTokens.stateChange;
+    final br =
+        widget.borderRadius ?? BorderRadius.circular(GraterTokens.radiusLg);
+    final effectiveBorder =
+        widget.border ?? Border.all(color: cs.outlineVariant);
+
+    final body = Padding(
+      padding: widget.padding ?? const EdgeInsets.all(GraterTokens.lg),
+      child: widget.child,
+    );
+
+    final surface = AnimatedContainer(
+      duration: duration,
+      curve: GraterTokens.motionCurve,
+      width: double.infinity,
+      foregroundDecoration: BoxDecoration(
+        borderRadius: br,
+        border: effectiveBorder,
+      ),
+      child: Material(
+        color: widget.surfaceColor ?? cs.surfaceContainerLow,
+        borderRadius: br,
+        animationDuration: duration,
+        clipBehavior: Clip.antiAlias,
+        child: widget.onTap == null
+            ? body
+            : InkWell(
+                onTap: widget.onTap,
+                onHighlightChanged: (v) {
+                  if (_pressed != v) setState(() => _pressed = v);
+                },
+                child: body,
+              ),
+      ),
+    );
+
+    if (widget.onTap == null) return surface;
+    return AnimatedScale(
+      scale: (!reducedMotion && _pressed) ? 0.98 : 1.0,
+      duration: duration,
+      curve: GraterTokens.motionCurve,
+      child: surface,
+    );
+  }
+}
+
+/// Pill-shaped segmented control matching Stitch `radiogroup` controls
+/// (`rounded-full`, `surface-container-low` track, `secondary-container` active pill).
+class GraterSegmentedControl<T> extends StatelessWidget {
+  final List<(T value, String label)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final String? semanticLabel;
+
+  const GraterSegmentedControl({
+    super.key,
+    required this.segments,
+    required this.selected,
+    required this.onChanged,
+    this.semanticLabel,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final card = Container(
-      width: double.infinity,
-      padding: padding ?? const EdgeInsets.all(GraterTokens.lg),
-      decoration: BoxDecoration(
-        color: surfaceColor ?? cs.surfaceContainerLow,
-        borderRadius:
-            borderRadius ?? BorderRadius.circular(GraterTokens.radiusLg),
-        border: Border.all(color: cs.outlineVariant),
+    final tt = Theme.of(context).textTheme;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reducedMotion ? Duration.zero : GraterTokens.stateChange;
+
+    return Semantics(
+      label: semanticLabel,
+      container: true,
+      child: Container(
+        padding: const EdgeInsets.all(GraterTokens.xs),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(9999),
+          border: Border.all(color: cs.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            for (final (value, label) in segments)
+              Expanded(
+                child: Semantics(
+                  inMutuallyExclusiveGroup: true,
+                  selected: value == selected,
+                  button: true,
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(9999),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onChanged(value),
+                      borderRadius: BorderRadius.circular(9999),
+                      child: AnimatedContainer(
+                        duration: duration,
+                        curve: GraterTokens.motionCurve,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: GraterTokens.sm,
+                          horizontal: GraterTokens.xs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: value == selected
+                              ? cs.secondaryContainer
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(9999),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: (tt.labelMedium ?? const TextStyle()).copyWith(
+                            color: value == selected
+                                ? cs.onSecondaryContainer
+                                : cs.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
-      child: child,
     );
-    if (onTap == null) return card;
-    return Material(
-      color: Colors.transparent,
-      borderRadius:
-          borderRadius ?? BorderRadius.circular(GraterTokens.radiusLg),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: card),
+  }
+}
+
+/// Pinned bottom action bar matching Stitch sticky `surface-container-low` footers
+/// with a `1px` top `outline-variant` hairline and centered maxWidth column.
+class GraterBottomActionBar extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+  final EdgeInsetsGeometry padding;
+
+  const GraterBottomActionBar({
+    super.key,
+    required this.child,
+    this.maxWidth = GraterTokens.sprintMaxWidth,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: GraterTokens.pageMargin,
+      vertical: GraterTokens.sm,
+    ),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        border: Border(top: BorderSide(color: cs.outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Align(
+          alignment: Alignment.center,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared subject selector card used by Onboarding Focus Topics and Settings Focus Subjects.
+class SubjectOptionCard extends StatelessWidget {
+  final bool selected;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const SubjectOptionCard({
+    super.key,
+    required this.selected,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GraterCard(
+        onTap: onTap,
+        padding: const EdgeInsets.all(GraterTokens.md),
+        borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+        surfaceColor: selected ? cs.secondaryContainer : cs.surfaceContainerLow,
+        border: Border.all(
+          color: selected ? cs.primary : cs.outlineVariant,
+          width: selected ? 2 : 1,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: tt.titleSmall?.copyWith(
+                      color: selected ? cs.onSecondaryContainer : cs.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: GraterTokens.xs),
+                  Text(
+                    subtitle,
+                    style: tt.bodySmall?.copyWith(
+                      color: selected
+                          ? cs.onSecondaryContainer.withValues(alpha: 0.85)
+                          : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: GraterTokens.sm),
+            PhosphorIcon(
+              selected
+                  ? PhosphorIconsFill.checkCircle
+                  : PhosphorIconsRegular.circle,
+              size: 20,
+              color: selected ? cs.primary : cs.outlineVariant,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -52,12 +285,13 @@ class CropPaperFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(GraterTokens.sm),
       decoration: BoxDecoration(
         color: GraterTokens.cropPaper,
-        borderRadius: BorderRadius.circular(GraterTokens.radiusLg),
-        border: Border.all(color: GraterTokens.cropInk.withValues(alpha: 0.14)),
+        borderRadius: BorderRadius.circular(GraterTokens.radius),
+        border: Border.all(color: cs.outlineVariant),
       ),
       child: child,
     );
@@ -106,11 +340,13 @@ class StatusBadge extends StatelessWidget {
   final String label;
   final Color? background;
   final Color? foreground;
+  final BoxBorder? border;
   const StatusBadge({
     super.key,
     required this.label,
     this.background,
     this.foreground,
+    this.border,
   });
 
   @override
@@ -124,6 +360,7 @@ class StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: background ?? cs.secondaryContainer,
         borderRadius: BorderRadius.circular(9999),
+        border: border,
       ),
       child: Text(
         label,

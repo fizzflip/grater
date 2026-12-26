@@ -158,6 +158,7 @@ pub struct AttemptVerdictDto {
     pub false_mastery: bool,
     pub next_interval_days: f32,
     pub next_due_ms: i64,
+    pub correct_answer_display: String,
 }
 
 impl From<AttemptVerdict> for AttemptVerdictDto {
@@ -171,6 +172,7 @@ impl From<AttemptVerdict> for AttemptVerdictDto {
             false_mastery: v.false_mastery,
             next_interval_days: v.next_interval_days,
             next_due_ms: v.next_due_ms,
+            correct_answer_display: v.correct_answer_display,
         }
     }
 }
@@ -592,6 +594,30 @@ pub async fn get_question_detail(question_id: String) -> Result<QuestionDetailDt
                 },
             )
             .with_context(|| format!("question not found: {question_id}"))
+    })
+    .await
+}
+
+/// Returns the formatted canonical answer string for read-only reference lookup
+/// (`None` when `answer_json` is NULL). Kept separate from `QuestionDetailDto` so
+/// active Sprint questions never receive answers prior to submission.
+pub async fn get_question_answer(question_id: String) -> Result<Option<String>> {
+    with_runtime(move |rt| {
+        let answer_json: Option<String> = rt
+            .storage
+            .conn
+            .query_row(
+                "SELECT answer_json FROM content.questions WHERE id = ?1",
+                params![question_id],
+                |r| r.get(0),
+            )
+            .with_context(|| format!("question not found: {question_id}"))?;
+        let Some(raw) = answer_json else {
+            return Ok(None);
+        };
+        let spec: gate_domain::AnswerSpec = serde_json::from_str(&raw)
+            .with_context(|| format!("parsing answer_json for {question_id}"))?;
+        Ok(Some(spec.format_display()))
     })
     .await
 }

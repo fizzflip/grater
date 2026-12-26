@@ -9,7 +9,6 @@ import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
-import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import 'fake_bridge.dart';
 
@@ -65,7 +64,7 @@ void main() {
       container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
       await tester.pumpAndSettle();
       expect(find.text('Prompt for Q1'), findsOneWidget);
-      expect(find.text('Sprint (1/2)'), findsOneWidget);
+      expect(find.text('1 / 2'), findsOneWidget);
 
       // Advance to Q2, then replace queue -> must reset to index 0 and load Q3.
       await tester.tap(find.text('Skip'));
@@ -77,7 +76,7 @@ void main() {
       container.read(sprintQueueProvider.notifier).set(['Q3']);
       await tester.pumpAndSettle();
       expect(find.text('Prompt for Q3'), findsOneWidget);
-      expect(find.text('Sprint (1/1)'), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
     },
   );
 
@@ -93,18 +92,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Submit disabled until an option is chosen (no silent Option A guess).
-    final submitBtn = find.widgetWithText(FilledButton, 'Submit');
-    expect(tester.widget<FilledButton>(submitBtn).onPressed, isNull);
+    // Before choosing an option, Skip is shown and confidence submit pills are hidden.
+    expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+    expect(find.text('Sure'), findsNothing);
 
-    await tester.tap(find.text('Option C'));
+    await tester.tap(find.text('C'));
     await tester.pump();
-    expect(tester.widget<FilledButton>(submitBtn).onPressed, isNotNull);
+    expect(find.widgetWithText(FilledButton, 'Guess'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '50-50'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sure'), findsOneWidget);
 
-    await tester.tap(submitBtn);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pumpAndSettle();
     expect(bridge.submissions.single.$2, '{"mode":"mcq","idx":2}');
-    expect(find.textContaining('FALSE MASTERY'), findsOneWidget);
+    expect(find.text('FALSE MASTERY'), findsOneWidget);
+    expect(find.textContaining('Answer: Option B'), findsOneWidget);
 
     // All 6 ErrorCategory chips present, including TIME_PRESSURE ("Time").
     for (final label in [
@@ -122,7 +124,7 @@ void main() {
     expect(bridge.tags.single, ('att-1', 'TIME_PRESSURE'));
 
     // Toggle solution AST.
-    await tester.tap(find.text('Show solution'));
+    await tester.tap(find.text('Show'));
     await tester.pumpAndSettle();
     expect(find.text('Solution for Q1'), findsOneWidget);
 
@@ -150,12 +152,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final submitBtn = find.widgetWithText(FilledButton, 'Submit');
-    expect(tester.widget<FilledButton>(submitBtn).onPressed, isNull);
-    await tester.tap(find.text('Option A'));
-    await tester.tap(find.text('Option C'));
+    expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+    await tester.tap(find.text('A'));
+    await tester.tap(find.text('C'));
     await tester.pump();
-    await tester.tap(submitBtn);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pumpAndSettle();
     expect(bridge.submissions.last.$2, '{"mode":"msq","mask":5}');
 
@@ -164,12 +165,16 @@ void main() {
     for (final bad in ['', 'abc', 'NaN', 'Infinity']) {
       await tester.enterText(find.byType(TextField), bad);
       await tester.pump();
-      expect(tester.widget<FilledButton>(submitBtn).onPressed, isNull);
+      expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+      expect(find.text('Sure'), findsNothing);
     }
     await tester.enterText(find.byType(TextField), '13.5');
     await tester.pump();
-    expect(tester.widget<FilledButton>(submitBtn).onPressed, isNotNull);
-    await tester.tap(submitBtn);
+    // NAT uses 2-choice Guess | Sure (no 50-50).
+    expect(find.widgetWithText(FilledButton, 'Guess'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sure'), findsOneWidget);
+    expect(find.text('50-50'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pumpAndSettle();
     expect(bridge.submissions.last.$2, '{"mode":"nat","value":13.5}');
     expect(tester.takeException(), isNull);
@@ -203,12 +208,12 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Double-submit guard: second tap while pending is ignored.
-    await tester.tap(find.text('Option A'));
+    await tester.tap(find.text('A'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pump();
     await tester.tap(
-      find.widgetWithText(FilledButton, 'Submit'),
+      find.widgetWithText(FilledButton, 'Sure'),
       warnIfMissed: false,
     );
     await tester.pump();
@@ -224,6 +229,7 @@ void main() {
         falseMastery: false,
         nextIntervalDays: 3.0,
         nextDueMs: 1766100000000,
+        correctAnswerDisplay: 'Option A',
       ),
     );
     await tester.pumpAndSettle();
@@ -280,15 +286,15 @@ void main() {
     await tester.pumpAndSettle();
 
     final cardFinder = find.ancestor(
-      of: find.text('Skipped (0.0 marks)'),
+      of: find.text('Skipped (0.00)'),
       matching: find.byType(GraterCard),
     );
     final card = tester.widget<GraterCard>(cardFinder);
     expect(card.surfaceColor, GraterTokens.warningContainer(false));
 
-    final doneBtn = find.widgetWithText(FilledButton, 'Done');
-    expect(tester.widget<FilledButton>(doneBtn).onPressed, isNotNull);
-    await tester.tap(doneBtn);
+    final finishBtn = find.widgetWithText(FilledButton, 'Finish sprint');
+    expect(tester.widget<FilledButton>(finishBtn).onPressed, isNotNull);
+    await tester.tap(finishBtn);
     await tester.pumpAndSettle();
     expect(find.text('Sprint complete'), findsOneWidget);
     await tester.tap(find.text('Close summary'));
@@ -359,56 +365,67 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('No verified official key — read-only'), findsOneWidget);
-    expect(find.text('Disputed'), findsOneWidget);
-    expect(find.text('Submit'), findsNothing);
+    expect(find.text('DISPUTED'), findsOneWidget);
+    expect(find.text('Sure'), findsNothing);
     expect(find.text('Skip'), findsNothing);
     expect(find.text('Legacy sol'), findsOneWidget);
 
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
     expect(find.text('Deprecated for GATE 2027 — read-only'), findsOneWidget);
-    expect(find.text('Excluded'), findsOneWidget);
+    expect(find.text('EXCLUDED'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Previous restores prior verdict read-only and Retry resets it', (
-    tester,
-  ) async {
-    final bridge = FakeGraterBridge(
-      questions: {'Q1': _q('Q1', 'MCQ'), 'Q2': _q('Q2', 'MCQ')},
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [bridgeProvider.overrideWithValue(bridge)],
-        child: const MaterialApp(
-          home: SprintRunnerScreen(questionIds: ['Q1', 'Q2']),
+  testWidgets(
+    'Jump sheet restores prior verdict read-only and allows upcoming jump',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        questions: {
+          'Q1': _q('Q1', 'MCQ'),
+          'Q2': _q('Q2', 'MCQ'),
+          'Q3': _q('Q3', 'MCQ'),
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: const MaterialApp(
+            home: SprintRunnerScreen(questionIds: ['Q1', 'Q2', 'Q3']),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Option A'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
-    await tester.pumpAndSettle();
-    expect(bridge.submissions.length, 1);
-    expect(find.text('Tag root cause (1-tap)'), findsOneWidget);
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
+      await tester.pumpAndSettle();
+      expect(bridge.submissions.length, 1);
+      expect(find.text('Tag root cause (1-tap)'), findsOneWidget);
 
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(PhosphorIconsFill.caretLeft));
-    await tester.pumpAndSettle();
+      // Jump straight to upcoming item 3 (remains tappable).
+      await tester.tap(find.text('1 / 3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('3'));
+      await tester.pumpAndSettle();
+      expect(find.text('Prompt for Q3'), findsOneWidget);
 
-    // Prior verdict restored read-only (no duplicate submit possible).
-    expect(find.textContaining('FALSE MASTERY'), findsOneWidget);
-    expect(find.text('Submit'), findsNothing);
-    expect(bridge.submissions.length, 1);
+      // Jump back to item 1 -> prior verdict restored read-only.
+      await tester.tap(find.text('3 / 3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1'));
+      await tester.pumpAndSettle();
+      expect(find.text('FALSE MASTERY'), findsOneWidget);
+      expect(find.text('Sure'), findsNothing);
+      expect(bridge.submissions.length, 1);
 
-    // Explicit Retry unlocks inputs for a fresh attempt.
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'Submit'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      // Explicit Retry unlocks inputs for a fresh attempt.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'collapsible OCR transcript hides text beneath crop until expanded',
@@ -489,9 +506,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Option A'));
+    await tester.tap(find.text('A'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Submit'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pumpAndSettle();
     expect(find.textContaining('transient failure'), findsOneWidget);
 
@@ -503,33 +520,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Done button navigates back to sprintOriginTabProvider', (
-    tester,
-  ) async {
-    final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
-    final container = ProviderContainer(
-      overrides: [bridgeProvider.overrideWithValue(bridge)],
-    );
-    addTearDown(container.dispose);
-    container.read(sprintOriginTabProvider.notifier).set(3);
-    container.read(tabIndexProvider.notifier).set(1);
+  testWidgets(
+    'Finish sprint button navigates back to sprintOriginTabProvider',
+    (tester) async {
+      final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+      container.read(sprintOriginTabProvider.notifier).set(3);
+      container.read(tabIndexProvider.notifier).set(1);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(home: SprintRunnerScreen(questionIds: ['Q1'])),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Done'));
-    await tester.pumpAndSettle();
-    expect(find.text('Sprint complete'), findsOneWidget);
-    await tester.tap(find.text('Close summary'));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: SprintRunnerScreen(questionIds: ['Q1']),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Finish sprint'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sprint complete'), findsOneWidget);
+      await tester.tap(find.text('Close summary'));
+      await tester.pumpAndSettle();
 
-    expect(container.read(tabIndexProvider), 3);
-    expect(tester.takeException(), isNull);
-  });
+      expect(container.read(tabIndexProvider), 3);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

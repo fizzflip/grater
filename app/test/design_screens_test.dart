@@ -40,20 +40,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Onboarding step 1 of 3'), findsOneWidget);
     expect(find.text('Revise GATE CS by marks per hour'), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.text('Set exam date'), 300);
     await tester.tap(find.text('Set exam date'));
     await tester.pumpAndSettle();
-    expect(find.text('Onboarding step 2 of 3'), findsOneWidget);
+    expect(find.text('When is your exam?'), findsOneWidget);
     await tester.tap(find.text('60m'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pick focus areas'));
     await tester.pumpAndSettle();
     expect(find.text('Which subjects feel shaky?'), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.text('Start revising'), 400);
     await tester.tap(find.text('Start revising'));
     await tester.pumpAndSettle();
     expect(bridge.userPrefs.containsKey('focus_subjects'), isTrue);
@@ -224,7 +221,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Re-drill missed PYQs'), findsOneWidget);
-    expect(find.text('CS-2026-S1-Q1 · FALSE MASTERY'), findsOneWidget);
+    expect(find.text('CS-2026-S1-Q1'), findsOneWidget);
+    expect(find.text('FALSE MASTERY'), findsOneWidget);
 
     await tester.tap(find.text('Practice'));
     await tester.pumpAndSettle();
@@ -241,17 +239,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Design tokens use Manrope and Indigo in both themes', (
-    tester,
-  ) async {
-    final light = graterTheme(Brightness.light);
-    final dark = graterTheme(Brightness.dark);
-    expect(light.colorScheme.primary, const Color(0xFF24389C));
-    expect(dark.colorScheme.primary, const Color(0xFFBAC3FF));
-    expect(light.textTheme.bodyMedium?.fontFamily, GraterTokens.fontDisplay);
-    expect(GraterTokens.mono().fontFamily, GraterTokens.fontMono);
-    expect(GraterTokens.cropPaper, Colors.white);
-  });
+  testWidgets(
+    'Design tokens use Manrope, Indigo, semantic pairs, and pill buttons',
+    (tester) async {
+      final light = graterTheme(Brightness.light);
+      final dark = graterTheme(Brightness.dark);
+      expect(light.colorScheme.primary, const Color(0xFF24389C));
+      expect(dark.colorScheme.primary, const Color(0xFFBAC3FF));
+      expect(GraterTokens.onSuccess(false), const Color(0xFFFFFFFF));
+      expect(GraterTokens.onSuccess(true), const Color(0xFF003915));
+      expect(GraterTokens.onSuccessContainer(false), const Color(0xFF0B3D1A));
+      expect(GraterTokens.onSuccessContainer(true), const Color(0xFFD3F2D9));
+      expect(GraterTokens.onWarning(false), const Color(0xFFFFFFFF));
+      expect(GraterTokens.onWarning(true), const Color(0xFF3D2600));
+      expect(GraterTokens.onWarningContainer(false), const Color(0xFF3D2600));
+      expect(GraterTokens.onWarningContainer(true), const Color(0xFFFFE8B8));
+      expect(
+        light.filledButtonTheme.style?.shape?.resolve(const {}),
+        isA<StadiumBorder>(),
+      );
+      expect(
+        light.outlinedButtonTheme.style?.shape?.resolve(const {}),
+        isA<StadiumBorder>(),
+      );
+      expect(light.textTheme.bodyMedium?.fontFamily, GraterTokens.fontDisplay);
+      expect(GraterTokens.mono().fontFamily, GraterTokens.fontMono);
+      expect(GraterTokens.cropPaper, Colors.white);
+    },
+  );
 
   testWidgets('Sprint renders optionsJson text and confidence-as-submit', (
     tester,
@@ -297,7 +312,7 @@ void main() {
     expect(bridge.submissions.first.$3, 'SURE');
   });
 
-  testWidgets('Desktop Sprint uses two-column option grid', (tester) async {
+  testWidgets('Desktop Sprint uses docked 1x4 A-D letter bar', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -324,12 +339,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(GraterCard), findsWidgets);
-    expect(find.text('Option A'), findsOneWidget);
-    expect(find.text('Option B'), findsOneWidget);
+    expect(find.byType(GraterBottomActionBar), findsOneWidget);
+    for (final letter in ['A', 'B', 'C', 'D']) {
+      expect(
+        find.descendant(
+          of: find.byType(GraterBottomActionBar),
+          matching: find.text(letter),
+        ),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('Option A'), findsNothing);
+    expect(find.text('Skip'), findsOneWidget);
   });
 
-  testWidgets('Answer Review shows trap breakdown and FSRS scheduling', (
+  testWidgets('Answer Review shows 2-col pick vs correct answer and FSRS', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -360,6 +384,7 @@ void main() {
       falseMastery: true,
       nextIntervalDays: 1,
       nextDueMs: 0,
+      correctAnswerDisplay: 'Option B',
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -367,6 +392,7 @@ void main() {
           question: q,
           verdict: verdict,
           confidence: 'SURE',
+          userSelectionLabel: 'Option A',
           elapsedMs: 44000,
           index: 2,
           total: 12,
@@ -380,6 +406,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Answer Review'), findsOneWidget);
+    expect(find.text('Your pick · Sure'), findsOneWidget);
+    expect(find.text('Option A'), findsOneWidget);
+    expect(find.text('Correct answer'), findsOneWidget);
+    expect(find.text('Option B'), findsOneWidget);
     expect(find.text('Trap breakdown'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Next due: 1.0d (Reset)'), 400);
     expect(find.text('Next due: 1.0d (Reset)'), findsOneWidget);
@@ -457,18 +487,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('00:00'), findsNothing);
-    // Confidence chips must be disabled until an option is selected.
-    expect(
-      tester
-          .widget<ActionChip>(find.widgetWithText(ActionChip, 'Sure'))
-          .onPressed,
-      isNull,
-    );
-    await tester.tap(find.text('Option A'));
+    // Before selecting an option, Skip is shown and confidence submit pills are hidden.
+    expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+    expect(find.text('Sure'), findsNothing);
+    await tester.tap(find.text('A'));
     await tester.pumpAndSettle();
     expect(taps, contains('haptic:tap'));
     expect(taps, contains('sound:tap'));
-    await tester.tap(find.text('Submit'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
     await tester.pumpAndSettle();
     expect(taps, contains('sound:success'));
     expect(bridge.startedSessions.length, 1);
@@ -498,11 +524,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.scrollUntilVisible(
-      find.widgetWithText(FilledButton, 'Save subjects'),
-      300,
-    );
-    final saveBtn = find.widgetWithText(FilledButton, 'Save subjects');
+    final saveBtn = find.widgetWithText(FilledButton, 'Save focus subjects');
     expect(tester.widget<FilledButton>(saveBtn).onPressed, isNull);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
@@ -550,6 +572,7 @@ void main() {
       falseMastery: false,
       nextIntervalDays: 2.5,
       nextDueMs: 0,
+      correctAnswerDisplay: 'Option B',
     );
     const v2 = rust_api.AttemptVerdictDto(
       attemptId: 'a2',
@@ -560,6 +583,7 @@ void main() {
       falseMastery: true,
       nextIntervalDays: 0.5,
       nextDueMs: 0,
+      correctAnswerDisplay: 'Option C',
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -672,6 +696,89 @@ void main() {
     expect(find.textContaining('boom'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
   });
+
+  testWidgets(
+    'BootstrapLoadingScreen uses horizontal LinearProgressIndicator',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: graterTheme(Brightness.light),
+          home: const BootstrapLoadingScreen(),
+        ),
+      );
+      expect(find.text('grater'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Preparing offline question bank…'), findsNothing);
+    },
+  );
+
+  testWidgets('GraterCard disables animation duration when reducedMotion on', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: graterTheme(Brightness.light),
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: GraterCard(onTap: () {}, child: const Text('Card body')),
+          ),
+        ),
+      ),
+    );
+    final anim = tester.widget<AnimatedContainer>(
+      find.byType(AnimatedContainer),
+    );
+    expect(anim.duration, Duration.zero);
+    final scale = tester.widget<AnimatedScale>(find.byType(AnimatedScale));
+    expect(scale.duration, Duration.zero);
+  });
+
+  testWidgets(
+    'TodayScreen uses responsive display scale without card wrapper',
+    (tester) async {
+      final bridge = FakeGraterBridge(
+        examDate: '2027-02-07',
+        dailyPlan: const rust_api.DailyPlanDto(
+          daysToExam: 43,
+          targetRetention: 0.90,
+          budgetMins: 60,
+          totalEstMins: 10,
+          items: [],
+        ),
+      );
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<NavigationRail>(find.byType(NavigationRail)).minWidth,
+        80,
+      );
+      final desktopHero = tester.widget<Text>(find.text('43 days to GATE CS'));
+      expect(desktopHero.style?.fontSize, 36);
+      expect(
+        find.ancestor(
+          of: find.text('43 days to GATE CS'),
+          matching: find.byType(GraterCard),
+        ),
+        findsNothing,
+      );
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      final mobileHero = tester.widget<Text>(find.text('43 days to GATE CS'));
+      expect(mobileHero.style?.fontSize, 30);
+    },
+  );
 }
 
 class _RecordingFeedback implements FeedbackService {

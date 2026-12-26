@@ -143,12 +143,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Option B'));
+    await tester.tap(find.text('B'));
     await tester.pump();
-    expect(find.text('Sprint (2/2)'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Submit'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sure'))
           .onPressed,
       isNotNull,
     );
@@ -157,11 +157,11 @@ void main() {
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('Sprint (2/2)'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('Resize Q2'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Submit'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sure'))
           .onPressed,
       isNotNull,
     );
@@ -170,7 +170,7 @@ void main() {
     tester.view.physicalSize = const Size(1280, 720);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
-    expect(find.text('Sprint (2/2)'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('Resize Q2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

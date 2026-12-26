@@ -12,6 +12,7 @@ import '../../render/ast_renderer.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/question_widgets.dart';
 import 'answer_review_screen.dart';
 import 'sprint_summary_screen.dart';
 
@@ -61,6 +62,32 @@ class _SavedAttempt {
       );
 }
 
+String _formatUserSelection({
+  required String qType,
+  required bool isSkipped,
+  required int? mcqSelected,
+  required int msqMask,
+  required String natText,
+}) {
+  if (isSkipped) return 'Skipped';
+  if (qType == 'MCQ' && mcqSelected != null) {
+    return 'Option ${String.fromCharCode(65 + mcqSelected)}';
+  }
+  if (qType == 'MSQ' && msqMask != 0) {
+    final letters = <String>[
+      for (var i = 0; i < 4; i++)
+        if (((msqMask >> i) & 1) == 1) String.fromCharCode(65 + i),
+    ];
+    final prefix = letters.length == 1 ? 'Option' : 'Options';
+    return '$prefix ${letters.join(', ')}';
+  }
+  if (qType == 'NAT') {
+    final trimmed = natText.trim();
+    return trimmed.isEmpty ? '—' : trimmed;
+  }
+  return '—';
+}
+
 class SprintRunnerScreen extends ConsumerStatefulWidget {
   final List<String> questionIds;
   final int initialIndex;
@@ -86,6 +113,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   List<Map<String, dynamic>>? _promptImages;
   List<Map<String, dynamic>>? _promptText;
   List<Map<String, dynamic>>? _solutionBlocks;
+  List<String>? _optionLabels;
   final Stopwatch _watch = Stopwatch();
   Duration _frozenElapsed = Duration.zero;
   Timer? _tickTimer;
@@ -165,6 +193,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   bool _isReadOnly(rust_api.QuestionDetailDto q) =>
       !q.gradeable || q.deprecated2027;
 
+  bool _hasOptionText(rust_api.QuestionDetailDto q) =>
+      q.optionsJson != null && q.optionsJson!.trim().isNotEmpty;
+
   void _startTickTimer() {
     _tickTimer?.cancel();
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -205,38 +236,12 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   Duration get _displayElapsed =>
       _verdict != null ? _frozenElapsed : _watch.elapsed;
 
-  String _answerSourceLabel(String raw) => switch (raw) {
-    'OFFICIAL' => 'Official key',
-    'DERIVED' => 'Derived',
-    'DISCREPANCY' => 'Disputed',
-    'EXCLUDED' => 'Excluded',
-    _ => raw,
-  };
-
   void _cacheQuestionAst(rust_api.QuestionDetailDto q) {
-    final prompt = decodeAstBlocks(q.promptAst);
-    if (prompt == null) {
-      _promptImages = null;
-      _promptText = null;
-    } else {
-      final images = <Map<String, dynamic>>[];
-      final rest = <Map<String, dynamic>>[];
-      for (final block in prompt) {
-        if (block['t'] == 'asset_image') {
-          images.add(block);
-        } else {
-          rest.add(block);
-        }
-      }
-      if (images.isEmpty) {
-        _promptImages = null;
-        _promptText = prompt;
-      } else {
-        _promptImages = images;
-        _promptText = rest.isEmpty ? null : rest;
-      }
-    }
+    final split = splitPromptAst(q.promptAst);
+    _promptImages = split.images;
+    _promptText = split.rest;
     _solutionBlocks = decodeAstBlocks(q.solutionAst);
+    _optionLabels = decodeOptionLabels(q.optionsJson, questionId: q.id);
   }
 
   Future<void> _loadCurrent({bool forceFresh = false}) async {
@@ -247,6 +252,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       _promptImages = null;
       _promptText = null;
       _solutionBlocks = null;
+      _optionLabels = null;
       _verdict = null;
       _error = null;
       _taggedError = null;
@@ -310,24 +316,8 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   );
 
   String _optionLabel(rust_api.QuestionDetailDto q, int i) {
-    final raw = q.optionsJson;
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is List && i < decoded.length) {
-          return decoded[i].toString();
-        }
-        if (decoded is Map) {
-          final key = String.fromCharCode(65 + i);
-          final v = decoded[key] ?? decoded[i.toString()];
-          if (v != null) return v.toString();
-        }
-      } catch (e) {
-        if (kDebugMode) {
-          debugPrint('Failed to parse optionsJson for ${q.id}: $e');
-        }
-      }
-    }
+    final labels = _optionLabels;
+    if (labels != null && i < labels.length) return labels[i];
     return 'Option ${String.fromCharCode(65 + i)}';
   }
 
@@ -381,6 +371,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     _sessionFinished = true;
     try {
       await ref.read(bridgeProvider).finishSprintSession(sessionId: sid);
+      if (mounted && ref.read(activeSprintSessionIdProvider) == sid) {
+        ref.read(activeSprintSessionIdProvider.notifier).set(null);
+      }
       ref.invalidate(sprintHistoryProvider);
     } catch (e) {
       _sessionFinished = false;
@@ -419,6 +412,9 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
             elapsedMs: BigInt.from(elapsed.inMilliseconds),
           );
       if (!mounted || seq != _loadSeq) return;
+      if (_activeSessionId == sessionId) {
+        ref.read(activeSprintSessionIdProvider.notifier).set(sessionId);
+      }
       _savedAttempts[q.id] = _SavedAttempt(
         mcqSelected: _mcqSelected,
         msqMask: _msqMask,
@@ -507,158 +503,256 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     }
   }
 
-  void _previous() {
-    if (_index > 0) {
-      _index--;
-      _loadCurrent();
-    }
-  }
-
   void _retryCurrent() {
     _loadCurrent(forceFresh: true);
   }
 
-  Widget _buildOptionSelector(BuildContext ctx, rust_api.QuestionDetailDto q) {
-    final wide = MediaQuery.sizeOf(ctx).width >= GraterTokens.wideBreakpoint;
-    if (q.qType == 'NAT') {
-      return TextField(
-        controller: _natCtrl,
-        enabled: !_submitting,
-        onChanged: (_) => setState(() => _error = null),
-        keyboardType: const TextInputType.numberWithOptions(
-          decimal: true,
-          signed: true,
-        ),
-        decoration: const InputDecoration(
-          labelText: 'Numerical Answer (NAT)',
-          border: OutlineInputBorder(),
-        ),
-      );
-    }
-
-    if (!wide) {
+  void _selectOption(rust_api.QuestionDetailDto q, int idx) {
+    if (_submitting) return;
+    setState(() {
       if (q.qType == 'MCQ') {
-        return RadioGroup<int>(
-          groupValue: _mcqSelected,
-          onChanged: (v) {
-            if (_submitting) return;
-            setState(() {
-              _mcqSelected = v;
-              _error = null;
-            });
-            _cueTap();
-          },
-          child: Column(
-            children: [
-              for (var i = 0; i < 4; i++)
-                RadioListTile<int>(
-                  value: i,
-                  enabled: !_submitting,
-                  title: Text(_optionLabel(q, i)),
-                ),
-            ],
-          ),
-        );
+        _mcqSelected = idx;
+      } else {
+        _msqMask ^= (1 << idx);
       }
-      return Column(
-        children: [
-          for (var i = 0; i < 4; i++)
-            CheckboxListTile(
-              value: ((_msqMask >> i) & 1) == 1,
-              title: Text(_optionLabel(q, i)),
-              onChanged: _submitting
-                  ? null
-                  : (_) {
-                      setState(() {
-                        _msqMask ^= (1 << i);
-                        _error = null;
-                      });
-                      _cueTap();
-                    },
-            ),
-        ],
-      );
-    }
+      _error = null;
+    });
+    _cueTap();
+  }
 
-    Widget buildGrid() => LayoutBuilder(
-      builder: (_, box) {
-        const gap = GraterTokens.sm;
-        final cellWidth = (box.maxWidth - gap) / 2;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (var i = 0; i < 4; i++)
-              SizedBox(
-                width: cellWidth,
-                child: GraterCard(
-                  padding: const EdgeInsets.all(GraterTokens.md),
-                  onTap: _submitting
-                      ? null
-                      : () {
-                          setState(() {
-                            if (q.qType == 'MCQ') {
-                              _mcqSelected = i;
-                            } else {
-                              _msqMask ^= (1 << i);
-                            }
-                            _error = null;
-                          });
-                          _cueTap();
-                        },
-                  surfaceColor:
-                      (q.qType == 'MCQ' && _mcqSelected == i) ||
-                          (q.qType == 'MSQ' && ((_msqMask >> i) & 1) == 1)
-                      ? Theme.of(ctx).colorScheme.secondaryContainer
-                      : null,
-                  child: Row(
-                    children: [
-                      if (q.qType == 'MCQ')
-                        Radio<int>(value: i)
-                      else
-                        Checkbox(
-                          value: ((_msqMask >> i) & 1) == 1,
-                          onChanged: _submitting
-                              ? null
-                              : (_) {
-                                  setState(() {
-                                    _msqMask ^= (1 << i);
-                                    _error = null;
-                                  });
-                                  _cueTap();
-                                },
-                        ),
-                      const SizedBox(width: GraterTokens.sm),
-                      Expanded(
-                        child: Text(
-                          _optionLabel(q, i),
-                          style: Theme.of(ctx).textTheme.bodyMedium,
+  Widget _buildNatInput(BuildContext ctx) {
+    final cs = Theme.of(ctx).colorScheme;
+    final tt = Theme.of(ctx).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Enter numeric value', style: tt.labelMedium),
+        const SizedBox(height: GraterTokens.sm),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _natCtrl,
+          builder: (_, value, _) => SizedBox(
+            height: 44,
+            child: TextField(
+              controller: _natCtrl,
+              enabled: !_submitting,
+              onChanged: (_) => setState(() => _error = null),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              style: GraterTokens.mono(size: 15).copyWith(color: cs.onSurface),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: cs.surfaceContainerLowest,
+                hintText: 'e.g. 10 or 10.5',
+                hintStyle: GraterTokens.mono(
+                  size: 15,
+                ).copyWith(color: cs.outline),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: GraterTokens.md,
+                  vertical: GraterTokens.sm,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                  borderSide: BorderSide(color: cs.outline),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                  borderSide: BorderSide(color: cs.outline),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                  borderSide: BorderSide(color: cs.primary, width: 2),
+                ),
+                suffixIcon: value.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear numeric input',
+                        icon: PhosphorIcon(PhosphorIconsRegular.x, size: 16),
+                        onPressed: _submitting
+                            ? null
+                            : () {
+                                _natCtrl.clear();
+                                setState(() => _error = null);
+                              },
+                      ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: GraterTokens.xs),
+        Text(
+          'Integer or decimal up to 2 places. No units needed.',
+          style: tt.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFullTextOptions(BuildContext ctx, rust_api.QuestionDetailDto q) {
+    final cs = Theme.of(ctx).colorScheme;
+    final tt = Theme.of(ctx).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < 4; i++) ...[
+          if (i > 0) const SizedBox(height: GraterTokens.sm),
+          Builder(
+            builder: (_) {
+              final selected =
+                  (q.qType == 'MCQ' && _mcqSelected == i) ||
+                  (q.qType == 'MSQ' && ((_msqMask >> i) & 1) == 1);
+              return GraterCard(
+                onTap: _submitting ? null : () => _selectOption(q, i),
+                padding: const EdgeInsets.all(GraterTokens.md),
+                borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                surfaceColor: selected
+                    ? cs.secondaryContainer
+                    : cs.surfaceContainerLow,
+                border: Border.all(
+                  color: selected ? cs.primary : cs.outlineVariant,
+                  width: selected ? 2 : 1,
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      String.fromCharCode(65 + i),
+                      style: GraterTokens.mono(size: 14).copyWith(
+                        color: selected
+                            ? cs.onSecondaryContainer
+                            : cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: GraterTokens.md),
+                    Expanded(
+                      child: Text(
+                        _optionLabel(q, i),
+                        style: tt.bodyMedium?.copyWith(
+                          color: selected
+                              ? cs.onSecondaryContainer
+                              : cs.onSurface,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ),
-          ],
-        );
-      },
+              );
+            },
+          ),
+        ],
+      ],
     );
+  }
 
-    if (q.qType == 'MCQ') {
-      return RadioGroup<int>(
-        groupValue: _mcqSelected,
-        onChanged: (v) {
-          if (_submitting) return;
-          setState(() {
-            _mcqSelected = v;
-            _error = null;
-          });
-          _cueTap();
-        },
-        child: buildGrid(),
-      );
-    }
-    return buildGrid();
+  Widget _buildDockedLetterBar(BuildContext ctx, rust_api.QuestionDetailDto q) {
+    final cs = Theme.of(ctx).colorScheme;
+    final tt = Theme.of(ctx).textTheme;
+    return Row(
+      children: [
+        for (var i = 0; i < 4; i++) ...[
+          if (i > 0) const SizedBox(width: GraterTokens.sm),
+          Expanded(
+            child: Builder(
+              builder: (_) {
+                final letter = String.fromCharCode(65 + i);
+                final selected =
+                    (q.qType == 'MCQ' && _mcqSelected == i) ||
+                    (q.qType == 'MSQ' && ((_msqMask >> i) & 1) == 1);
+                return Semantics(
+                  button: true,
+                  selected: selected,
+                  label: 'Option $letter',
+                  child: SizedBox(
+                    height: 44,
+                    child: GraterCard(
+                      onTap: _submitting ? null : () => _selectOption(q, i),
+                      padding: EdgeInsets.zero,
+                      borderRadius: BorderRadius.circular(
+                        GraterTokens.radiusMd,
+                      ),
+                      surfaceColor: selected
+                          ? cs.secondaryContainer
+                          : cs.surface,
+                      border: Border.all(
+                        color: selected ? cs.primary : cs.outlineVariant,
+                      ),
+                      child: Center(
+                        child: Text(
+                          letter,
+                          style: tt.titleMedium?.copyWith(
+                            color: selected
+                                ? cs.onSecondaryContainer
+                                : cs.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildConfidenceSubmitRow(
+    BuildContext ctx,
+    rust_api.QuestionDetailDto q,
+  ) {
+    final cs = Theme.of(ctx).colorScheme;
+    final options = q.qType == 'NAT'
+        ? const [('GUESS', 'Guess'), ('SURE', 'Sure')]
+        : const [('GUESS', 'Guess'), ('FIFTY', '50-50'), ('SURE', 'Sure')];
+
+    return Row(
+      children: [
+        for (var i = 0; i < options.length; i++) ...[
+          if (i > 0) const SizedBox(width: GraterTokens.sm),
+          Expanded(
+            child: Builder(
+              builder: (_) {
+                final (code, label) = options[i];
+                final (bg, fg, border) = switch (code) {
+                  'GUESS' => (
+                    cs.surfaceContainerHigh,
+                    cs.onSurface,
+                    BorderSide(color: cs.outlineVariant),
+                  ),
+                  'FIFTY' => (
+                    cs.secondaryContainer,
+                    cs.onSecondaryContainer,
+                    BorderSide.none,
+                  ),
+                  _ => (cs.primary, cs.onPrimary, BorderSide.none),
+                };
+                return FilledButton(
+                  onPressed: _submitting
+                      ? null
+                      : () {
+                          _cueTap();
+                          _submit(confidence: code);
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: bg,
+                    foregroundColor: fg,
+                    side: border,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GraterTokens.md,
+                      vertical: GraterTokens.sm,
+                    ),
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  child: Text(label),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   @override
@@ -666,37 +760,79 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     final bridge = ref.watch(bridgeProvider);
     final assetCache = ref.watch(astAssetCacheProvider);
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
 
     if (widget.questionIds.isEmpty) {
-      final tt = Theme.of(context).textTheme;
       return Scaffold(
-        appBar: AppBar(title: const Text('Sprint')),
-        body: ResponsiveColumn(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: GraterTokens.section),
-              PhosphorIcon(
-                PhosphorIconsFill.listChecks,
-                size: 40,
-                color: cs.primary,
+        appBar: AppBar(
+          title: const Text('Sprint'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
+              child: Center(
+                child: Text(
+                  '0 / 0',
+                  style: GraterTokens.captionMono.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
               ),
-              const SizedBox(height: GraterTokens.lg),
-              Text('No active sprint queue', style: tt.headlineMedium),
-              const SizedBox(height: GraterTokens.sm),
-              Text(
-                'Start a Daily Sprint from Today or drill a topic from Progress.',
-                style: tt.bodyMedium,
+            ),
+          ],
+        ),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(GraterTokens.pageMargin),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(
+                        GraterTokens.radiusLg,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: PhosphorIcon(
+                      PhosphorIconsRegular.lightning,
+                      size: 26,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: GraterTokens.lg),
+                  Text(
+                    'No active sprint queue',
+                    style: tt.headlineLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: GraterTokens.sm),
+                  Text(
+                    'Start a Daily Sprint from Today or drill a topic from Progress.',
+                    style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: GraterTokens.lg),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          ref.read(tabIndexProvider.notifier).set(0),
+                      icon: PhosphorIcon(
+                        PhosphorIconsRegular.calendarCheck,
+                        size: 18,
+                      ),
+                      label: const Text('Go to Today'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: GraterTokens.lg),
-              FilledButton.icon(
-                onPressed: () => ref.read(tabIndexProvider.notifier).set(0),
-                icon: PhosphorIcon(PhosphorIconsFill.play, size: 18),
-                label: const Text('Go to Today'),
-              ),
-            ],
+            ),
           ),
         ),
       );
@@ -710,409 +846,444 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
         !readOnly &&
         _verdict == null &&
         elapsed.inSeconds > q.expectedSecs;
+    final savedCount = _savedAttempts.length;
+    final progressValue = (_index + 1) / widget.questionIds.length;
+    final isLast = _index + 1 >= widget.questionIds.length;
 
-    final questionPane = q == null
-        ? Center(
-            child: _error == null
-                ? const CircularProgressIndicator()
-                : Text('Error: $_error'),
-          )
-        : Column(
-            children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${titles[q.topicId] ?? q.topicId} · ${q.qType}'
-                                    '${q.marks != null ? ' · ${q.marks}m' : ''}',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                  ),
-                                ),
-                                Chip(
-                                  label: Text(
-                                    _answerSourceLabel(q.answerSource),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Text(
-                              '${q.sourceLabel}'
-                              '${q.negMarks < 0 ? ' · ${q.negMarks.toStringAsFixed(2)} neg' : ''}'
-                              ' · target ${formatClock(Duration(seconds: q.expectedSecs.toInt()))}',
-                              style: Theme.of(context).textTheme.labelMedium,
-                            ),
-                            if (readOnly) ...[
-                              const SizedBox(height: 10),
-                              GraterCard(
-                                surfaceColor: GraterTokens.warningContainer(
-                                  dark,
-                                ),
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  children: [
-                                    PhosphorIcon(
-                                      PhosphorIconsFill.info,
-                                      size: 20,
-                                      color: GraterTokens.warning(dark),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        q.deprecated2027
-                                            ? 'Deprecated for GATE 2027 — read-only'
-                                            : 'No verified official key — read-only',
-                                        style: TextStyle(
-                                          color: GraterTokens.warning(dark),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                            const Divider(height: 20),
-                            if (_promptImages == null)
-                              AstView(
-                                astJson: q.promptAst,
-                                predecodedBlocks: _promptText,
-                                assetLoader: (id) =>
-                                    bridge.getAssetBytes(assetId: id),
-                                assetCache: assetCache,
-                              )
-                            else
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Scaffold(
+      appBar: AppBar(
+        shape: const Border(),
+        automaticallyImplyLeading: false,
+        leading: IconButton(
+          tooltip: 'Exit sprint',
+          icon: PhosphorIcon(PhosphorIconsRegular.x, size: 20),
+          onPressed: () => _showExitDialog(context, savedCount),
+        ),
+        actions: [
+          if (ref.watch(showStopwatchProvider))
+            Padding(
+              padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PhosphorIcon(
+                    PhosphorIconsRegular.clock,
+                    size: 16,
+                    color: overTime ? cs.error : cs.primary,
+                  ),
+                  const SizedBox(width: GraterTokens.xs),
+                  Text(
+                    formatClock(elapsed),
+                    style: GraterTokens.captionMono.copyWith(
+                      color: overTime ? cs.error : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          LinearProgressIndicator(
+            value: progressValue,
+            minHeight: 4,
+            backgroundColor: cs.surfaceContainerHighest,
+            color: cs.primary,
+          ),
+          Expanded(
+            child: q == null
+                ? Center(
+                    child: _error == null
+                        ? const CircularProgressIndicator()
+                        : Text('Error: $_error'),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(GraterTokens.pageMargin),
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: GraterTokens.sprintMaxWidth,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Metadata row 1: Topic · qType · marks + source badge
+                              Row(
                                 children: [
-                                  CropPaperFrame(
-                                    child: AstView(
-                                      astJson: '',
-                                      predecodedBlocks: _promptImages,
-                                      assetLoader: (id) =>
-                                          bridge.getAssetBytes(assetId: id),
-                                      assetCache: assetCache,
+                                  Expanded(
+                                    child: Text(
+                                      '${titles[q.topicId] ?? q.topicId} · ${q.qType}'
+                                      '${q.marks != null ? ' · ${q.marks}m' : ''}',
+                                      style: tt.titleSmall,
                                     ),
                                   ),
-                                  if (_promptText != null)
-                                    ExpansionTile(
-                                      tilePadding: EdgeInsets.zero,
-                                      title: const Text('Show question text'),
-                                      children: [
-                                        AstView(
-                                          astJson: '',
-                                          predecodedBlocks: _promptText,
-                                          assetLoader: (id) =>
-                                              bridge.getAssetBytes(assetId: id),
-                                          assetCache: assetCache,
-                                        ),
-                                      ],
-                                    ),
+                                  const SizedBox(width: GraterTokens.sm),
+                                  StatusBadge(
+                                    label: answerSourceLabel(q.answerSource),
+                                  ),
                                 ],
                               ),
-                            if (_verdict == null && !readOnly) ...[
-                              const SizedBox(height: 12),
-                              _buildOptionSelector(context, q),
-                            ],
-                            if (_verdict != null) ...[
-                              const SizedBox(height: 12),
-                              GraterCard(
-                                surfaceColor: _verdict!.isSkipped
-                                    ? GraterTokens.warningContainer(dark)
-                                    : _verdict!.isCorrect
-                                    ? GraterTokens.successContainer(dark)
-                                    : cs.errorContainer,
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            _verdict!.isSkipped
-                                                ? 'Skipped (0.0 marks)'
-                                                : _verdict!.isCorrect
-                                                ? 'Correct (${formatSignedMarks(_verdict!.scoreDelta)}) · next in ${_verdict!.nextIntervalDays.toStringAsFixed(1)}d'
-                                                : 'Incorrect (${formatSignedMarks(_verdict!.scoreDelta)})'
-                                                      '${_verdict!.falseMastery ? ' · FALSE MASTERY' : ''}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                            ),
+                              const SizedBox(height: GraterTokens.xs),
+                              // Metadata row 2: source label + tappable N/M jump pill
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      [
+                                        q.sourceLabel,
+                                        if (qTypeLabel(q.qType).isNotEmpty)
+                                          qTypeLabel(q.qType),
+                                        if (q.negMarks < 0)
+                                          '${q.negMarks.toStringAsFixed(2)} neg',
+                                      ].join(' · '),
+                                      style: tt.bodySmall,
+                                    ),
+                                  ),
+                                  const SizedBox(width: GraterTokens.sm),
+                                  Material(
+                                    color: cs.surfaceContainer,
+                                    borderRadius: BorderRadius.circular(9999),
+                                    child: InkWell(
+                                      onTap: () =>
+                                          _showQuestionJumpSheet(context),
+                                      borderRadius: BorderRadius.circular(9999),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: GraterTokens.sm,
+                                          vertical: GraterTokens.xs,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            9999,
+                                          ),
+                                          border: Border.all(
+                                            color: cs.outlineVariant,
                                           ),
                                         ),
-                                        Row(
+                                        child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            TextButton.icon(
-                                              onPressed: () {
-                                                final cur = _q;
-                                                final verdict = _verdict;
-                                                if (cur == null ||
-                                                    verdict == null) {
-                                                  return;
-                                                }
-                                                Navigator.of(
-                                                  context,
-                                                ).push<void>(
-                                                  MaterialPageRoute<void>(
-                                                    builder: (_) => AnswerReviewScreen(
-                                                      question: cur,
-                                                      verdict: verdict,
-                                                      confidence:
-                                                          _savedAttempts[cur.id]
-                                                              ?.confidence ??
-                                                          _confidence,
-                                                      elapsedMs: _frozenElapsed
-                                                          .inMilliseconds,
-                                                      taggedError:
-                                                          _savedAttempts[cur.id]
-                                                              ?.taggedError ??
-                                                          _taggedError,
-                                                      index: _index,
-                                                      total: widget
-                                                          .questionIds
-                                                          .length,
-                                                      topicTitle:
-                                                          titles[cur.topicId] ??
-                                                          cur.topicId,
-                                                      assetLoader: (id) =>
-                                                          bridge.getAssetBytes(
-                                                            assetId: id,
-                                                          ),
-                                                      assetCache: assetCache,
-                                                      onTag: _tagError,
-                                                      onNext:
-                                                          _index + 1 <
-                                                              widget
-                                                                  .questionIds
-                                                                  .length
-                                                          ? () {
-                                                              Navigator.pop(
-                                                                context,
-                                                              );
-                                                              _next();
-                                                            }
-                                                          : null,
-                                                    ),
+                                            Text(
+                                              '${_index + 1} / ${widget.questionIds.length}',
+                                              style: GraterTokens.captionMono
+                                                  .copyWith(
+                                                    color: cs.onSurface,
                                                   ),
-                                                );
-                                              },
-                                              icon: PhosphorIcon(
-                                                PhosphorIconsFill.notePencil,
-                                                size: 16,
-                                              ),
-                                              label: const Text('Review'),
                                             ),
-                                            TextButton.icon(
-                                              onPressed: _retryCurrent,
-                                              icon: PhosphorIcon(
-                                                PhosphorIconsFill
-                                                    .arrowClockwise,
-                                                size: 16,
-                                              ),
-                                              label: const Text('Retry'),
+                                            const SizedBox(
+                                              width: GraterTokens.xs,
+                                            ),
+                                            PhosphorIcon(
+                                              PhosphorIconsRegular.caretDown,
+                                              size: 13,
+                                              color: cs.onSurfaceVariant,
                                             ),
                                           ],
                                         ),
-                                      ],
-                                    ),
-                                    if (!_verdict!.isCorrect) ...[
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        _verdict!.isSkipped
-                                            ? 'Why did you skip?'
-                                            : 'Tag root cause (1-tap)',
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.labelMedium,
                                       ),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: [
-                                          for (final (code, label)
-                                              in kErrorTags)
-                                            ChoiceChip(
-                                              label: Text(label),
-                                              selected: _taggedError == code,
-                                              onSelected: (_) =>
-                                                  _tagError(code),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ],
-                            if (_verdict != null || readOnly) ...[
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Text(
-                                    'Solution',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium,
-                                  ),
-                                  const Spacer(),
-                                  TextButton(
-                                    onPressed: _toggleSolution,
-                                    child: Text(
-                                      _showSolution ? 'Hide' : 'Show solution',
                                     ),
                                   ),
                                 ],
                               ),
-                              if (_showSolution)
-                                AstView(
-                                  astJson: q.solutionAst,
+                              if (readOnly) ...[
+                                const SizedBox(height: GraterTokens.md),
+                                ReadOnlyNoticeBanner(
+                                  deprecated2027: q.deprecated2027,
+                                ),
+                              ],
+                              const SizedBox(height: GraterTokens.lg),
+                              QuestionPromptSection(
+                                promptAst: q.promptAst,
+                                promptImages: _promptImages,
+                                promptText: _promptText,
+                                assetLoader: (id) =>
+                                    bridge.getAssetBytes(assetId: id),
+                                assetCache: assetCache,
+                              ),
+                              if (_verdict == null && !readOnly) ...[
+                                if (q.qType == 'NAT') ...[
+                                  const SizedBox(height: GraterTokens.lg),
+                                  _buildNatInput(context),
+                                ] else if (_hasOptionText(q)) ...[
+                                  const SizedBox(height: GraterTokens.lg),
+                                  _buildFullTextOptions(context, q),
+                                ],
+                              ],
+                              if (_verdict != null) ...[
+                                const SizedBox(height: GraterTokens.lg),
+                                _buildVerdictCard(
+                                  context,
+                                  q: q,
+                                  verdict: _verdict!,
+                                  titles: titles,
+                                  bridge: bridge,
+                                  assetCache: assetCache,
+                                ),
+                              ],
+                              if (_verdict != null || readOnly) ...[
+                                const SizedBox(height: GraterTokens.md),
+                                SolutionCard(
+                                  solutionAst: q.solutionAst,
                                   predecodedBlocks: _solutionBlocks,
+                                  expanded: _showSolution,
+                                  onToggle: _toggleSolution,
                                   assetLoader: (id) =>
                                       bridge.getAssetBytes(assetId: id),
                                   assetCache: assetCache,
                                 ),
-                            ],
-                            if (_error != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 12),
-                                child: Text(
-                                  'Error: $_error',
-                                  style: TextStyle(color: cs.error),
+                              ],
+                              if (_error != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: GraterTokens.md,
+                                  ),
+                                  child: Text(
+                                    'Error: $_error',
+                                    style: tt.bodyMedium?.copyWith(
+                                      color: cs.error,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_verdict == null && !readOnly)
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: GraterTokens.sm,
-                          children: [
-                            for (final (code, label, icon) in const [
-                              ('GUESS', 'Guess', PhosphorIconsFill.diceFour),
-                              ('FIFTY', '50-50', PhosphorIconsFill.scales),
-                              ('SURE', 'Sure', PhosphorIconsFill.checkCircle),
-                            ])
-                              ActionChip(
-                                avatar: PhosphorIcon(icon, size: 15),
-                                label: Text(label),
-                                backgroundColor: _confidence == code
-                                    ? cs.secondaryContainer
-                                    : null,
-                                onPressed: (_submitting || !_canSubmit(q))
-                                    ? null
-                                    : () {
-                                        _cueTap();
-                                        _submit(confidence: code);
-                                      },
-                              ),
-                          ],
-                        ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          IconButton(
-                            onPressed: _index > 0 ? _previous : null,
-                            icon: PhosphorIcon(
-                              PhosphorIconsFill.caretLeft,
-                              size: 20,
-                            ),
+                              const SizedBox(height: GraterTokens.lg),
+                            ],
                           ),
-                          const Spacer(),
-                          if (_verdict == null && !readOnly) ...[
-                            OutlinedButton(
-                              onPressed: _submitting
-                                  ? null
-                                  : () => _submit(skip: true),
-                              child: const Text('Skip'),
-                            ),
-                            const SizedBox(width: 8),
-                            FilledButton(
-                              onPressed: (_submitting || !_canSubmit(q))
-                                  ? null
-                                  : _submit,
-                              child: const Text('Submit'),
-                            ),
-                          ] else
-                            FilledButton.icon(
-                              onPressed: _index + 1 < widget.questionIds.length
-                                  ? _next
-                                  : () => _finishSprint(context),
-                              icon: PhosphorIcon(
-                                _index + 1 < widget.questionIds.length
-                                    ? PhosphorIconsFill.arrowRight
-                                    : PhosphorIconsFill.check,
-                                size: 18,
-                              ),
-                              label: Text(
-                                _index + 1 < widget.questionIds.length
-                                    ? 'Next'
-                                    : 'Done',
-                              ),
-                            ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-              ),
-            ],
-          );
-
-    final savedCount = _savedAttempts.length;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Sprint (${_index + 1}/${widget.questionIds.length})'),
-        actions: [
-          if (ref.watch(showStopwatchProvider))
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: GraterTokens.sm),
-              child: Center(
-                child: Text(
-                  formatClock(elapsed),
-                  style: overTime
-                      ? GraterTokens.captionMono.copyWith(color: cs.error)
-                      : GraterTokens.captionMono,
-                ),
-              ),
-            ),
-          IconButton(
-            tooltip: 'Sprint questions',
-            icon: PhosphorIcon(PhosphorIconsFill.listChecks, size: 20),
-            onPressed: () => _showQuestionJumpSheet(context),
-          ),
-          IconButton(
-            tooltip: 'Exit sprint',
-            icon: PhosphorIcon(PhosphorIconsFill.x, size: 20),
-            onPressed: () => _showExitDialog(context, savedCount),
           ),
         ],
       ),
-      body: questionPane,
+      bottomNavigationBar: q == null
+          ? null
+          : GraterBottomActionBar(
+              maxWidth: GraterTokens.sprintMaxWidth,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_verdict == null &&
+                      !readOnly &&
+                      q.qType != 'NAT' &&
+                      !_hasOptionText(q)) ...[
+                    _buildDockedLetterBar(context, q),
+                    const SizedBox(height: GraterTokens.sm),
+                  ],
+                  if (_verdict == null && !readOnly)
+                    _canSubmit(q)
+                        ? _buildConfidenceSubmitRow(context, q)
+                        : SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: _submitting
+                                  ? null
+                                  : () => _submit(skip: true),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(44),
+                              ),
+                              child: const Text('Skip'),
+                            ),
+                          )
+                  else
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: isLast
+                            ? () => _finishSprint(context)
+                            : _next,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(44),
+                        ),
+                        child: Text(isLast ? 'Finish sprint' : 'Next'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildVerdictCard(
+    BuildContext context, {
+    required rust_api.QuestionDetailDto q,
+    required rust_api.AttemptVerdictDto verdict,
+    required Map<String, String> titles,
+    required GraterBridge bridge,
+    required AstAssetCache assetCache,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    final (bg, fg, borderCol, icon) = verdict.isSkipped
+        ? (
+            GraterTokens.warningContainer(dark),
+            GraterTokens.onWarningContainer(dark),
+            GraterTokens.warning(dark),
+            PhosphorIconsFill.skipForward,
+          )
+        : verdict.isCorrect
+        ? (
+            GraterTokens.successContainer(dark),
+            GraterTokens.onSuccessContainer(dark),
+            GraterTokens.success(dark),
+            PhosphorIconsFill.checkCircle,
+          )
+        : (
+            cs.errorContainer,
+            cs.onErrorContainer,
+            cs.error,
+            PhosphorIconsFill.xCircle,
+          );
+
+    final headline = verdict.isSkipped
+        ? 'Skipped (0.00)'
+        : verdict.isCorrect
+        ? 'Correct (${formatSignedMarks(verdict.scoreDelta)}) · next in ${verdict.nextIntervalDays.toStringAsFixed(1)}d'
+        : 'Incorrect (${formatSignedMarks(verdict.scoreDelta)})';
+
+    final intervalPart = verdict.falseMastery
+        ? 'FSRS reset to ${verdict.nextIntervalDays.toStringAsFixed(1)}d'
+        : 'next in ${verdict.nextIntervalDays.toStringAsFixed(1)}d';
+
+    final subtitleParts = [
+      'Answered in ${_frozenElapsed.inSeconds}s',
+      if (!verdict.isCorrect) 'Answer: ${verdict.correctAnswerDisplay}',
+      if (!verdict.isCorrect) intervalPart,
+    ];
+
+    return GraterCard(
+      surfaceColor: bg,
+      borderRadius: BorderRadius.circular(GraterTokens.radius),
+      border: Border.all(color: borderCol),
+      padding: const EdgeInsets.all(GraterTokens.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              PhosphorIcon(icon, size: 22, color: fg),
+              const SizedBox(width: GraterTokens.sm),
+              Expanded(
+                child: Text(
+                  headline,
+                  style: tt.titleMedium?.copyWith(
+                    color: fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (verdict.falseMastery) ...[
+                const SizedBox(width: GraterTokens.sm),
+                StatusBadge(
+                  label: 'FALSE MASTERY',
+                  background: GraterTokens.warningContainer(dark),
+                  foreground: GraterTokens.onWarningContainer(dark),
+                  border: Border.all(
+                    color: GraterTokens.warning(dark).withValues(alpha: 0.4),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: GraterTokens.xs),
+          Text(
+            subtitleParts.join(' · '),
+            style: tt.bodySmall?.copyWith(
+              color: fg.withValues(alpha: 0.9),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: GraterTokens.sm),
+          Wrap(
+            spacing: GraterTokens.sm,
+            runSpacing: GraterTokens.xs,
+            children: [
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: fg),
+                onPressed: () {
+                  final saved = _savedAttempts[q.id];
+                  final userLabel = _formatUserSelection(
+                    qType: q.qType,
+                    isSkipped: verdict.isSkipped,
+                    mcqSelected: saved?.mcqSelected ?? _mcqSelected,
+                    msqMask: saved?.msqMask ?? _msqMask,
+                    natText: saved?.natText ?? _natCtrl.text,
+                  );
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => AnswerReviewScreen(
+                        question: q,
+                        verdict: verdict,
+                        confidence: saved?.confidence ?? _confidence,
+                        userSelectionLabel: userLabel,
+                        elapsedMs: _frozenElapsed.inMilliseconds,
+                        taggedError: saved?.taggedError ?? _taggedError,
+                        index: _index,
+                        total: widget.questionIds.length,
+                        topicTitle: titles[q.topicId] ?? q.topicId,
+                        assetLoader: (id) => bridge.getAssetBytes(assetId: id),
+                        assetCache: assetCache,
+                        onTag: _tagError,
+                        onNext: _index + 1 < widget.questionIds.length
+                            ? () {
+                                Navigator.pop(context);
+                                _next();
+                              }
+                            : null,
+                      ),
+                    ),
+                  );
+                },
+                icon: PhosphorIcon(PhosphorIconsRegular.notePencil, size: 16),
+                label: const Text('Review'),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: fg),
+                onPressed: _retryCurrent,
+                icon: PhosphorIcon(
+                  PhosphorIconsRegular.arrowClockwise,
+                  size: 16,
+                ),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+          if (!verdict.isCorrect) ...[
+            const SizedBox(height: GraterTokens.sm),
+            Text(
+              verdict.isSkipped
+                  ? 'Why did you skip?'
+                  : 'Tag root cause (1-tap)',
+              style: tt.labelSmall?.copyWith(color: fg),
+            ),
+            const SizedBox(height: GraterTokens.xs),
+            Wrap(
+              spacing: GraterTokens.xs,
+              runSpacing: GraterTokens.xs,
+              children: [
+                for (final (code, label) in kErrorTags)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _taggedError == code,
+                    backgroundColor: cs.surfaceContainerLowest,
+                    selectedColor: cs.primary,
+                    labelStyle: tt.labelMedium?.copyWith(
+                      color: _taggedError == code ? cs.onPrimary : cs.onSurface,
+                    ),
+                    side: BorderSide(
+                      color: _taggedError == code
+                          ? cs.primary
+                          : cs.outlineVariant,
+                    ),
+                    onSelected: (_) => _tagError(code),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -1120,97 +1291,118 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
+        final tt = Theme.of(ctx).textTheme;
         final dark = Theme.of(ctx).brightness == Brightness.dark;
-        return Padding(
-          padding: const EdgeInsets.all(GraterTokens.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Sprint questions',
-                style: Theme.of(ctx).textTheme.titleMedium,
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              GraterTokens.pageMargin,
+              0,
+              GraterTokens.pageMargin,
+              GraterTokens.xl,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: GraterTokens.sprintMaxWidth,
               ),
-              const SizedBox(height: GraterTokens.xs),
-              Text(
-                'Jump back to any completed or skipped item',
-                style: Theme.of(ctx).textTheme.bodySmall,
-              ),
-              const SizedBox(height: GraterTokens.md),
-              Wrap(
-                spacing: GraterTokens.sm,
-                runSpacing: GraterTokens.sm,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < widget.questionIds.length; i++)
-                    _jumpCell(ctx, i, cs),
+                  Text('Sprint questions', style: tt.titleMedium),
+                  const SizedBox(height: GraterTokens.xs),
+                  Text(
+                    'Jump to any question in this sprint',
+                    style: tt.bodySmall,
+                  ),
+                  const SizedBox(height: GraterTokens.md),
+                  LayoutBuilder(
+                    builder: (_, box) {
+                      const gap = GraterTokens.sm;
+                      final cellWidth = (box.maxWidth - gap * 3) / 4;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (var i = 0; i < widget.questionIds.length; i++)
+                            SizedBox(
+                              width: cellWidth,
+                              child: _jumpCell(ctx, i, cs, dark),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: GraterTokens.md),
+                  const Divider(height: 1),
+                  const SizedBox(height: GraterTokens.sm),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _legendDot(ctx, GraterTokens.success(dark), 'Done'),
+                      _legendDot(ctx, GraterTokens.warning(dark), 'Skipped'),
+                      _legendDot(ctx, cs.primary, 'Current'),
+                      _legendDot(ctx, cs.outlineVariant, 'Upcoming'),
+                    ],
+                  ),
                 ],
               ),
-              const SizedBox(height: GraterTokens.md),
-              Wrap(
-                spacing: GraterTokens.sm,
-                runSpacing: GraterTokens.sm,
-                children: [
-                  StatusBadge(
-                    label: 'Correct',
-                    background: GraterTokens.successContainer(dark),
-                    foreground: GraterTokens.success(dark),
-                  ),
-                  StatusBadge(
-                    label: 'Wrong',
-                    background: cs.errorContainer,
-                    foreground: cs.onErrorContainer,
-                  ),
-                  StatusBadge(
-                    label: 'Skipped',
-                    background: GraterTokens.warningContainer(dark),
-                    foreground: GraterTokens.warning(dark),
-                  ),
-                  StatusBadge(
-                    label: 'Current',
-                    background: cs.primaryContainer,
-                    foreground: cs.onPrimaryContainer,
-                  ),
-                  StatusBadge(
-                    label: 'Upcoming',
-                    background: cs.surfaceContainerHigh,
-                    foreground: cs.onSurfaceVariant,
-                  ),
-                ],
-              ),
-              const SizedBox(height: GraterTokens.sm),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _jumpCell(BuildContext ctx, int i, ColorScheme cs) {
+  Widget _legendDot(BuildContext ctx, Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: GraterTokens.xs),
+      Text(
+        label,
+        style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    ],
+  );
+
+  Widget _jumpCell(BuildContext ctx, int i, ColorScheme cs, bool dark) {
     final targetId = widget.questionIds[i];
     final saved = _savedAttempts[targetId];
     final isCurrent = i == _index;
-    final dark = Theme.of(ctx).brightness == Brightness.dark;
-    Color bg = cs.surfaceContainerHigh;
+    Color bg = cs.surfaceContainer;
     Color fg = cs.onSurfaceVariant;
+    IconData? icon;
     if (isCurrent) {
-      bg = cs.primaryContainer;
-      fg = cs.onPrimaryContainer;
+      bg = cs.primary;
+      fg = cs.onPrimary;
     } else if (saved != null) {
       if (saved.verdict.isSkipped) {
         bg = GraterTokens.warningContainer(dark);
-        fg = GraterTokens.warning(dark);
+        fg = GraterTokens.onWarningContainer(dark);
+        icon = PhosphorIconsFill.skipForward;
       } else if (saved.verdict.isCorrect) {
         bg = GraterTokens.successContainer(dark);
-        fg = GraterTokens.success(dark);
+        fg = GraterTokens.onSuccessContainer(dark);
+        icon = PhosphorIconsFill.checkCircle;
       } else {
         bg = cs.errorContainer;
         fg = cs.onErrorContainer;
+        icon = PhosphorIconsFill.xCircle;
       }
     }
-    return SizedBox(
-      width: 44,
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
       child: InkWell(
         onTap: () {
           Navigator.pop(ctx);
@@ -1218,16 +1410,20 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           _loadCurrent();
         },
         borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
-        child: Container(
+        child: SizedBox(
           height: 44,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
-          ),
-          child: Text(
-            '${i + 1}',
-            style: GraterTokens.mono(size: 13).copyWith(color: fg),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${i + 1}',
+                style: GraterTokens.mono(size: 14).copyWith(color: fg),
+              ),
+              if (icon != null) ...[
+                const SizedBox(width: GraterTokens.xs),
+                PhosphorIcon(icon, size: 14, color: fg),
+              ],
+            ],
           ),
         ),
       ),
@@ -1245,13 +1441,22 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           '${widget.questionIds.length - savedCount} from Today.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Keep going'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Exit sprint'),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Keep going'),
+                ),
+              ),
+              const SizedBox(width: GraterTokens.sm),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Exit sprint'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1296,6 +1501,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      backgroundColor: cs.surface,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.85,
@@ -1421,10 +1627,18 @@ class _SavedAttemptsReviewRouteState extends State<_SavedAttemptsReviewRoute> {
       );
     }
     final queueIdx = widget.questionIds.indexOf(attempt.itemId);
+    final userLabel = _formatUserSelection(
+      qType: attempt.qType,
+      isSkipped: attempt.verdict.isSkipped,
+      mcqSelected: attempt.mcqSelected,
+      msqMask: attempt.msqMask,
+      natText: attempt.natText,
+    );
     return AnswerReviewScreen(
       question: q,
       verdict: attempt.verdict,
       confidence: attempt.confidence,
+      userSelectionLabel: userLabel,
       taggedError: attempt.taggedError,
       elapsedMs: attempt.elapsed.inMilliseconds,
       index: queueIdx < 0 ? _pos : queueIdx,

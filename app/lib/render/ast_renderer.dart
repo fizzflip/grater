@@ -26,6 +26,60 @@ List<Map<String, dynamic>>? decodeAstBlocks(String astJson) {
   }
 }
 
+/// Splits a decoded prompt AST into crop-paper `asset_image` blocks and
+/// remaining text blocks (used as a collapsible transcript under crops).
+({List<Map<String, dynamic>>? images, List<Map<String, dynamic>>? rest})
+splitPromptAst(String astJson) {
+  final prompt = decodeAstBlocks(astJson);
+  if (prompt == null) return (images: null, rest: null);
+  final images = <Map<String, dynamic>>[];
+  final rest = <Map<String, dynamic>>[];
+  for (final block in prompt) {
+    if (block['t'] == 'asset_image') {
+      images.add(block);
+    } else {
+      rest.add(block);
+    }
+  }
+  if (images.isEmpty) {
+    return (images: null, rest: prompt);
+  }
+  return (images: images, rest: rest.isEmpty ? null : rest);
+}
+
+/// Decodes `options_json` (JSON list or `A`-`D`/`0`-`3` map) into 4 option labels.
+/// Returns `null` when options text is absent or empty.
+List<String>? decodeOptionLabels(String? optionsJson, {String? questionId}) {
+  if (optionsJson == null || optionsJson.trim().isEmpty) return null;
+  try {
+    final dynamic decoded = jsonDecode(optionsJson);
+    if (decoded is List && decoded.isNotEmpty) {
+      return [
+        for (var i = 0; i < 4; i++)
+          if (i < decoded.length)
+            decoded[i].toString()
+          else
+            'Option ${String.fromCharCode(65 + i)}',
+      ];
+    }
+    if (decoded is Map && decoded.isNotEmpty) {
+      return [
+        for (var i = 0; i < 4; i++)
+          (decoded[String.fromCharCode(65 + i)] ?? decoded[i.toString()])
+                  ?.toString() ??
+              'Option ${String.fromCharCode(65 + i)}',
+      ];
+    }
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint(
+        'Failed to parse optionsJson${questionId == null ? '' : ' for $questionId'}: $e',
+      );
+    }
+  }
+  return null;
+}
+
 /// Renders pre-compiled AST JSON blocks emitted by gate_pack.
 /// Upstream corpus has zero LaTeX, so math blocks are shown as monospace text.
 class AstView extends StatelessWidget {
