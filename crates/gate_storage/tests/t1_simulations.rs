@@ -23,11 +23,7 @@ struct RawEvent {
 }
 
 fn insert_raw_event(engine: &mut StorageEngine, ev: &RawEvent) {
-    let event_type = match ev.payload {
-        SyncEventPayload::Attempt { .. } => "ATTEMPT",
-        SyncEventPayload::ErrorTag { .. } => "ERROR_TAG",
-        SyncEventPayload::PrefUpdated { .. } => "PREF",
-    };
+    let event_type = ev.payload.event_type();
     let payload_json = serde_json::to_string(&ev.payload).unwrap();
     let tx = engine.conn.transaction().unwrap();
     tx.execute(

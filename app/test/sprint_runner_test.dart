@@ -7,6 +7,9 @@ import 'package:grater/bridge/api.dart' as rust_api;
 import 'package:grater/features/sprint/sprint_runner_screen.dart';
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
+import 'package:grater/theme/grater_theme.dart';
+import 'package:grater/widgets/grater_widgets.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import 'fake_bridge.dart';
 
@@ -278,10 +281,10 @@ void main() {
 
     final cardFinder = find.ancestor(
       of: find.text('Skipped (0.0 marks)'),
-      matching: find.byType(Card),
+      matching: find.byType(GraterCard),
     );
-    final card = tester.widget<Card>(cardFinder);
-    expect(card.color, Colors.amber.withValues(alpha: 0.14));
+    final card = tester.widget<GraterCard>(cardFinder);
+    expect(card.surfaceColor, GraterTokens.warningContainer(false));
 
     final doneBtn = find.widgetWithText(FilledButton, 'Done');
     expect(tester.widget<FilledButton>(doneBtn).onPressed, isNotNull);
@@ -392,7 +395,7 @@ void main() {
 
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.tap(find.byIcon(PhosphorIconsFill.caretLeft));
     await tester.pumpAndSettle();
 
     // Prior verdict restored read-only (no duplicate submit possible).

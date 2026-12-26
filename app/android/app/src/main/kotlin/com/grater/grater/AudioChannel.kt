@@ -3,15 +3,25 @@ package com.grater.grater
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
-/// Offline WAV playback for the design's sound-effects toggle (off by default).
+/** Offline WAV playback for the design's sound-effects toggle (off by default). */
 object AudioChannel {
+  private const val TAG = "AudioChannel"
   private const val CHANNEL = "com.grater.grater/audio"
+  private val ALLOWED_SOUNDS = listOf("tap", "success")
+
+  private var pool: SoundPool? = null
+  private val soundIds = mutableMapOf<String, Int>()
+  private val readyIds = mutableSetOf<Int>()
+  private val pendingPlay = mutableSetOf<Int>()
 
   fun register(context: Context, messenger: BinaryMessenger) {
-    val pool = SoundPool.Builder()
+    release()
+    val appContext = context.applicationContext
+    val newPool = SoundPool.Builder()
       .setMaxStreams(2)
       .setAudioAttributes(
         AudioAttributes.Builder()
@@ -20,27 +30,77 @@ object AudioChannel {
           .build()
       )
       .build()
+
+    newPool.setOnLoadCompleteListener { sp, sampleId, status ->
+      val shouldPlay = synchronized(this) {
+        if (status == 0) {
+          readyIds.add(sampleId)
+          pendingPlay.remove(sampleId)
+        } else {
+          pendingPlay.remove(sampleId)
+          Log.w(TAG, "SoundPool failed to load sampleId=$sampleId status=$status")
+          false
+        }
+      }
+      if (shouldPlay) {
+        sp.play(sampleId, 0.7f, 0.7f, 1, 0, 1f)
+      }
+    }
+
+    for (name in ALLOWED_SOUNDS) {
+      try {
+        appContext.assets.openFd("flutter_assets/assets/sounds/$name.wav").use { afd ->
+          val id = newPool.load(afd, 1)
+          if (id != 0) {
+            synchronized(this) { soundIds[name] = id }
+          } else {
+            Log.w(TAG, "SoundPool.load returned 0 for $name")
+          }
+        }
+      } catch (e: Exception) {
+        Log.w(TAG, "Failed to preload sound asset '$name'", e)
+      }
+    }
+    pool = newPool
+
     MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
       if (call.method != "play") {
         result.notImplemented()
         return@setMethodCallHandler
       }
       val name = call.argument<String>("name") ?: "tap"
-      if (name != "tap" && name != "success") {
-        result.success(null)
+      if (name !in ALLOWED_SOUNDS) {
+        result.error("INVALID_SOUND", "Unknown sound name: $name", null)
         return@setMethodCallHandler
       }
-      try {
-        val afd = context.assets.openFd("flutter_assets/sounds/$name.wav")
-        val id = pool.load(afd, 1)
-        afd.close()
-        pool.setOnLoadCompleteListener { sp, soundId, status ->
-          if (status == 0) sp.play(soundId, 0.7f, 0.7f, 0, 0, 1f)
-        }
-        result.success(null)
-      } catch (e: Exception) {
-        result.success(null)
+      val activePool = pool
+      val sampleId = synchronized(this) { soundIds[name] }
+      if (activePool == null || sampleId == null) {
+        result.error("AUDIO_UNAVAILABLE", "Sound '$name' is not loaded", null)
+        return@setMethodCallHandler
       }
+      val readyNow = synchronized(this) {
+        if (sampleId in readyIds) {
+          true
+        } else {
+          pendingPlay.add(sampleId)
+          false
+        }
+      }
+      if (readyNow) {
+        activePool.play(sampleId, 0.7f, 0.7f, 1, 0, 1f)
+      }
+      result.success(null)
     }
+  }
+
+  fun release() {
+    synchronized(this) {
+      soundIds.clear()
+      readyIds.clear()
+      pendingPlay.clear()
+    }
+    pool?.release()
+    pool = null
   }
 }

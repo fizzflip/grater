@@ -263,6 +263,11 @@ def verify_apk(
                 )
             _check_elf64_16k_alignment(z.read(so_name), so_name, errors)
 
+        for sound_name in ("tap.wav", "success.wav"):
+            sound_entry = f"assets/flutter_assets/assets/sounds/{sound_name}"
+            if sound_entry not in names:
+                errors.append(f"Missing bundled sound asset: {sound_entry}")
+
         manifest_name = "assets/flutter_assets/assets/pack_manifest.json"
         db_name = "assets/flutter_assets/assets/content.db"
         if manifest_name not in names:

@@ -9,7 +9,7 @@ use gate_analytics::{
     BleedRow, CalibrationRow, DetoxPrescription, DiagnosticDashboard, QuadrantRow, RoiRow,
     build_dashboard,
 };
-use gate_domain::{ConfidenceLevel, ErrorCategory, SyncEventPayload, now_ms};
+use gate_domain::{ConfidenceLevel, ErrorCategory, MS_PER_DAY_MS, SyncEventPayload, now_ms};
 use gate_scheduler::{
     AttemptRequest, AttemptVerdict, DailyPlan, PlanBucket, PlannedItem, UserResponse,
     build_daily_plan, evaluate_and_schedule,
@@ -293,6 +293,7 @@ pub struct MistakeRowDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SprintHistoryRowDto {
     pub session_id: String,
+    pub mode: String,
     pub started_at_ms: i64,
     pub finished_at_ms: Option<i64>,
     pub total_score: f64,
@@ -448,6 +449,17 @@ pub fn init_app() {
 }
 
 const EXAM_DATE_PREF_KEY: &str = "exam_date_iso";
+const ONBOARDING_DONE_PREF_KEY: &str = "onboarding_done";
+
+fn parse_session_mode(raw: &str) -> Result<&'static str> {
+    match raw {
+        "DAILY_SPRINT" => Ok("DAILY_SPRINT"),
+        "TOPIC_DRILL" => Ok("TOPIC_DRILL"),
+        "FULL_CBT" => Ok("FULL_CBT"),
+        "DETOX" => Ok("DETOX"),
+        other => bail!("invalid session mode: {other}"),
+    }
+}
 
 fn read_exam_date_pref(conn: &rusqlite::Connection) -> Result<Option<String>> {
     let raw: Option<String> = conn
@@ -766,7 +778,7 @@ pub async fn get_mistakes(
         parse_error_tag(tag)?;
     }
     with_runtime(move |rt| {
-        let cutoff = now_ms() - i64::from(window_days) * 86_400_000;
+        let cutoff = now_ms().saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
         let tag = error_tag.as_deref();
         let mut stmt = rt.storage.conn.prepare(
             "SELECT a.attempt_id, a.item_id, a.topic_id,
@@ -807,11 +819,67 @@ pub async fn get_mistakes(
     .await
 }
 
+/// Starts a deterministic sprint session recorded in `sync_events` and projected into `mock_sessions`.
+pub async fn start_sprint_session(mode: String) -> Result<String> {
+    let valid_mode = parse_session_mode(&mode)?.to_string();
+    let ts_ms = now_ms();
+    with_runtime(move |rt| {
+        let session_id = ulid::Ulid::generate().to_string();
+        rt.storage.record_event(
+            ts_ms,
+            &SyncEventPayload::SessionStarted {
+                session_id: session_id.clone(),
+                mode: valid_mode,
+            },
+        )?;
+        Ok(session_id)
+    })
+    .await
+}
+
+/// Finalizes a sprint session by aggregating its recorded attempts from SQLite.
+pub async fn finish_sprint_session(session_id: String) -> Result<()> {
+    let ts_ms = now_ms();
+    with_runtime(move |rt| {
+        let exists: Option<i64> = rt
+            .storage
+            .conn
+            .query_row(
+                "SELECT 1 FROM mock_sessions WHERE session_id = ?1 LIMIT 1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            bail!("session not found: {session_id}");
+        }
+        let (total_score, neg_bleed): (f64, f64) = rt.storage.conn.query_row(
+            "SELECT
+                COALESCE(SUM(score_delta), 0.0),
+                COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0)
+             FROM attempts
+             WHERE session_id = ?1",
+            params![session_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        rt.storage.record_event(
+            ts_ms,
+            &SyncEventPayload::SessionFinished {
+                session_id,
+                total_score,
+                neg_bleed,
+            },
+        )?;
+        Ok(())
+    })
+    .await
+}
+
 /// Completed sprint sessions with per-session attempt aggregates.
 pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> {
     with_runtime(move |rt| {
         let mut stmt = rt.storage.conn.prepare(
-            "SELECT s.session_id, s.started_at_ms, s.finished_at_ms,
+            "SELECT s.session_id, s.mode, s.started_at_ms, s.finished_at_ms,
                     COALESCE(s.total_score, 0.0), COALESCE(s.neg_bleed, 0.0),
                     COUNT(a.attempt_id),
                     COALESCE(SUM(a.is_correct), 0),
@@ -829,15 +897,16 @@ pub async fn get_sprint_history(limit: u32) -> Result<Vec<SprintHistoryRowDto>> 
             .query_map(params![i64::from(limit)], |r| {
                 Ok(SprintHistoryRowDto {
                     session_id: r.get(0)?,
-                    started_at_ms: r.get(1)?,
-                    finished_at_ms: r.get(2)?,
-                    total_score: r.get(3)?,
-                    neg_bleed: r.get(4)?,
-                    total_questions: r.get(5)?,
-                    correct: r.get(6)?,
-                    skipped: r.get(7)?,
-                    wrong: r.get(8)?,
-                    elapsed_ms: r.get(9)?,
+                    mode: r.get(1)?,
+                    started_at_ms: r.get(2)?,
+                    finished_at_ms: r.get(3)?,
+                    total_score: r.get(4)?,
+                    neg_bleed: r.get(5)?,
+                    total_questions: r.get(6)?,
+                    correct: r.get(7)?,
+                    skipped: r.get(8)?,
+                    wrong: r.get(9)?,
+                    elapsed_ms: r.get(10)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -964,11 +1033,20 @@ pub async fn export_user_data() -> Result<String> {
     .await
 }
 
-/// Clears local review history and mistake tags while preserving the offline corpus
-/// and exam date. Removes the corresponding events so replay stays deterministic.
+/// Clears local review history and mistake tags while preserving the offline corpus,
+/// exam date, and onboarding completion flag. Removes the corresponding events so replay stays deterministic.
 pub async fn reset_progress() -> Result<()> {
     with_runtime(|rt| {
         let exam_date = read_exam_date_pref(&rt.storage.conn)?;
+        let onboarding_done: Option<String> = rt
+            .storage
+            .conn
+            .query_row(
+                "SELECT val_json FROM user_prefs WHERE key = ?1",
+                params![ONBOARDING_DONE_PREF_KEY],
+                |r| r.get(0),
+            )
+            .optional()?;
         let tx = rt.storage.conn.transaction()?;
         tx.execute_batch(
             "DELETE FROM attempts;
@@ -978,12 +1056,22 @@ pub async fn reset_progress() -> Result<()> {
              DELETE FROM sync_events;",
         )?;
         tx.commit()?;
+        let ts = now_ms();
         if let Some(iso) = exam_date {
             rt.storage.record_event(
-                now_ms(),
+                ts,
                 &SyncEventPayload::PrefUpdated {
                     key: EXAM_DATE_PREF_KEY.into(),
                     val_json: serde_json::to_string(&iso)?,
+                },
+            )?;
+        }
+        if let Some(val_json) = onboarding_done {
+            rt.storage.record_event(
+                ts,
+                &SyncEventPayload::PrefUpdated {
+                    key: ONBOARDING_DONE_PREF_KEY.into(),
+                    val_json,
                 },
             )?;
         }

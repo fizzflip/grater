@@ -4,18 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
+import '../../core/app_constants.dart';
 import '../../render/ast_renderer.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
-
-const _reviewErrorTags = [
-  ('CONCEPT_GAP', 'Concept'),
-  ('FORGOT_FORMULA', 'Formula'),
-  ('SILLY_CALC', 'Calc'),
-  ('MISREAD', 'Misread'),
-  ('MSQ_PARTIAL', 'MSQ-1'),
-  ('TIME_PRESSURE', 'Time'),
-];
 
 /// "Sprint (3/12 · Answer Review)" from the Stitch design.
 class AnswerReviewScreen extends StatefulWidget {
@@ -30,6 +22,7 @@ class AnswerReviewScreen extends StatefulWidget {
   final Future<(String, Uint8List)> Function(String) assetLoader;
   final AstAssetCache assetCache;
   final Future<void> Function(String) onTag;
+  final VoidCallback? onPrevious;
   final VoidCallback? onNext;
 
   const AnswerReviewScreen({
@@ -45,6 +38,7 @@ class AnswerReviewScreen extends StatefulWidget {
     required this.assetLoader,
     required this.assetCache,
     required this.onTag,
+    this.onPrevious,
     this.onNext,
   });
 
@@ -55,6 +49,7 @@ class AnswerReviewScreen extends StatefulWidget {
 class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   bool _showPrompt = false;
   String? _taggedError;
+  String? _tagError;
 
   @override
   void initState() {
@@ -63,11 +58,36 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant AnswerReviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.question.id != widget.question.id) {
+      _showPrompt = false;
+      _taggedError = widget.taggedError;
+      _tagError = null;
+    }
+  }
+
+  Future<void> _selectTag(String code) async {
+    try {
+      await widget.onTag(code);
+      if (!mounted) return;
+      setState(() {
+        _taggedError = code;
+        _tagError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _tagError = 'Failed to tag error: $e');
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final v = widget.verdict;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final confLabel = formatConfidenceLabel(widget.confidence);
 
     return Scaffold(
       appBar: AppBar(
@@ -111,8 +131,8 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                     v.isSkipped
                         ? 'Skipped (0.0 marks)'
                         : v.isCorrect
-                        ? 'Correct (+${v.scoreDelta.toStringAsFixed(2)})'
-                        : 'Incorrect (${v.scoreDelta.toStringAsFixed(2)})',
+                        ? 'Correct (${formatSignedMarks(v.scoreDelta)})'
+                        : 'Incorrect (${formatSignedMarks(v.scoreDelta)})',
                     style: tt.headlineMedium?.copyWith(
                       color: v.isCorrect
                           ? GraterTokens.success(dark)
@@ -120,16 +140,13 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                     ),
                   ),
                   const SizedBox(height: GraterTokens.xs),
-                  Text(
-                    '${formatElapsedMs(widget.elapsedMs)} · Your pick · ${widget.confidence}',
-                    style: tt.bodySmall,
-                  ),
+                  Text(formatElapsedMs(widget.elapsedMs), style: tt.bodySmall),
                   const SizedBox(height: GraterTokens.md),
                   Wrap(
                     spacing: GraterTokens.sm,
                     runSpacing: GraterTokens.sm,
                     children: [
-                      StatusBadge(label: 'Your pick · ${widget.confidence}'),
+                      StatusBadge(label: 'Confidence · $confLabel'),
                       StatusBadge(
                         label: v.isCorrect ? 'Correct' : 'Needs review',
                         background: v.isCorrect
@@ -184,33 +201,46 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
               spacing: GraterTokens.sm,
               runSpacing: GraterTokens.sm,
               children: [
-                for (final (code, label) in _reviewErrorTags)
+                for (final (code, label) in kErrorTags)
                   ChoiceChip(
                     label: Text(label),
                     selected: _taggedError == code,
-                    onSelected: (_) async {
-                      await widget.onTag(code);
-                      if (mounted) setState(() => _taggedError = code);
-                    },
+                    onSelected: (_) => _selectTag(code),
                   ),
               ],
             ),
+            if (_tagError != null) ...[
+              const SizedBox(height: GraterTokens.sm),
+              Text(_tagError!, style: tt.bodySmall?.copyWith(color: cs.error)),
+            ],
             const SizedBox(height: GraterTokens.lg),
             Text('FSRS scheduling', style: tt.titleMedium),
             const SizedBox(height: GraterTokens.sm),
             GraterCard(
               child: Text(
                 v.falseMastery
-                    ? 'Next due: ${v.nextIntervalDays.toStringAsFixed(0)}d (Reset)'
-                    : 'Next due: ${v.nextIntervalDays.toStringAsFixed(0)}d',
+                    ? 'Next due: ${v.nextIntervalDays.toStringAsFixed(1)}d (Reset)'
+                    : 'Next due: ${v.nextIntervalDays.toStringAsFixed(1)}d',
                 style: GraterTokens.mono(),
               ),
             ),
             const SizedBox(height: GraterTokens.lg),
-            if (widget.onNext != null)
-              FilledButton(
-                onPressed: widget.onNext,
-                child: const Text('Next question'),
+            if (widget.onPrevious != null || widget.onNext != null)
+              Row(
+                children: [
+                  if (widget.onPrevious != null)
+                    OutlinedButton.icon(
+                      onPressed: widget.onPrevious,
+                      icon: PhosphorIcon(PhosphorIconsFill.caretLeft, size: 16),
+                      label: const Text('Previous'),
+                    ),
+                  const Spacer(),
+                  if (widget.onNext != null)
+                    FilledButton(
+                      onPressed: widget.onNext,
+                      child: const Text('Next question'),
+                    ),
+                ],
               ),
             const SizedBox(height: GraterTokens.section),
           ],

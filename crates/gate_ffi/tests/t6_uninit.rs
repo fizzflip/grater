@@ -4,10 +4,10 @@
 //! runtime is guaranteed to be `None` regardless of test scheduling order.
 
 use gate_ffi::api::{
-    export_user_data, get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date,
-    get_mistakes, get_question_detail, get_sprint_history, get_topic_question_ids,
+    export_user_data, finish_sprint_session, get_asset_bytes, get_daily_plan, get_diagnostics,
+    get_exam_date, get_mistakes, get_question_detail, get_sprint_history, get_topic_question_ids,
     get_topic_titles, get_user_prefs, reset_progress, search_offline, set_exam_date, set_user_pref,
-    submit_attempt, tag_attempt_error,
+    start_sprint_session, submit_attempt, tag_attempt_error,
 };
 
 #[tokio::test]
@@ -60,8 +60,16 @@ async fn all_commands_reject_before_init_engine() {
             .to_string(),
         export_user_data().await.unwrap_err().to_string(),
         reset_progress().await.unwrap_err().to_string(),
+        start_sprint_session("DAILY_SPRINT".into())
+            .await
+            .unwrap_err()
+            .to_string(),
+        finish_sprint_session("s1".into())
+            .await
+            .unwrap_err()
+            .to_string(),
     ];
-    assert_eq!(errors.len(), 17);
+    assert_eq!(errors.len(), 19);
     for (idx, msg) in errors.iter().enumerate() {
         assert!(
             msg.contains("engine not initialized"),

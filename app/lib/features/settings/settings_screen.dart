@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
@@ -20,44 +20,60 @@ Future<void> showSettingsSheet(BuildContext context) {
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
-  Future<void> _pickExamDate(BuildContext context, WidgetRef ref) async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(now.year, now.month, now.day + 47),
-      firstDate: now,
-      lastDate: DateTime(now.year + 2),
-      helpText: 'Select your GATE 2027 exam date',
-    );
-    if (picked == null || !context.mounted) return;
-    final iso =
-        '${picked.year.toString().padLeft(4, '0')}-'
-        '${picked.month.toString().padLeft(2, '0')}-'
-        '${picked.day.toString().padLeft(2, '0')}';
-    await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
-    if (!context.mounted) return;
-    ref.invalidate(examDateProvider);
-    ref.invalidate(dailyPlanProvider);
+  Future<void> _pickExamDate(
+    BuildContext context,
+    WidgetRef ref,
+    String? currentExamIso,
+  ) async {
+    final iso = await pickGateExamDate(context, currentExamIso: currentExamIso);
+    if (iso == null || !context.mounted) return;
+    try {
+      await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
+      if (!context.mounted) return;
+      ref.invalidate(examDateProvider);
+      ref.invalidate(dailyPlanProvider);
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save exam date: $e')));
+    }
   }
 
-  Future<void> _savePref(WidgetRef ref, String key, Object value) async {
-    await ref
-        .read(bridgeProvider)
-        .setUserPref(key: key, valJson: jsonEncode(value));
-    ref.invalidate(userPrefsProvider);
+  Future<void> _savePref(
+    BuildContext context,
+    WidgetRef ref,
+    String key,
+    Object value,
+  ) async {
+    try {
+      await ref
+          .read(bridgeProvider)
+          .setUserPref(key: key, valJson: jsonEncode(value));
+      ref.invalidate(userPrefsProvider);
+      if (key == 'budget_mins') {
+        ref.invalidate(dailyPlanProvider);
+      }
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save setting: $e')));
+    }
   }
 
   Future<void> _export(BuildContext context, WidgetRef ref) async {
     try {
       final json = await ref.read(bridgeProvider).exportUserData();
-      final dir = await getApplicationDocumentsDirectory();
       final ts = DateTime.now().toIso8601String().replaceAll(':', '-');
-      final file = File('${dir.path}/grater-backup-$ts.json');
-      await file.writeAsString(json, flush: true);
+      final savedPath = await ref
+          .read(platformServicesProvider)
+          .backupStorage
+          .saveJsonBackup(fileName: 'grater-backup-$ts.json', json: json);
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Saved backup to ${file.path}')));
+        ).showSnackBar(SnackBar(content: Text('Saved backup to $savedPath')));
       }
     } catch (e) {
       if (context.mounted) {
@@ -90,18 +106,52 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    await ref.read(bridgeProvider).resetProgress();
-    ref.invalidate(mistakesProvider);
-    ref.invalidate(sprintHistoryProvider);
-    ref.invalidate(diagnosticsProvider);
-    ref.invalidate(dailyPlanProvider);
-    ref.invalidate(examDateProvider);
-    ref.invalidate(userPrefsProvider);
-    if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Saved')));
+    try {
+      await ref.read(bridgeProvider).resetProgress();
+      // Keep in-memory settings in sync with wiped user_prefs.
+      ref.read(budgetMinsProvider.notifier).set(60);
+      ref.read(themeModeProvider.notifier).set(ThemeMode.system);
+      ref.read(showStopwatchProvider.notifier).set(true);
+      ref.read(hapticsEnabledProvider.notifier).set(true);
+      ref.read(soundEnabledProvider.notifier).set(false);
+      ref.read(mistakeTagFilterProvider.notifier).set(null);
+      ref.read(sprintQueueProvider.notifier).set(const []);
+      ref.read(sprintStartIndexProvider.notifier).set(0);
+      ref.read(sprintOriginTabProvider.notifier).set(0);
+      ref.read(sprintSessionModeProvider.notifier).set('DAILY_SPRINT');
+      ref.invalidate(mistakesProvider);
+      ref.invalidate(sprintHistoryProvider);
+      ref.invalidate(diagnosticsProvider);
+      ref.invalidate(dailyPlanProvider);
+      ref.invalidate(examDateProvider);
+      ref.invalidate(userPrefsProvider);
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Progress cleared')));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
+      }
     }
+  }
+
+  List<String> _decodeFocusSubjects(String? rawFocus) {
+    if (rawFocus == null || rawFocus.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(rawFocus);
+      if (decoded is List) {
+        return [for (final s in decoded) s.toString()];
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to parse focus_subjects pref: $e');
+      }
+    }
+    return const [];
   }
 
   @override
@@ -115,15 +165,9 @@ class SettingsScreen extends ConsumerWidget {
     final haptics = ref.watch(hapticsEnabledProvider);
     final sound = ref.watch(soundEnabledProvider);
     final prefsAsync = ref.watch(userPrefsProvider);
-    final focusSubjects = <String>[];
-    final rawFocus = prefsAsync.value?['focus_subjects'];
-    if (rawFocus != null) {
-      try {
-        for (final s in jsonDecode(rawFocus) as List<dynamic>) {
-          focusSubjects.add(s.toString());
-        }
-      } catch (_) {}
-    }
+    final focusSubjects = _decodeFocusSubjects(
+      prefsAsync.value?['focus_subjects'],
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -160,7 +204,7 @@ class SettingsScreen extends ConsumerWidget {
                         PhosphorIconsFill.caretRight,
                         size: 18,
                       ),
-                      onTap: () => _pickExamDate(context, ref),
+                      onTap: () => _pickExamDate(context, ref, examIso),
                     ),
                   ),
                   const Divider(),
@@ -174,13 +218,13 @@ class SettingsScreen extends ConsumerWidget {
                   Wrap(
                     spacing: GraterTokens.sm,
                     children: [
-                      for (final m in const [30, 60, 90, 120])
+                      for (final m in kBudgetOptions)
                         ChoiceChip(
                           label: Text('${m}m'),
                           selected: budget == m,
                           onSelected: (_) {
                             ref.read(budgetMinsProvider.notifier).set(m);
-                            _savePref(ref, 'budget_mins', m);
+                            _savePref(context, ref, 'budget_mins', m);
                           },
                         ),
                     ],
@@ -229,7 +273,7 @@ class SettingsScreen extends ConsumerWidget {
                       value: stopwatch,
                       onChanged: (v) {
                         ref.read(showStopwatchProvider.notifier).set(v);
-                        _savePref(ref, 'show_stopwatch', v);
+                        _savePref(context, ref, 'show_stopwatch', v);
                       },
                     ),
                   ),
@@ -245,7 +289,7 @@ class SettingsScreen extends ConsumerWidget {
                       value: haptics,
                       onChanged: (v) {
                         ref.read(hapticsEnabledProvider.notifier).set(v);
-                        _savePref(ref, 'haptics_enabled', v);
+                        _savePref(context, ref, 'haptics_enabled', v);
                       },
                     ),
                   ),
@@ -259,7 +303,7 @@ class SettingsScreen extends ConsumerWidget {
                       value: sound,
                       onChanged: (v) {
                         ref.read(soundEnabledProvider.notifier).set(v);
-                        _savePref(ref, 'sound_enabled', v);
+                        _savePref(context, ref, 'sound_enabled', v);
                       },
                     ),
                   ),
@@ -288,7 +332,12 @@ class SettingsScreen extends ConsumerWidget {
                           selected: themeMode == entry.$1,
                           onSelected: (_) {
                             ref.read(themeModeProvider.notifier).set(entry.$1);
-                            _savePref(ref, 'theme_mode', entry.$1.name);
+                            _savePref(
+                              context,
+                              ref,
+                              'theme_mode',
+                              entry.$1.name,
+                            );
                           },
                         ),
                     ],
@@ -364,17 +413,6 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-const _subjectOptions = [
-  ('coa', 'COA', 'Cache, pipelining, ISA'),
-  ('os', 'Operating Systems', 'Sync, deadlocks, paging'),
-  ('algo', 'Algorithms', 'DP, graphs, recurrences'),
-  ('dbms', 'DBMS', 'SQL, B+ trees, serializability'),
-  ('cn', 'Computer Networks', 'TCP, routing, subnetting'),
-  ('toc', 'TOC & Compilers', 'DFA, decidability, parsing'),
-  ('ds', 'Data Structures', 'Trees, heaps, hashing'),
-  ('em', 'Discrete Math', 'Logic, combinatorics, groups'),
-];
-
 class FocusSubjectsScreen extends ConsumerStatefulWidget {
   const FocusSubjectsScreen({super.key});
 
@@ -386,26 +424,63 @@ class FocusSubjectsScreen extends ConsumerStatefulWidget {
 class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
   Set<String> _selected = <String>{};
   bool _loaded = false;
+  bool _saving = false;
+  String? _loadError;
 
   Future<void> _loadSubjects() async {
-    final async = ref.read(userPrefsProvider);
-    final map = async.hasValue
-        ? async.value!
-        : await ref.read(userPrefsProvider.future);
-    final raw = map['focus_subjects'];
-    final selected = <String>{};
-    if (raw != null) {
-      try {
-        for (final s in jsonDecode(raw) as List<dynamic>) {
-          selected.add(s.toString());
+    setState(() => _loadError = null);
+    try {
+      final async = ref.read(userPrefsProvider);
+      final map = async.hasValue
+          ? async.value!
+          : await ref.read(userPrefsProvider.future);
+      final raw = map['focus_subjects'];
+      final selected = <String>{};
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            for (final s in decoded) {
+              selected.add(s.toString());
+            }
+          }
+        } catch (e) {
+          if (kDebugMode) {
+            debugPrint('Failed to parse focus_subjects in editor: $e');
+          }
         }
-      } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _selected = selected;
+        _loaded = true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadError = '$e');
     }
-    if (!mounted) return;
-    setState(() {
-      _selected = selected;
-      _loaded = true;
-    });
+  }
+
+  Future<void> _save() async {
+    if (!_loaded || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await ref
+          .read(bridgeProvider)
+          .setUserPref(
+            key: 'focus_subjects',
+            valJson: jsonEncode(_selected.toList()..sort()),
+          );
+      ref.invalidate(userPrefsProvider);
+      ref.invalidate(dailyPlanProvider);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save subjects: $e')));
+    }
   }
 
   @override
@@ -429,76 +504,90 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
       ),
       body: ResponsiveColumn(
         maxWidth: 720,
-        child: ListView(
-          children: [
-            const SizedBox(height: GraterTokens.lg),
-            Text(
-              'GATE CS subjects · ${_selected.length} selected',
-              style: tt.titleSmall,
-            ),
-            const SizedBox(height: GraterTokens.md),
-            for (final s in _subjectOptions)
-              GraterCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GraterTokens.lg,
-                  vertical: GraterTokens.sm,
-                ),
-                onTap: () => setState(() {
-                  if (_selected.contains(s.$1)) {
-                    _selected.remove(s.$1);
-                  } else {
-                    _selected.add(s.$1);
-                  }
-                }),
-                child: Row(
+        child: _loadError != null
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Checkbox(
-                      value: _selected.contains(s.$1),
-                      onChanged: (_) => setState(() {
-                        if (_selected.contains(s.$1)) {
-                          _selected.remove(s.$1);
-                        } else {
-                          _selected.add(s.$1);
-                        }
-                      }),
+                    Text('Could not load saved subjects: $_loadError'),
+                    const SizedBox(height: GraterTokens.md),
+                    FilledButton(
+                      onPressed: () {
+                        ref.invalidate(userPrefsProvider);
+                        _loadSubjects();
+                      },
+                      child: const Text('Retry'),
                     ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(s.$2, style: tt.titleSmall),
-                          Text(s.$3, style: tt.bodySmall),
-                        ],
-                      ),
-                    ),
-                    if (_selected.contains(s.$1))
-                      PhosphorIcon(
-                        PhosphorIconsFill.checkCircle,
-                        size: 20,
-                        color: cs.primary,
-                      ),
                   ],
                 ),
+              )
+            : ListView(
+                children: [
+                  const SizedBox(height: GraterTokens.lg),
+                  Text(
+                    'GATE CS subjects · ${_selected.length} selected',
+                    style: tt.titleSmall,
+                  ),
+                  const SizedBox(height: GraterTokens.xs),
+                  Text(
+                    'Selected domains receive a gentle 1.15× priority boost in your daily ROI queue.',
+                    style: tt.bodySmall,
+                  ),
+                  const SizedBox(height: GraterTokens.md),
+                  for (final s in kSubjectOptions)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: GraterTokens.sm),
+                      child: GraterCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: GraterTokens.lg,
+                          vertical: GraterTokens.sm,
+                        ),
+                        onTap: () => setState(() {
+                          if (_selected.contains(s.$1)) {
+                            _selected.remove(s.$1);
+                          } else {
+                            _selected.add(s.$1);
+                          }
+                        }),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: _selected.contains(s.$1),
+                              onChanged: (_) => setState(() {
+                                if (_selected.contains(s.$1)) {
+                                  _selected.remove(s.$1);
+                                } else {
+                                  _selected.add(s.$1);
+                                }
+                              }),
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(s.$2, style: tt.titleSmall),
+                                  Text(s.$3, style: tt.bodySmall),
+                                ],
+                              ),
+                            ),
+                            if (_selected.contains(s.$1))
+                              PhosphorIcon(
+                                PhosphorIconsFill.checkCircle,
+                                size: 20,
+                                color: cs.primary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: GraterTokens.lg),
+                  FilledButton(
+                    onPressed: (!_loaded || _saving) ? null : _save,
+                    child: const Text('Save subjects'),
+                  ),
+                  const SizedBox(height: GraterTokens.section),
+                ],
               ),
-            const SizedBox(height: GraterTokens.lg),
-            FilledButton(
-              onPressed: !_loaded
-                  ? null
-                  : () async {
-                      await ref
-                          .read(bridgeProvider)
-                          .setUserPref(
-                            key: 'focus_subjects',
-                            valJson: jsonEncode(_selected.toList()..sort()),
-                          );
-                      ref.invalidate(userPrefsProvider);
-                      if (context.mounted) Navigator.pop(context);
-                    },
-              child: const Text('Save subjects'),
-            ),
-            const SizedBox(height: GraterTokens.section),
-          ],
-        ),
       ),
     );
   }

@@ -76,6 +76,8 @@ def _build_fixture_apk(
             json.dumps(manifest),
         )
         z.writestr("classes.dex", dex)
+        for sound in ("tap.wav", "success.wav"):
+            z.writestr(f"assets/flutter_assets/assets/sounds/{sound}", b"RIFF")
         for name, data, ctype in extra_entries or []:
             z.writestr(name, data, compress_type=ctype)
 
@@ -156,6 +158,39 @@ class TestCheckApk(unittest.TestCase):
             self.assertIn("WARN: apksigner or java not found", out)
             self.assertIn("WARN: readelf not found", out)
             self.assertIn("WARN: llvm-objdump not found", out)
+
+    def test_detects_missing_sound_asset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app.apk"
+            manifest = {
+                "db_bytes": 22,
+                "db_sha256": hashlib.sha256(b"sqlite-fixture-content").hexdigest(),
+            }
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr(
+                    "lib/arm64-v8a/libgate_ffi.so",
+                    _make_elf64_so(),
+                    compress_type=zipfile.ZIP_STORED,
+                )
+                z.writestr(
+                    "assets/flutter_assets/assets/content.db",
+                    b"sqlite-fixture-content",
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+                z.writestr(
+                    "assets/flutter_assets/assets/pack_manifest.json",
+                    json.dumps(manifest),
+                )
+                z.writestr("classes.dex", b"|".join(check_apk.EXPECTED_DEX_STRINGS))
+            errs = check_apk.verify_apk(apk, skip_sdk_tools=True)
+            self.assertTrue(
+                any("assets/sounds/tap.wav" in e for e in errs),
+                errs,
+            )
+            self.assertTrue(
+                any("assets/sounds/success.wav" in e for e in errs),
+                errs,
+            )
 
 
 if __name__ == "__main__":

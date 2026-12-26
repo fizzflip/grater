@@ -1,0 +1,219 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'platform_services.dart';
+
+const _contentShaPrefKey = 'content_db_sha256';
+const _contentLenPrefKey = 'content_db_bytes';
+const _contentChannel = MethodChannel('com.grater.grater/content_asset');
+const _audioChannel = MethodChannel('com.grater.grater/audio');
+
+void _tryDelete(File? file) {
+  if (file == null) return;
+  try {
+    if (file.existsSync()) file.deleteSync();
+  } on FileSystemException {
+    // Best-effort cleanup; never mask the original extraction error.
+  }
+}
+
+/// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
+/// or Linux desktop's on-disk flutter_assets copy (constant RAM); falls back
+/// to rootBundle.load when neither is available (e.g. tests or Android debug).
+Future<(File, int)> _stageContentDb(
+  File contentDb, {
+  required AssetBundle bundle,
+  required MethodChannel channel,
+  required bool useAndroidChannel,
+  required File? desktopAssetFile,
+  required int? expectedBytes,
+  required String? expectedSha,
+}) async {
+  final tmpFile = File('${contentDb.path}.tmp');
+  _tryDelete(tmpFile);
+  if (useAndroidChannel) {
+    final staged = await channel.invokeMethod<String>('extractContentDb', {
+      'destPath': contentDb.path,
+      'expectedBytes': ?expectedBytes,
+      'expectedSha256': ?expectedSha,
+    });
+    if (staged != null) {
+      final stagedFile = File(staged);
+      return (stagedFile, stagedFile.lengthSync());
+    }
+  }
+  if (desktopAssetFile != null && desktopAssetFile.existsSync()) {
+    final sink = tmpFile.openWrite();
+    var total = 0;
+    try {
+      await for (final chunk in desktopAssetFile.openRead()) {
+        sink.add(chunk);
+        total += chunk.length;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    return (tmpFile, total);
+  }
+  final data = await bundle.load('assets/content.db');
+  final bundled = data.buffer.asUint8List(
+    data.offsetInBytes,
+    data.lengthInBytes,
+  );
+  await tmpFile.writeAsBytes(bundled, flush: true);
+  return (tmpFile, bundled.length);
+}
+
+/// Extracts `assets/content.db` when missing or stale vs `pack_manifest.json`.
+@visibleForTesting
+Future<void> ensureContentDbExtracted(
+  File contentDb,
+  SharedPreferences prefs, {
+  AssetBundle? bundle,
+  MethodChannel? channel,
+  bool? useAndroidChannel,
+  File? bundledAssetFile,
+}) async {
+  final assetBundle = bundle ?? rootBundle;
+  final manifestRaw = await assetBundle.loadString('assets/pack_manifest.json');
+  final manifest = jsonDecode(manifestRaw) as Map<String, dynamic>;
+  final expectedSha = manifest['db_sha256'] as String?;
+  final expectedBytes = (manifest['db_bytes'] as num?)?.toInt();
+
+  final alreadyCurrent =
+      contentDb.existsSync() &&
+      expectedSha != null &&
+      expectedBytes != null &&
+      prefs.getString(_contentShaPrefKey) == expectedSha &&
+      prefs.getInt(_contentLenPrefKey) == expectedBytes &&
+      contentDb.lengthSync() == expectedBytes;
+  if (alreadyCurrent) return;
+
+  await contentDb.parent.create(recursive: true);
+  final tmpFile = File('${contentDb.path}.tmp');
+  final desktopAsset =
+      bundledAssetFile ??
+      (Platform.isLinux
+          ? File(
+              '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/content.db',
+            )
+          : null);
+  File? stagedFile;
+  var renamed = false;
+  try {
+    final (file, stagedBytes) = await _stageContentDb(
+      contentDb,
+      bundle: assetBundle,
+      channel: channel ?? _contentChannel,
+      useAndroidChannel: useAndroidChannel ?? Platform.isAndroid,
+      desktopAssetFile: desktopAsset,
+      expectedBytes: expectedBytes,
+      expectedSha: expectedSha,
+    );
+    stagedFile = file;
+    if (expectedBytes != null && stagedBytes != expectedBytes) {
+      _tryDelete(stagedFile);
+      throw StateError('Extracted content.db size mismatch');
+    }
+    await stagedFile.rename(contentDb.path);
+    renamed = true;
+
+    if (expectedSha != null) {
+      await prefs.setString(_contentShaPrefKey, expectedSha);
+    }
+    await prefs.setInt(_contentLenPrefKey, stagedBytes);
+  } catch (_) {
+    if (!renamed) {
+      _tryDelete(stagedFile);
+      _tryDelete(tmpFile);
+    }
+    rethrow;
+  }
+}
+
+class _IoContentAssetExtractor implements ContentAssetExtractor {
+  const _IoContentAssetExtractor();
+
+  @override
+  Future<void> ensureContentDbExtracted({
+    required String contentDbPath,
+    required SharedPreferences prefs,
+    AssetBundle? bundle,
+  }) => ensureContentDbExtractedFile(contentDbPath, prefs, bundle: bundle);
+}
+
+Future<void> ensureContentDbExtractedFile(
+  String contentDbPath,
+  SharedPreferences prefs, {
+  AssetBundle? bundle,
+}) => ensureContentDbExtracted(File(contentDbPath), prefs, bundle: bundle);
+
+class _IoFeedbackService implements FeedbackService {
+  const _IoFeedbackService();
+
+  @override
+  Future<void> tap() => HapticFeedback.selectionClick();
+
+  @override
+  Future<void> success() => HapticFeedback.mediumImpact();
+
+  @override
+  Future<void> playSound(String name) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _audioChannel.invokeMethod<void>('play', {'name': name});
+    } on PlatformException catch (e) {
+      if (kDebugMode) {
+        debugPrint('AudioChannel play($name) failed: ${e.code} ${e.message}');
+      }
+    } on MissingPluginException {
+      // No native audio channel registered (e.g. desktop / headless test runner).
+    }
+  }
+}
+
+class _IoBackupStorage implements BackupStorage {
+  const _IoBackupStorage();
+
+  @override
+  Future<String> saveJsonBackup({
+    required String fileName,
+    required String json,
+  }) async {
+    final dir = await getApplicationDocumentsDirectory();
+    await dir.create(recursive: true);
+    final dst = File('${dir.path}/$fileName');
+    final tmp = File('${dir.path}/.$fileName.tmp');
+    try {
+      await tmp.writeAsString(json, flush: true);
+      await tmp.rename(dst.path);
+      return dst.path;
+    } catch (_) {
+      _tryDelete(tmp);
+      rethrow;
+    }
+  }
+}
+
+Future<AppDbPaths> _resolveIoDbPaths() async {
+  final supportDir = await getApplicationSupportDirectory();
+  await supportDir.create(recursive: true);
+  return AppDbPaths(
+    userDbPath: '${supportDir.path}/user_state.db',
+    contentDbPath: '${supportDir.path}/content.db',
+    deviceIdPrefix: 'dev_${Platform.operatingSystem}_',
+  );
+}
+
+PlatformServices createDefaultPlatformServices() => const PlatformServices(
+  extractor: _IoContentAssetExtractor(),
+  feedback: _IoFeedbackService(),
+  backupStorage: _IoBackupStorage(),
+  resolveDbPaths: _resolveIoDbPaths,
+);

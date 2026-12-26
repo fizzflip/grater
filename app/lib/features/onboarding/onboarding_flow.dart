@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
@@ -21,59 +22,53 @@ class OnboardingFlow extends ConsumerStatefulWidget {
 class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
   int _step = 0;
   String? _examDate;
+  bool _saving = false;
   final Set<String> _subjects = {'coa', 'os'};
 
   Future<void> _finish({bool savePrefs = true}) async {
-    // Keep choices already made before Skip; Skip only omits focus subjects.
-    if (_examDate != null) {
-      await ref.read(bridgeProvider).setExamDate(examDateIso: _examDate!);
-    }
-    await ref
-        .read(bridgeProvider)
-        .setUserPref(
-          key: 'budget_mins',
-          valJson: '${ref.read(budgetMinsProvider)}',
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final bridge = ref.read(bridgeProvider);
+      // Keep choices already made before Skip; Skip omits focus subjects.
+      if (_examDate != null) {
+        await bridge.setExamDate(examDateIso: _examDate!);
+      }
+      await bridge.setUserPref(
+        key: 'budget_mins',
+        valJson: '${ref.read(budgetMinsProvider)}',
+      );
+      if (savePrefs) {
+        await bridge.setUserPref(
+          key: 'focus_subjects',
+          valJson: jsonEncode(_subjects.toList()..sort()),
         );
-    if (savePrefs) {
-      await ref
-          .read(bridgeProvider)
-          .setUserPref(
-            key: 'focus_subjects',
-            valJson: jsonEncode(_subjects.toList()..sort()),
-          );
-    }
-    ref.invalidate(examDateProvider);
-    ref.invalidate(userPrefsProvider);
-    ref.invalidate(dailyPlanProvider);
-    await ref
-        .read(bridgeProvider)
-        .setUserPref(key: 'onboarding_done', valJson: 'true');
-    if (!mounted) return;
-    ref.read(tabIndexProvider.notifier).set(0);
-    final done = widget.onFinished;
-    if (done != null) {
-      done();
-    } else if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+      }
+      await bridge.setUserPref(key: 'onboarding_done', valJson: 'true');
+      ref.invalidate(examDateProvider);
+      ref.invalidate(userPrefsProvider);
+      ref.invalidate(dailyPlanProvider);
+      if (!mounted) return;
+      ref.read(tabIndexProvider.notifier).set(0);
+      final done = widget.onFinished;
+      if (done != null) {
+        done();
+      } else if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to finish setup: $e')));
     }
   }
 
   Future<void> _pickExamDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(now.year, now.month, now.day + 47),
-      firstDate: now,
-      lastDate: DateTime(now.year + 2),
-      helpText: 'Select your GATE 2027 exam date',
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _examDate =
-          '${picked.year.toString().padLeft(4, '0')}-'
-          '${picked.month.toString().padLeft(2, '0')}-'
-          '${picked.day.toString().padLeft(2, '0')}';
-    });
+    final iso = await pickGateExamDate(context, currentExamIso: _examDate);
+    if (iso == null || !mounted) return;
+    setState(() => _examDate = iso);
   }
 
   @override
@@ -87,7 +82,12 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
         title: Text(
           'grater · ${const ['Welcome', 'Schedule', 'Focus Topics'][_step]}',
         ),
-        actions: [TextButton(onPressed: _finish, child: const Text('Skip'))],
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => _finish(savePrefs: false),
+            child: const Text('Skip'),
+          ),
+        ],
       ),
       body: ResponsiveColumn(
         maxWidth: 640,
@@ -215,7 +215,7 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                       Wrap(
                         spacing: GraterTokens.sm,
                         children: [
-                          for (final m in const [30, 60, 90, 120])
+                          for (final m in kBudgetOptions)
                             ChoiceChip(
                               label: Text('${m}m'),
                               selected: budget == m,
@@ -284,21 +284,11 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                     final columns = box.maxWidth >= 640 ? 2 : 1;
                     final gap = GraterTokens.sm;
                     final cell = (box.maxWidth - gap * (columns - 1)) / columns;
-                    const subjects = [
-                      ('coa', 'COA', 'Cache, pipelining, ISA'),
-                      ('os', 'Operating Systems', 'Sync, deadlocks, paging'),
-                      ('algo', 'Algorithms', 'DP, graphs, recurrences'),
-                      ('dbms', 'DBMS', 'SQL, B+ trees, serializability'),
-                      ('cn', 'Computer Networks', 'TCP, routing, subnetting'),
-                      ('toc', 'TOC & Compilers', 'DFA, decidability, parsing'),
-                      ('ds', 'Data Structures', 'Trees, heaps, hashing'),
-                      ('em', 'Discrete Math', 'Logic, combinatorics, groups'),
-                    ];
                     return Wrap(
                       spacing: gap,
                       runSpacing: gap,
                       children: [
-                        for (final sub in subjects)
+                        for (final sub in kSubjectOptions)
                           SizedBox(
                             width: cell,
                             child: _SubjectCard(
@@ -328,7 +318,7 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                       child: const Text('Back'),
                     ),
                     FilledButton(
-                      onPressed: () => _finish(),
+                      onPressed: _saving ? null : () => _finish(),
                       child: const Text('Start revising'),
                     ),
                   ],

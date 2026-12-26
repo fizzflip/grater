@@ -220,8 +220,8 @@ void main() {
       expect(find.text('Progress'), findsWidgets);
       expect(find.text('Detox: Skip discipline'), findsOneWidget);
       expect(find.text('Fast Right'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('SURE (n=4)'), 200);
-      expect(find.text('SURE (n=4)'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Sure (n=4)'), 200);
+      expect(find.text('Sure (n=4)'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Speed × Accuracy Quadrants'),
         -200,

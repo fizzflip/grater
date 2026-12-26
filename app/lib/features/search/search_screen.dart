@@ -75,6 +75,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _openHit(String questionId) {
+    ref.read(sprintSessionModeProvider.notifier).set('TOPIC_DRILL');
     ref.read(sprintOriginTabProvider.notifier).set(2);
     ref.read(sprintStartIndexProvider.notifier).set(0);
     ref.read(sprintQueueProvider.notifier).set([questionId]);
@@ -86,88 +87,94 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
     return Scaffold(
       appBar: AppBar(title: const Text('Search')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _ctrl,
-              builder: (_, value, _) => TextField(
-                controller: _ctrl,
-                onChanged: _onQueryChanged,
-                onSubmitted: (v) {
-                  _debounce?.cancel();
-                  final trimmed = v.trim();
-                  if (trimmed.isNotEmpty) _runSearch(trimmed);
-                },
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'Search topics, algorithms, keywords',
-                  prefixIcon: PhosphorIcon(
-                    PhosphorIconsFill.magnifyingGlass,
-                    size: 20,
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 900),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _ctrl,
+                  builder: (_, value, _) => TextField(
+                    controller: _ctrl,
+                    onChanged: _onQueryChanged,
+                    onSubmitted: (v) {
+                      _debounce?.cancel();
+                      final trimmed = v.trim();
+                      if (trimmed.isNotEmpty) _runSearch(trimmed);
+                    },
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'Search topics, algorithms, keywords',
+                      prefixIcon: PhosphorIcon(
+                        PhosphorIconsFill.magnifyingGlass,
+                        size: 20,
+                      ),
+                      suffixIcon: value.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: PhosphorIcon(PhosphorIconsFill.x, size: 18),
+                              onPressed: () {
+                                _ctrl.clear();
+                                _onQueryChanged('');
+                              },
+                            ),
+                    ),
                   ),
-                  suffixIcon: value.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: PhosphorIcon(PhosphorIconsFill.x, size: 18),
-                          onPressed: () {
-                            _ctrl.clear();
-                            _onQueryChanged('');
-                          },
-                        ),
                 ),
               ),
-            ),
-          ),
-          if (_loading) const LinearProgressIndicator(),
-          Expanded(
-            child: _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text('Search error: $_error'),
-                    ),
-                  )
-                : _lastQuery.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Type keywords to search all 3,406 questions offline.',
-                    ),
-                  )
-                : _hits.isEmpty && !_loading
-                ? Center(child: Text('No matches for "$_lastQuery".'))
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                    itemCount: _hits.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (ctx, i) {
-                      final hit = _hits[i];
-                      final topic = titles[hit.topicId] ?? hit.topicId;
-                      return ListTile(
-                        title: Text(hit.title),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '$topic · ${hit.entityId}',
-                              style: Theme.of(ctx).textTheme.labelSmall,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              hit.snippet,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+              if (_loading) const LinearProgressIndicator(),
+              Expanded(
+                child: _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text('Search error: $_error'),
                         ),
-                        onTap: () => _openHit(hit.entityId),
-                      );
-                    },
-                  ),
+                      )
+                    : _lastQuery.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Type keywords to search all 3,406 questions offline.',
+                        ),
+                      )
+                    : _hits.isEmpty && !_loading
+                    ? Center(child: Text('No matches for "$_lastQuery".'))
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                        itemCount: _hits.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (ctx, i) {
+                          final hit = _hits[i];
+                          final topic = titles[hit.topicId] ?? hit.topicId;
+                          return ListTile(
+                            title: Text(hit.title),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$topic · ${hit.entityId}',
+                                  style: Theme.of(ctx).textTheme.labelSmall,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  hit.snippet,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                            onTap: () => _openHit(hit.entityId),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

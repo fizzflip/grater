@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1258004856;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1999436734;
 
 // Section: executor
 
@@ -74,6 +74,42 @@ fn wire__crate__api__export_user_data_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::export_user_data().await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__finish_sprint_session_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "finish_sprint_session",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_session_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::finish_sprint_session(api_session_id).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -669,6 +705,42 @@ fn wire__crate__api__set_user_pref_impl(
         },
     )
 }
+fn wire__crate__api__start_sprint_session_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_sprint_session",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mode = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::start_sprint_session(api_mode).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__submit_attempt_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1253,6 +1325,7 @@ impl SseDecode for crate::api::SprintHistoryRowDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_sessionId = <String>::sse_decode(deserializer);
+        let mut var_mode = <String>::sse_decode(deserializer);
         let mut var_startedAtMs = <i64>::sse_decode(deserializer);
         let mut var_finishedAtMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_totalScore = <f64>::sse_decode(deserializer);
@@ -1264,6 +1337,7 @@ impl SseDecode for crate::api::SprintHistoryRowDto {
         let mut var_elapsedMs = <i64>::sse_decode(deserializer);
         return crate::api::SprintHistoryRowDto {
             session_id: var_sessionId,
+            mode: var_mode,
             started_at_ms: var_startedAtMs,
             finished_at_ms: var_finishedAtMs,
             total_score: var_totalScore,
@@ -1337,24 +1411,26 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__export_user_data_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__get_asset_bytes_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__get_daily_plan_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__get_diagnostics_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__get_exam_date_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__get_mistakes_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__get_sprint_history_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__get_topic_titles_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__get_user_prefs_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__finish_sprint_session_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__get_asset_bytes_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__get_daily_plan_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__get_diagnostics_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__get_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__get_mistakes_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__get_sprint_history_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__get_topic_titles_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__get_user_prefs_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__start_sprint_session_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1659,6 +1735,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::SprintHistoryRowDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.session_id.into_into_dart().into_dart(),
+            self.mode.into_into_dart().into_dart(),
             self.started_at_ms.into_into_dart().into_dart(),
             self.finished_at_ms.into_into_dart().into_dart(),
             self.total_score.into_into_dart().into_dart(),
@@ -2094,6 +2171,7 @@ impl SseEncode for crate::api::SprintHistoryRowDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.session_id, serializer);
+        <String>::sse_encode(self.mode, serializer);
         <i64>::sse_encode(self.started_at_ms, serializer);
         <Option<i64>>::sse_encode(self.finished_at_ms, serializer);
         <f64>::sse_encode(self.total_score, serializer);

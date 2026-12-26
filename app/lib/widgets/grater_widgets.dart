@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../platform/platform_services.dart';
 import '../theme/grater_theme.dart';
 
 /// Tonal, bordered card matching `card-elevated` / `card-action` in the design system.
@@ -52,7 +53,6 @@ class CropPaperFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: double.infinity,
       padding: const EdgeInsets.all(GraterTokens.sm),
       decoration: BoxDecoration(
         color: GraterTokens.cropPaper,
@@ -167,10 +167,17 @@ String formatClock(Duration d) {
 
 String formatElapsedMs(int ms) => formatClock(Duration(milliseconds: ms));
 
+String formatSignedMarks(double value, {int decimals = 2}) =>
+    '${value >= 0 ? '+' : ''}${value.toStringAsFixed(decimals)}';
+
 String formatRelativeDate(int ms) {
   final then = DateTime.fromMillisecondsSinceEpoch(ms);
   final now = DateTime.now();
-  final days = now.difference(DateTime(then.year, then.month, then.day)).inDays;
+  final days = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime.utc(then.year, then.month, then.day)).inDays;
   final time =
       '${then.hour.toString().padLeft(2, '0')}:${then.minute.toString().padLeft(2, '0')}';
   if (days == 0) return 'Today · $time';
@@ -194,46 +201,23 @@ String _monthShort(int m) => const [
   'Dec',
 ][m];
 
-/// Local-only feedback helper for haptics and bundled WAV sounds.
+/// Local-only feedback helper routed through injectable [FeedbackService].
 class FeedbackCue {
-  static Future<void> tap({required bool haptics, required bool sound}) async {
-    if (haptics) {
-      // ignore: avoid_dynamic_calls
-      await Haptics.tap();
-    }
-    if (sound) {
-      // ignore: avoid_dynamic_calls
-      await Sounds.play('tap');
-    }
-  }
-
-  static Future<void> success({
+  static Future<void> tap({
+    required FeedbackService service,
     required bool haptics,
     required bool sound,
   }) async {
-    if (haptics) {
-      // ignore: avoid_dynamic_calls
-      await Haptics.success();
-    }
-    if (sound) {
-      // ignore: avoid_dynamic_calls
-      await Sounds.play('success');
-    }
+    if (haptics) await service.tap();
+    if (sound) await service.playSound('tap');
   }
-}
 
-/// Thin wrappers so widget tests can run without platform channels.
-abstract final class Haptics {
-  static Future<void> Function()? overrideTap;
-  static Future<void> Function()? overrideSuccess;
-  static Future<void> tap() async =>
-      overrideTap != null ? overrideTap!() : null;
-  static Future<void> success() async =>
-      overrideSuccess != null ? overrideSuccess!() : null;
-}
-
-abstract final class Sounds {
-  static Future<void> Function(String)? overridePlay;
-  static Future<void> play(String name) async =>
-      overridePlay != null ? overridePlay!(name) : null;
+  static Future<void> success({
+    required FeedbackService service,
+    required bool haptics,
+    required bool sound,
+  }) async {
+    if (haptics) await service.success();
+    if (sound) await service.playSound('success');
+  }
 }

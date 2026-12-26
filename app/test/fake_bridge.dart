@@ -25,6 +25,8 @@ class FakeGraterBridge implements GraterBridge {
   List<rust_api.MistakeRowDto> mistakes;
   List<rust_api.SprintHistoryRowDto> sprintHistory;
   Map<String, String> userPrefs;
+  final List<String> startedSessions = [];
+  final List<String> finishedSessions = [];
   List<rust_api.TopicTitleDto> topicTitles;
 
   Future<rust_api.QuestionDetailDto> Function(String questionId)? onGetDetail;
@@ -218,6 +220,18 @@ class FakeGraterBridge implements GraterBridge {
 
   @override
   Future<void> resetProgress() async {
-    userPrefs.clear();
+    userPrefs.removeWhere((k, _) => k != 'onboarding_done');
+  }
+
+  @override
+  Future<String> startSprintSession({required String mode}) async {
+    final id = 'sess-${startedSessions.length + 1}';
+    startedSessions.add('$mode:$id');
+    return id;
+  }
+
+  @override
+  Future<void> finishSprintSession({required String sessionId}) async {
+    finishedSessions.add(sessionId);
   }
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
+import '../../core/app_constants.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 
@@ -9,22 +10,25 @@ class SprintReview {
   final String topicTitle;
   final String qType;
   final String confidence;
+  final int? marks;
   final rust_api.AttemptVerdictDto verdict;
 
   const SprintReview({
     required this.topicTitle,
     required this.qType,
     required this.confidence,
+    this.marks,
     required this.verdict,
   });
 }
 
-/// Sprint Summary (12/12) from the Stitch design: outcome, FSRS schedule updates,
+/// Sprint Summary from the Stitch design: outcome, FSRS schedule updates,
 /// confidence calibration, and next actions.
 class SprintSummarySheet extends StatelessWidget {
   final List<rust_api.AttemptVerdictDto> verdicts;
   final List<SprintReview> reviews;
   final int elapsedMs;
+  final double targetRetention;
   final ScrollController? scrollController;
   final VoidCallback onClose;
   final VoidCallback onViewProgress;
@@ -37,6 +41,7 @@ class SprintSummarySheet extends StatelessWidget {
     required this.verdicts,
     this.reviews = const [],
     required this.elapsedMs,
+    this.targetRetention = 0.90,
     this.scrollController,
     required this.onClose,
     required this.onViewProgress,
@@ -52,7 +57,9 @@ class SprintSummarySheet extends StatelessWidget {
     final wrongCount = verdicts.length - correct - skipped;
     final falseMastery = verdicts.where((v) => v.falseMastery).length;
     final total = verdicts.fold<double>(0, (sum, v) => sum + v.scoreDelta);
-    final maxMarks = verdicts.length * 2;
+    final maxMarks = reviews.length == verdicts.length && reviews.isNotEmpty
+        ? reviews.fold<int>(0, (sum, r) => sum + (r.marks ?? 2))
+        : verdicts.length * 2;
     final calibration = <String, int>{'SURE': 0, 'FIFTY': 0, 'GUESS': 0};
     final calibrationCorrect = <String, int>{'SURE': 0, 'FIFTY': 0, 'GUESS': 0};
     for (final r in reviews) {
@@ -103,12 +110,14 @@ class SprintSummarySheet extends StatelessWidget {
                     ),
                     const SizedBox(height: GraterTokens.xs),
                     Text(
-                      '${formatElapsedMs(elapsedMs)} elapsed · 94% FSRS target retention',
+                      '${formatElapsedMs(elapsedMs)} elapsed · '
+                      '${(targetRetention * 100).round()}% FSRS target retention',
                       style: tt.bodySmall,
                     ),
                     const SizedBox(height: GraterTokens.md),
                     Wrap(
                       spacing: GraterTokens.sm,
+                      runSpacing: GraterTokens.sm,
                       children: [
                         StatusBadge(label: 'Correct $correct'),
                         StatusBadge(label: 'Skipped $skipped'),
@@ -158,13 +167,13 @@ class SprintSummarySheet extends StatelessWidget {
                                   ? 'Correct'
                                   : 'Incorrect'}'
                               '${verdicts[i].falseMastery ? ' (False mastery)' : ''}'
-                              ' · ${verdicts[i].scoreDelta >= 0 ? '+' : ''}${verdicts[i].scoreDelta.toStringAsFixed(2)} marks',
+                              ' · ${formatSignedMarks(verdicts[i].scoreDelta)} marks',
                               style: tt.bodySmall,
                             ),
                             trailing: Text(
                               verdicts[i].falseMastery
-                                  ? 'Reset: 1d'
-                                  : 'Next: ${verdicts[i].nextIntervalDays.toStringAsFixed(0)}d',
+                                  ? 'Reset: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d'
+                                  : 'Next: ${verdicts[i].nextIntervalDays.toStringAsFixed(1)}d',
                               style: GraterTokens.captionMono,
                             ),
                           ),
@@ -192,18 +201,14 @@ class SprintSummarySheet extends StatelessWidget {
                       return '${((correct / total) * 100).round()}% aligned';
                     }(), style: tt.titleSmall),
                     const SizedBox(height: GraterTokens.sm),
-                    for (final (code, label) in const [
-                      ('SURE', 'Sure'),
-                      ('FIFTY', '50-50'),
-                      ('GUESS', 'Guess'),
-                    ])
+                    for (final code in const ['SURE', 'FIFTY', 'GUESS'])
                       if ((calibration[code] ?? 0) > 0)
                         Padding(
                           padding: const EdgeInsets.symmetric(
                             vertical: GraterTokens.xs,
                           ),
                           child: Text(
-                            '$label: ${calibrationCorrect[code]}/${calibration[code]}',
+                            '${formatConfidenceLabel(code)}: ${calibrationCorrect[code]}/${calibration[code]}',
                             style: GraterTokens.captionMono,
                           ),
                         ),

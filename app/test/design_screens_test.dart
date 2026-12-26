@@ -2,13 +2,16 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/core/app_constants.dart';
 import 'package:grater/features/mistakes_history_screen.dart';
-import 'package:grater/features/sprint/answer_review_screen.dart';
-import 'package:grater/features/sprint/sprint_runner_screen.dart';
-import 'package:grater/render/ast_renderer.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
 import 'package:grater/features/settings/settings_screen.dart';
+import 'package:grater/features/sprint/answer_review_screen.dart';
+import 'package:grater/features/sprint/sprint_runner_screen.dart';
+import 'package:grater/features/sprint/sprint_summary_screen.dart';
 import 'package:grater/main.dart';
+import 'package:grater/platform/platform_services.dart';
+import 'package:grater/render/ast_renderer.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
@@ -75,6 +78,8 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
     expect(bridge.examDate, isNull);
+    expect(bridge.userPrefs.containsKey('focus_subjects'), isFalse);
+    expect(bridge.userPrefs['onboarding_done'], 'true');
     expect(find.byType(AppShell), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -158,7 +163,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear progress'));
     await tester.pumpAndSettle();
-    expect(bridge.userPrefs.isEmpty, isTrue);
+    expect(bridge.userPrefs.containsKey('focus_subjects'), isFalse);
+    expect(find.text('Progress cleared'), findsOneWidget);
+    expect(container.read(budgetMinsProvider), 60);
+    expect(container.read(themeModeProvider), ThemeMode.system);
+    expect(container.read(showStopwatchProvider), isTrue);
+    expect(container.read(soundEnabledProvider), isFalse);
   });
 
   testWidgets('Mistakes & History shows tabs, filters and re-drill', (
@@ -188,10 +198,11 @@ void main() {
       sprintHistory: [
         const rust_api.SprintHistoryRowDto(
           sessionId: 's1',
+          mode: 'DAILY_SPRINT',
           startedAtMs: 1766100000000,
           finishedAtMs: 1766101200000,
-          totalScore: 6.67,
-          negBleed: 0.67,
+          totalScore: -1.33,
+          negBleed: 1.33,
           totalQuestions: 12,
           correct: 8,
           skipped: 2,
@@ -219,8 +230,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(sprintQueueProvider), ['Q1']);
 
-    await tester.tap(find.text('Sprint History'));
+    await tester.tap(find.text('Sprint History (1)'));
     await tester.pumpAndSettle();
+    expect(find.text('-1.33'), findsOneWidget);
+    expect(find.text('+-1.33'), findsNothing);
     expect(
       find.textContaining('8 right · 2 skipped · 2 wrong'),
       findsOneWidget,
@@ -277,6 +290,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('64 KB data, 18 KB tag'), findsOneWidget);
     await tester.tap(find.text('64 KB data, 18 KB tag'));
+    await tester.pump();
     await tester.tap(find.text('Sure'));
     await tester.pumpAndSettle();
     expect(bridge.submissions.length, 1);
@@ -367,8 +381,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Answer Review'), findsOneWidget);
     expect(find.text('Trap breakdown'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Next due: 1d (Reset)'), 400);
-    expect(find.text('Next due: 1d (Reset)'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Next due: 1.0d (Reset)'), 400);
+    expect(find.text('Next due: 1.0d (Reset)'), findsOneWidget);
     await tester.tap(find.text('View prompt'));
     await tester.pumpAndSettle();
     expect(find.text('Cache Q1'), findsOneWidget);
@@ -403,12 +417,12 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final taps = <String>[];
-    Haptics.overrideTap = () async => taps.add('haptic');
-    Sounds.overridePlay = (name) async => taps.add('sound:$name');
-    addTearDown(() {
-      Haptics.overrideTap = null;
-      Sounds.overridePlay = null;
-    });
+    final fakePlatform = PlatformServices(
+      extractor: createDefaultPlatformServices().extractor,
+      feedback: _RecordingFeedback(taps),
+      backupStorage: createDefaultPlatformServices().backupStorage,
+      resolveDbPaths: createDefaultPlatformServices().resolveDbPaths,
+    );
 
     final q = rust_api.QuestionDetailDto(
       id: 'Q1',
@@ -429,6 +443,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         bridgeProvider.overrideWithValue(bridge),
+        platformServicesProvider.overrideWithValue(fakePlatform),
         soundEnabledProvider.overrideWith(() => BoolSettingNotifier(true)),
         showStopwatchProvider.overrideWith(() => BoolSettingNotifier(false)),
       ],
@@ -442,13 +457,21 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('00:00'), findsNothing);
+    // Confidence chips must be disabled until an option is selected.
+    expect(
+      tester
+          .widget<ActionChip>(find.widgetWithText(ActionChip, 'Sure'))
+          .onPressed,
+      isNull,
+    );
     await tester.tap(find.text('Option A'));
     await tester.pumpAndSettle();
-    expect(taps, contains('haptic'));
+    expect(taps, contains('haptic:tap'));
     expect(taps, contains('sound:tap'));
     await tester.tap(find.text('Submit'));
     await tester.pumpAndSettle();
     expect(taps, contains('sound:success'));
+    expect(bridge.startedSessions.length, 1);
   });
 
   testWidgets('FocusSubjects waits for async prefs before enabling Save', (
@@ -475,6 +498,10 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.scrollUntilVisible(
+      find.widgetWithText(FilledButton, 'Save subjects'),
+      300,
+    );
     final saveBtn = find.widgetWithText(FilledButton, 'Save subjects');
     expect(tester.widget<FilledButton>(saveBtn).onPressed, isNull);
     await tester.pump(const Duration(milliseconds: 250));
@@ -487,6 +514,178 @@ void main() {
       containsAll(['coa', 'algo']),
     );
   });
+
+  test('decodeJsonStringPref handles quoted and legacy values', () {
+    expect(decodeJsonStringPref('"dark"'), 'dark');
+    expect(decodeJsonStringPref('dark'), 'dark');
+    expect(decodeJsonStringPref(null), isNull);
+    expect(decodeJsonStringPref(''), isNull);
+  });
+
+  test('kSubjectOptions covers all 11 syllabus domains', () {
+    expect(kSubjectOptions.map((s) => s.$1).toSet(), const {
+      'alg',
+      'cd',
+      'cn',
+      'coa',
+      'db',
+      'dl',
+      'em',
+      'ga',
+      'os',
+      'pds',
+      'toc',
+    });
+  });
+
+  testWidgets('SprintSummarySheet uses actual marks and retention', (
+    tester,
+  ) async {
+    const v1 = rust_api.AttemptVerdictDto(
+      attemptId: 'a1',
+      isCorrect: true,
+      isSkipped: false,
+      scoreDelta: 1.0,
+      fsrsRating: 3,
+      falseMastery: false,
+      nextIntervalDays: 2.5,
+      nextDueMs: 0,
+    );
+    const v2 = rust_api.AttemptVerdictDto(
+      attemptId: 'a2',
+      isCorrect: false,
+      isSkipped: false,
+      scoreDelta: -0.67,
+      fsrsRating: 1,
+      falseMastery: true,
+      nextIntervalDays: 0.5,
+      nextDueMs: 0,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: SprintSummarySheet(
+              verdicts: const [v1, v2],
+              reviews: const [
+                SprintReview(
+                  topicTitle: 'Quant',
+                  qType: 'MCQ',
+                  confidence: 'SURE',
+                  marks: 1,
+                  verdict: v1,
+                ),
+                SprintReview(
+                  topicTitle: 'Cache',
+                  qType: 'MCQ',
+                  confidence: 'SURE',
+                  marks: 2,
+                  verdict: v2,
+                ),
+              ],
+              elapsedMs: 120000,
+              targetRetention: 0.96,
+              onClose: () {},
+              onViewProgress: () {},
+              cs: Theme.of(ctx).colorScheme,
+              tt: Theme.of(ctx).textTheme,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('0.33 / 3 marks'), findsOneWidget);
+    expect(find.textContaining('96% FSRS target retention'), findsOneWidget);
+    expect(find.text('Reset: 0.5d'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MistakesHistoryScreen pops on Practice tap', (tester) async {
+    final bridge = FakeGraterBridge(
+      mistakes: [
+        const rust_api.MistakeRowDto(
+          attemptId: 'a1',
+          itemId: 'Q1',
+          topicId: 'coa.cache_mem',
+          topicTitle: 'Cache',
+          sourceLabel: 'Q1',
+          qType: 'MCQ',
+          scoreDelta: -0.67,
+          confidence: 'SURE',
+          errorTag: 'CONCEPT_GAP',
+          elapsedMs: 1000,
+          attemptedAtMs: 1766100000000,
+          falseMastery: true,
+        ),
+      ],
+    );
+    final container = ProviderContainer(
+      overrides: [bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MistakesHistoryScreen(),
+                  ),
+                ),
+                child: const Text('Open Mistakes'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Mistakes'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MistakesHistoryScreen), findsOneWidget);
+    await tester.tap(find.text('Practice'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MistakesHistoryScreen), findsNothing);
+    expect(container.read(tabIndexProvider), 1);
+    expect(container.read(sprintQueueProvider), ['Q1']);
+  });
+
+  testWidgets('FocusSubjectsScreen shows error and Retry on load failure', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        userPrefsProvider.overrideWith((_) => Future.error(StateError('boom'))),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: FocusSubjectsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('boom'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+  });
+}
+
+class _RecordingFeedback implements FeedbackService {
+  final List<String> events;
+  _RecordingFeedback(this.events);
+
+  @override
+  Future<void> tap() async => events.add('haptic:tap');
+
+  @override
+  Future<void> success() async => events.add('haptic:success');
+
+  @override
+  Future<void> playSound(String name) async => events.add('sound:$name');
 }
 
 class _OnboardingHost extends StatefulWidget {

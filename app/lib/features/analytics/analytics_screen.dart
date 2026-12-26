@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
+import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
@@ -28,12 +29,15 @@ class AnalyticsScreen extends ConsumerWidget {
     rust_api.DetoxPrescriptionDto.speedLadder => 'Speed ladder',
   };
 
-  Color _quadrantColor(String quadrant, bool dark) => switch (quadrant) {
-    'FAST_RIGHT' => GraterTokens.success(dark),
-    'SLOW_RIGHT' => GraterTokens.warning(dark),
-    'FAST_WRONG' => GraterTokens.fastWrong,
-    _ => const Color(0xFFBA1A1A),
-  };
+  Color _quadrantColor(String quadrant, BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return switch (quadrant) {
+      'FAST_RIGHT' => GraterTokens.success(dark),
+      'SLOW_RIGHT' => GraterTokens.warning(dark),
+      'FAST_WRONG' => GraterTokens.fastWrong,
+      _ => Theme.of(context).colorScheme.error,
+    };
+  }
 
   Future<void> _launchTopicDrill(
     BuildContext context,
@@ -53,6 +57,7 @@ class AnalyticsScreen extends ConsumerWidget {
         );
         return;
       }
+      ref.read(sprintSessionModeProvider.notifier).set('TOPIC_DRILL');
       ref.read(sprintOriginTabProvider.notifier).set(3);
       ref.read(sprintStartIndexProvider.notifier).set(0);
       ref.read(sprintQueueProvider.notifier).set(ids);
@@ -70,7 +75,12 @@ class AnalyticsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
+    final mistakesCount = ref.watch(mistakesProvider).value?.length;
+    final sprintsCount = ref.watch(sprintHistoryProvider).value?.length;
     final titles = ref.watch(topicTitlesProvider).value ?? const {};
+    final historySubtitle = (mistakesCount != null && sprintsCount != null)
+        ? '$mistakesCount mistakes · $sprintsCount sprints'
+        : 'Review tagged root causes and past sprints';
 
     return Scaffold(
       appBar: AppBar(
@@ -86,19 +96,26 @@ class AnalyticsScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<int>(
-                segments: const [
-                  ButtonSegment(value: 7, label: Text('7d')),
-                  ButtonSegment(value: 14, label: Text('14d')),
-                  ButtonSegment(value: 30, label: Text('30d')),
-                ],
-                selected: {days},
-                onSelectionChanged: (s) =>
-                    ref.read(diagnosticsWindowProvider.notifier).set(s.first),
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 7, label: Text('7d')),
+                      ButtonSegment(value: 14, label: Text('14d')),
+                      ButtonSegment(value: 30, label: Text('30d')),
+                    ],
+                    selected: {days},
+                    onSelectionChanged: (s) => ref
+                        .read(diagnosticsWindowProvider.notifier)
+                        .set(s.first),
+                  ),
+                ),
               ),
             ),
           ),
@@ -134,7 +151,7 @@ class AnalyticsScreen extends ConsumerWidget {
                                   style: Theme.of(context).textTheme.titleSmall,
                                 ),
                                 Text(
-                                  'Review tagged root causes and past sprints',
+                                  historySubtitle,
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
@@ -211,8 +228,7 @@ class AnalyticsScreen extends ConsumerWidget {
                                           radius: 7,
                                           color: _quadrantColor(
                                             q.quadrant,
-                                            Theme.of(context).brightness ==
-                                                Brightness.dark,
+                                            context,
                                           ),
                                         ),
                                       ),
@@ -353,11 +369,7 @@ class AnalyticsScreen extends ConsumerWidget {
                                 width: 10,
                                 height: 10,
                                 decoration: BoxDecoration(
-                                  color: _quadrantColor(
-                                    color,
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark,
-                                  ),
+                                  color: _quadrantColor(color, context),
                                   shape: BoxShape.circle,
                                 ),
                               ),
@@ -401,7 +413,7 @@ class AnalyticsScreen extends ConsumerWidget {
                                               runSpacing: 2,
                                               children: [
                                                 Text(
-                                                  '${c.confidence} (n=${c.total})',
+                                                  '${formatConfidenceLabel(c.confidence)} (n=${c.total})',
                                                 ),
                                                 Text(
                                                   '${c.actualAccPct.toStringAsFixed(1)}%'

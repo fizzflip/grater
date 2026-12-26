@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../../bridge/api.dart' as rust_api;
+import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
@@ -11,48 +12,13 @@ import '../settings/settings_screen.dart';
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
 
-  /// First Saturday of the next upcoming February (GATE CS exam window).
-  DateTime _nextGateExamFallback(DateTime now) {
-    final year = now.month <= 2 ? now.year : now.year + 1;
-    final feb1 = DateTime(year, 2, 1);
-    final offset = (DateTime.saturday - feb1.weekday + 7) % 7;
-    var candidate = DateTime(year, 2, 1 + offset);
-    if (!candidate.isAfter(DateTime(now.year, now.month, now.day))) {
-      final nextFeb1 = DateTime(year + 1, 2, 1);
-      final nextOffset = (DateTime.saturday - nextFeb1.weekday + 7) % 7;
-      candidate = DateTime(year + 1, 2, 1 + nextOffset);
-    }
-    return candidate;
-  }
-
   Future<void> _pickExamDate(
     BuildContext context,
     WidgetRef ref,
     String? currentExamIso,
   ) async {
-    final now = DateTime.now();
-    final firstDate = DateTime(now.year, now.month, now.day);
-    final lastDate = DateTime(now.year + 2, now.month, now.day);
-    final parsedCurrent = currentExamIso == null
-        ? null
-        : DateTime.tryParse(currentExamIso);
-    final fallback = _nextGateExamFallback(now);
-    var initialDate = parsedCurrent ?? fallback;
-    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
-    if (initialDate.isAfter(lastDate)) initialDate = lastDate;
-
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
-      helpText: 'Select your GATE 2027 exam date',
-    );
-    if (picked == null || !context.mounted) return;
-    final iso =
-        '${picked.year.toString().padLeft(4, '0')}-'
-        '${picked.month.toString().padLeft(2, '0')}-'
-        '${picked.day.toString().padLeft(2, '0')}';
+    final iso = await pickGateExamDate(context, currentExamIso: currentExamIso);
+    if (iso == null || !context.mounted) return;
     try {
       await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
       if (!context.mounted) return;
@@ -178,6 +144,9 @@ class TodayScreen extends ConsumerWidget {
                   onPressed: questionIds.isEmpty
                       ? null
                       : () {
+                          ref
+                              .read(sprintSessionModeProvider.notifier)
+                              .set('DAILY_SPRINT');
                           ref.read(sprintOriginTabProvider.notifier).set(0);
                           ref.read(sprintStartIndexProvider.notifier).set(0);
                           ref
@@ -238,6 +207,9 @@ class TodayScreen extends ConsumerWidget {
                               style: GraterTokens.captionMono,
                             ),
                             onTap: () {
+                              ref
+                                  .read(sprintSessionModeProvider.notifier)
+                                  .set('DAILY_SPRINT');
                               ref.read(sprintOriginTabProvider.notifier).set(0);
                               ref
                                   .read(sprintStartIndexProvider.notifier)

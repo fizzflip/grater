@@ -1,10 +1,10 @@
 //! Integration tests for the coarse `gate_ffi` API against local SQLite.
 
 use gate_ffi::api::{
-    export_user_data, get_asset_bytes, get_daily_plan, get_diagnostics, get_exam_date,
-    get_mistakes, get_question_detail, get_topic_question_ids, get_topic_titles, get_user_prefs,
-    init_engine, reset_progress, search_offline, set_exam_date, set_user_pref, submit_attempt,
-    tag_attempt_error,
+    export_user_data, finish_sprint_session, get_asset_bytes, get_daily_plan, get_diagnostics,
+    get_exam_date, get_mistakes, get_question_detail, get_sprint_history, get_topic_question_ids,
+    get_topic_titles, get_user_prefs, init_engine, reset_progress, search_offline, set_exam_date,
+    set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{TempDirGuard, repo_root};
@@ -594,11 +594,16 @@ async fn design_support_commands_round_trip() {
             .is_err()
     );
 
+    set_user_pref("onboarding_done".into(), "true".into())
+        .await
+        .unwrap();
     let ids = get_topic_question_ids("coa.cache_mem".into(), 3)
         .await
         .unwrap();
+    let sid = start_sprint_session("DAILY_SPRINT".into()).await.unwrap();
+    assert!(start_sprint_session("BOGUS".into()).await.is_err());
     let verdict = submit_attempt(
-        Some("sess_design".into()),
+        Some(sid.clone()),
         ids[0].clone(),
         r#"{"mode":"skipped"}"#.into(),
         "SURE".into(),
@@ -606,6 +611,15 @@ async fn design_support_commands_round_trip() {
     )
     .await
     .unwrap();
+    finish_sprint_session(sid.clone()).await.unwrap();
+    assert!(finish_sprint_session("missing".into()).await.is_err());
+    let history = get_sprint_history(10).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].session_id, sid);
+    assert_eq!(history[0].mode, "DAILY_SPRINT");
+    assert_eq!(history[0].total_questions, 1);
+    assert_eq!(history[0].skipped, 1);
+
     tag_attempt_error(verdict.attempt_id.clone(), "CONCEPT_GAP".into())
         .await
         .unwrap();
@@ -622,14 +636,16 @@ async fn design_support_commands_round_trip() {
     let export = export_user_data().await.unwrap();
     assert!(export.contains("focus_subjects"));
     assert!(export.contains(&ids[0]));
+    assert!(export.contains(&sid));
 
     reset_progress().await.unwrap();
     assert!(get_mistakes(30, None, 20).await.unwrap().is_empty());
+    assert!(get_sprint_history(10).await.unwrap().is_empty());
+    let prefs_after = get_user_prefs().await.unwrap();
+    assert!(prefs_after.iter().all(|p| p.key != "focus_subjects"));
     assert!(
-        get_user_prefs()
-            .await
-            .unwrap()
+        prefs_after
             .iter()
-            .all(|p| p.key != "focus_subjects")
+            .any(|p| p.key == "onboarding_done" && p.val_json == "true")
     );
 }

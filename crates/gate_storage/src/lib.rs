@@ -12,8 +12,12 @@ use std::time::Duration;
 pub const CONTENT_INIT_SQL: &str = include_str!("../migrations/content/001_init.sql");
 pub const CONTENT_SCHEMA_VERSION: i64 = 1;
 
-static USER_MIGRATIONS: LazyLock<Migrations<'static>> =
-    LazyLock::new(|| Migrations::new(vec![M::up(include_str!("../migrations/user/001_init.sql"))]));
+static USER_MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
+    Migrations::new(vec![
+        M::up(include_str!("../migrations/user/001_init.sql")),
+        M::up(include_str!("../migrations/user/002_session_events.sql")),
+    ])
+});
 
 pub struct StorageEngine {
     /// Direct connection handle used by sibling crates (`gate_scheduler`,
@@ -150,11 +154,7 @@ impl StorageEngine {
             .generate()
             .map_err(|e| anyhow::anyhow!("generating monotonic event ULID: {e}"))?
             .to_string();
-        let event_type = match payload {
-            SyncEventPayload::Attempt { .. } => "ATTEMPT",
-            SyncEventPayload::ErrorTag { .. } => "ERROR_TAG",
-            SyncEventPayload::PrefUpdated { .. } => "PREF",
-        };
+        let event_type = payload.event_type();
         let payload_json = serde_json::to_string(payload)?;
 
         let tx = self.conn.transaction()?;
@@ -284,6 +284,28 @@ impl StorageEngine {
                     params![key, val_json],
                 )?;
             }
+            SyncEventPayload::SessionStarted { session_id, mode } => {
+                tx.execute(
+                    "INSERT INTO mock_sessions (session_id, mode, started_at_ms)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(session_id) DO NOTHING",
+                    params![session_id, mode, created_at_ms],
+                )?;
+            }
+            SyncEventPayload::SessionFinished {
+                session_id,
+                total_score,
+                neg_bleed,
+            } => {
+                tx.execute(
+                    "UPDATE mock_sessions
+                     SET finished_at_ms = MAX(started_at_ms, ?1),
+                         total_score = ?2,
+                         neg_bleed = ?3
+                     WHERE session_id = ?4",
+                    params![created_at_ms, total_score, neg_bleed, session_id],
+                )?;
+            }
         }
         Ok(())
     }
@@ -308,7 +330,9 @@ impl StorageEngine {
         };
 
         let tx = self.conn.transaction()?;
-        tx.execute_batch("DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM user_prefs;")?;
+        tx.execute_batch(
+            "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs;",
+        )?;
         for (ts, payload) in &events {
             Self::project_event(&tx, *ts, payload)?;
         }
@@ -341,11 +365,7 @@ mod tests {
         created_at_ms: i64,
         payload: &SyncEventPayload,
     ) {
-        let event_type = match payload {
-            SyncEventPayload::Attempt { .. } => "ATTEMPT",
-            SyncEventPayload::ErrorTag { .. } => "ERROR_TAG",
-            SyncEventPayload::PrefUpdated { .. } => "PREF",
-        };
+        let event_type = payload.event_type();
         let payload_json = serde_json::to_string(payload).unwrap();
         let tx = engine.conn.transaction().unwrap();
         tx.execute(

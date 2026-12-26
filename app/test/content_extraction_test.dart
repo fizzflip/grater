@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/main.dart';
+import 'package:grater/platform/platform_services_io.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAssetBundle extends CachingAssetBundle {

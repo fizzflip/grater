@@ -1,170 +1,25 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'bridge/api.dart' as rust_api;
 import 'bridge/frb_generated.dart';
+import 'core/app_constants.dart';
 import 'features/analytics/analytics_screen.dart';
 import 'features/onboarding/onboarding_flow.dart';
 import 'features/search/search_screen.dart';
 import 'features/sprint/sprint_runner_screen.dart';
 import 'features/today/today_screen.dart';
+import 'platform/platform_services.dart';
 import 'state/providers.dart';
 import 'theme/grater_theme.dart';
 import 'widgets/grater_widgets.dart';
 
-const _contentShaPrefKey = 'content_db_sha256';
-const _contentLenPrefKey = 'content_db_bytes';
-const _contentChannel = MethodChannel('com.grater.grater/content_asset');
-const _audioChannel = MethodChannel('com.grater.grater/audio');
-
-void _tryDelete(File? file) {
-  if (file == null) return;
-  try {
-    if (file.existsSync()) file.deleteSync();
-  } on FileSystemException {
-    // Best-effort cleanup; never mask the original extraction error.
-  }
-}
-
-/// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
-/// or Linux desktop's on-disk flutter_assets copy (constant RAM); falls back
-/// to rootBundle.load when neither is available (e.g. tests or Android debug).
-Future<(File, int)> _stageContentDb(
-  File contentDb, {
-  required AssetBundle bundle,
-  required MethodChannel channel,
-  required bool useAndroidChannel,
-  required File? desktopAssetFile,
-  required int? expectedBytes,
-  required String? expectedSha,
-}) async {
-  final tmpFile = File('${contentDb.path}.tmp');
-  _tryDelete(tmpFile);
-  if (useAndroidChannel) {
-    final staged = await channel.invokeMethod<String>('extractContentDb', {
-      'destPath': contentDb.path,
-      'expectedBytes': ?expectedBytes,
-      'expectedSha256': ?expectedSha,
-    });
-    if (staged != null) {
-      final stagedFile = File(staged);
-      return (stagedFile, stagedFile.lengthSync());
-    }
-  }
-  if (desktopAssetFile != null && desktopAssetFile.existsSync()) {
-    final sink = tmpFile.openWrite();
-    var total = 0;
-    try {
-      await for (final chunk in desktopAssetFile.openRead()) {
-        sink.add(chunk);
-        total += chunk.length;
-      }
-      await sink.flush();
-    } finally {
-      await sink.close();
-    }
-    return (tmpFile, total);
-  }
-  final data = await bundle.load('assets/content.db');
-  final bundled = data.buffer.asUint8List(
-    data.offsetInBytes,
-    data.lengthInBytes,
-  );
-  await tmpFile.writeAsBytes(bundled, flush: true);
-  return (tmpFile, bundled.length);
-}
-
-/// Extracts `assets/content.db` when missing or stale vs `pack_manifest.json`.
-@visibleForTesting
-Future<void> ensureContentDbExtracted(
-  File contentDb,
-  SharedPreferences prefs, {
-  AssetBundle? bundle,
-  MethodChannel? channel,
-  bool? useAndroidChannel,
-  File? bundledAssetFile,
-}) async {
-  final assetBundle = bundle ?? rootBundle;
-  final manifestRaw = await assetBundle.loadString('assets/pack_manifest.json');
-  final manifest = jsonDecode(manifestRaw) as Map<String, dynamic>;
-  final expectedSha = manifest['db_sha256'] as String?;
-  final expectedBytes = (manifest['db_bytes'] as num?)?.toInt();
-
-  final alreadyCurrent =
-      contentDb.existsSync() &&
-      expectedSha != null &&
-      expectedBytes != null &&
-      prefs.getString(_contentShaPrefKey) == expectedSha &&
-      prefs.getInt(_contentLenPrefKey) == expectedBytes &&
-      contentDb.lengthSync() == expectedBytes;
-  if (alreadyCurrent) return;
-
-  await contentDb.parent.create(recursive: true);
-  final tmpFile = File('${contentDb.path}.tmp');
-  final desktopAsset =
-      bundledAssetFile ??
-      (Platform.isLinux
-          ? File(
-              '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/content.db',
-            )
-          : null);
-  File? stagedFile;
-  var renamed = false;
-  try {
-    final (file, stagedBytes) = await _stageContentDb(
-      contentDb,
-      bundle: assetBundle,
-      channel: channel ?? _contentChannel,
-      useAndroidChannel: useAndroidChannel ?? Platform.isAndroid,
-      desktopAssetFile: desktopAsset,
-      expectedBytes: expectedBytes,
-      expectedSha: expectedSha,
-    );
-    stagedFile = file;
-    if (expectedBytes != null && stagedBytes != expectedBytes) {
-      _tryDelete(stagedFile);
-      throw StateError('Extracted content.db size mismatch');
-    }
-    await stagedFile.rename(contentDb.path);
-    renamed = true;
-
-    if (expectedSha != null) {
-      await prefs.setString(_contentShaPrefKey, expectedSha);
-    }
-    await prefs.setInt(_contentLenPrefKey, stagedBytes);
-  } catch (_) {
-    if (!renamed) {
-      _tryDelete(stagedFile);
-      _tryDelete(tmpFile);
-    }
-    rethrow;
-  }
-}
-
-void _wireFeedback() {
-  Haptics.overrideTap = HapticFeedback.selectionClick;
-  Haptics.overrideSuccess = HapticFeedback.mediumImpact;
-  Sounds.overridePlay = (name) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _audioChannel.invokeMethod<void>('play', {'name': name});
-    } catch (_) {
-      // Silent no-op when the audio backend is unavailable.
-    }
-  };
-}
-
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  _wireFeedback();
   runApp(const GraterBootstrapApp());
 }
 
@@ -178,9 +33,11 @@ class GraterBootstrapApp extends StatefulWidget {
 }
 
 class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
+  final PlatformServices _platform = createDefaultPlatformServices();
   bool _ready = false;
   bool _showOnboarding = false;
   String? _error;
+  AppDbPaths? _paths;
   ProviderContainer? _container;
 
   @override
@@ -195,23 +52,31 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
     super.dispose();
   }
 
+  ThemeMode _parseThemeMode(String? raw) => switch (decodeJsonStringPref(raw)) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    'system' => ThemeMode.system,
+    _ => ThemeMode.system,
+  };
+
   Future<void> _bootstrap() async {
     try {
       if (mounted) setState(() => _error = null);
       await RustLib.init();
 
-      final supportDir = await getApplicationSupportDirectory();
-      await supportDir.create(recursive: true);
-      final userDb = File('${supportDir.path}/user_state.db');
-      final contentDb = File('${supportDir.path}/content.db');
+      final paths = await _platform.resolveDbPaths();
+      _paths = paths;
       final prefs = await SharedPreferences.getInstance();
 
-      await ensureContentDbExtracted(contentDb, prefs);
+      await _platform.extractor.ensureContentDbExtracted(
+        contentDbPath: paths.contentDbPath,
+        prefs: prefs,
+      );
 
       var deviceId = prefs.getString('device_id');
       if (deviceId == null || deviceId.isEmpty) {
         deviceId =
-            'dev_${Platform.operatingSystem}_'
+            '${paths.deviceIdPrefix}'
             '${DateTime.now().microsecondsSinceEpoch}_'
             '${Random.secure().nextInt(1 << 30)}';
         await prefs.setString('device_id', deviceId);
@@ -219,32 +84,33 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
 
       // Empty examDateIso = load persisted user pref (or no date if unset).
       await rust_api.initEngine(
-        userDbPath: userDb.path,
-        contentDbPath: contentDb.path,
+        userDbPath: paths.userDbPath,
+        contentDbPath: paths.contentDbPath,
         deviceId: deviceId,
         examDateIso: '',
       );
 
       final userPrefs = await rust_api.getUserPrefs();
-      final onboardingDone =
-          (prefs.getBool('onboarding_done') ?? false) ||
-          userPrefs.any(
-            (p) => p.key == 'onboarding_done' && p.valJson == 'true',
-          );
       final map = <String, String>{
         for (final row in userPrefs) row.key: row.valJson,
       };
+      var onboardingDone = map['onboarding_done'] == 'true';
+      // One-time migration from legacy SharedPreferences flag into Rust user_prefs.
+      if (!onboardingDone && (prefs.getBool('onboarding_done') ?? false)) {
+        await rust_api.setUserPref(key: 'onboarding_done', valJson: 'true');
+        onboardingDone = true;
+      }
+      if (prefs.containsKey('onboarding_done')) {
+        await prefs.remove('onboarding_done');
+      }
+
       final restoredContainer = ProviderContainer(
         overrides: [
+          platformServicesProvider.overrideWithValue(_platform),
           if (int.tryParse(map['budget_mins'] ?? '') case final int budget?)
             budgetMinsProvider.overrideWith(() => IntSettingNotifier(budget)),
           themeModeProvider.overrideWith(
-            () => ThemeModeNotifier(switch (map['theme_mode']) {
-              'light' => ThemeMode.light,
-              'dark' => ThemeMode.dark,
-              'system' => ThemeMode.system,
-              _ => ThemeMode.system,
-            }),
+            () => ThemeModeNotifier(_parseThemeMode(map['theme_mode'])),
           ),
           showStopwatchProvider.overrideWith(
             () => BoolSettingNotifier(map['show_stopwatch'] != 'false'),
@@ -286,7 +152,12 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
           : UncontrolledProviderScope(container: container, child: app);
     }
     if (_error != null) {
-      return StartupErrorScreen(error: _error!, onRetry: _bootstrap);
+      return StartupErrorScreen(
+        error: _error!,
+        userDbPath: _paths?.userDbPath,
+        contentDbPath: _paths?.contentDbPath,
+        onRetry: _bootstrap,
+      );
     }
     return MaterialApp(
       title: 'grater · Starting',
@@ -335,13 +206,23 @@ class BootstrapLoadingScreen extends StatelessWidget {
 
 class StartupErrorScreen extends StatelessWidget {
   final String error;
+  final String? userDbPath;
+  final String? contentDbPath;
   final VoidCallback? onRetry;
-  const StartupErrorScreen({super.key, required this.error, this.onRetry});
+  const StartupErrorScreen({
+    super.key,
+    required this.error,
+    this.userDbPath,
+    this.contentDbPath,
+    this.onRetry,
+  });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final storeLine = userDbPath ?? 'unresolved';
+    final corpusLine = contentDbPath ?? 'unresolved';
     return MaterialApp(
       title: 'grater · Startup Error',
       debugShowCheckedModeBanner: false,
@@ -382,8 +263,8 @@ class StartupErrorScreen extends StatelessWidget {
                     const SizedBox(height: GraterTokens.sm),
                     SelectableText(
                       'ERR_CORPUS_INIT\n$error\n'
-                      'store: local://grater_v1.db\n'
-                      'corpus: gate_cs_2027_bundle.sqlite',
+                      'store: $storeLine\n'
+                      'corpus: $corpusLine',
                       style: GraterTokens.captionMono,
                     ),
                   ],

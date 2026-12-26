@@ -419,6 +419,30 @@ pub enum SyncEventPayload {
         key: String,
         val_json: String,
     },
+    #[serde(rename_all = "snake_case")]
+    SessionStarted {
+        session_id: String,
+        mode: String,
+    },
+    #[serde(rename_all = "snake_case")]
+    SessionFinished {
+        session_id: String,
+        total_score: f64,
+        neg_bleed: f64,
+    },
+}
+
+impl SyncEventPayload {
+    #[must_use]
+    pub fn event_type(&self) -> &'static str {
+        match self {
+            Self::Attempt { .. } => "ATTEMPT",
+            Self::ErrorTag { .. } => "ERROR_TAG",
+            Self::PrefUpdated { .. } => "PREF",
+            Self::SessionStarted { .. } => "SESSION_STARTED",
+            Self::SessionFinished { .. } => "SESSION_FINISHED",
+        }
+    }
 }
 
 #[cfg(test)]

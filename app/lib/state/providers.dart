@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/api.dart' as rust_api;
+import '../platform/platform_services.dart';
 import '../render/ast_renderer.dart';
 
 /// Lightweight seam over generated FRB functions so widget tests can run
@@ -51,6 +52,8 @@ abstract interface class GraterBridge {
   Future<void> setUserPref({required String key, required String valJson});
   Future<String> exportUserData();
   Future<void> resetProgress();
+  Future<String> startSprintSession({required String mode});
+  Future<void> finishSprintSession({required String sessionId});
 }
 
 class RustGraterBridge implements GraterBridge {
@@ -146,10 +149,22 @@ class RustGraterBridge implements GraterBridge {
 
   @override
   Future<void> resetProgress() => rust_api.resetProgress();
+
+  @override
+  Future<String> startSprintSession({required String mode}) =>
+      rust_api.startSprintSession(mode: mode);
+
+  @override
+  Future<void> finishSprintSession({required String sessionId}) =>
+      rust_api.finishSprintSession(sessionId: sessionId);
 }
 
 final bridgeProvider = Provider<GraterBridge>(
   (ref) => const RustGraterBridge(),
+);
+
+final platformServicesProvider = Provider<PlatformServices>(
+  (ref) => createDefaultPlatformServices(),
 );
 
 /// Scoped LRU cache for decoded crop assets, tied to the active bridge instance.
@@ -198,6 +213,10 @@ final sprintStartIndexProvider = NotifierProvider<IntSettingNotifier, int>(
 final sprintOriginTabProvider = NotifierProvider<IntSettingNotifier, int>(
   () => IntSettingNotifier(0),
 );
+final sprintSessionModeProvider =
+    NotifierProvider<StringSettingNotifier, String?>(
+      () => StringSettingNotifier('DAILY_SPRINT'),
+    );
 
 /// Question IDs for the active sprint (populated by Today / Search / Analytics).
 final sprintQueueProvider = NotifierProvider<SprintQueueNotifier, List<String>>(

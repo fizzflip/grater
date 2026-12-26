@@ -601,6 +601,16 @@ pub fn build_daily_plan(
              WHERE q.topic_id = ?1 AND q.gradeable = 1 AND q.deprecated_2027 = 0
              ORDER BY (f.item_id IS NOT NULL) ASC, q.year DESC, q.id ASC LIMIT 3",
         )?;
+        let focus_domains: HashSet<String> = conn
+            .query_row(
+                "SELECT val_json FROM user_prefs WHERE key = 'focus_subjects'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .map(|list| list.into_iter().collect())
+            .unwrap_or_default();
         let roi_sql = format!(
             "WITH topic_mastery AS (
                 SELECT topic_id,
@@ -609,32 +619,38 @@ pub fn build_daily_plan(
                 WHERE attempted_at_ms >= ?1 AND is_skipped = 0
                 GROUP BY topic_id
              )
-             SELECT t.id, t.cs_weight, t.est_study_mins, COALESCE(m.recent_acc, 0.0) AS mastery
+             SELECT t.id, t.domain, t.cs_weight, t.est_study_mins, COALESCE(m.recent_acc, 0.0) AS mastery
              FROM content.topics t
              LEFT JOIN topic_mastery m ON m.topic_id = t.id
              WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
              ORDER BY {ROI_SCORE_SQL} DESC, t.id ASC"
         );
         let mut roi_stmt = conn.prepare(&roi_sql)?;
-        let roi_topics: Vec<(String, f64, f64, f64)> = roi_stmt
+        let mut roi_topics: Vec<(String, String, f64, f64, f64, bool, f64)> = roi_stmt
             .query_map(params![since_30d], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, f64>(3)?,
-                    r.get::<_, f64>(1)?,
-                    r.get::<_, f64>(2)?,
-                ))
+                let id: String = r.get(0)?;
+                let domain: String = r.get(1)?;
+                let weight: f64 = r.get(2)?;
+                let est_mins: f64 = r.get(3)?;
+                let mastery: f64 = r.get(4)?;
+                let raw_roi = if est_mins > 0.0 {
+                    (weight * (1.0 - mastery)) / (est_mins / 60.0)
+                } else {
+                    0.0
+                };
+                let boosted = focus_domains.contains(&domain);
+                let eff_roi = if boosted { raw_roi * 1.15 } else { raw_roi };
+                Ok((id, domain, mastery, weight, est_mins, boosted, eff_roi))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (topic_id, mastery, weight, est_mins) in roi_topics {
+        if !focus_domains.is_empty() {
+            roi_topics.sort_by(|a, b| b.6.total_cmp(&a.6).then_with(|| a.0.cmp(&b.0)));
+        }
+        for (topic_id, _domain, mastery, _weight, _est_mins, boosted, eff_roi) in roi_topics {
             if used.b3 >= b3_cap {
                 break;
             }
-            let roi = if est_mins > 0.0 {
-                (weight * (1.0 - mastery)) / (est_mins / 60.0)
-            } else {
-                0.0
-            };
+            let roi = if boosted { eff_roi / 1.15 } else { eff_roi };
             for row in q_stmt.query_map(params![topic_id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -654,10 +670,17 @@ pub fn build_daily_plan(
                         topic_id: topic_id.clone(),
                         bucket: PlanBucket::RoiFrontier,
                         est_secs: row.1,
-                        rationale: format!(
-                            "High ROI ({roi:.2} marks/hr, mastery {:.0}%)",
-                            mastery * 100.0
-                        ),
+                        rationale: if boosted {
+                            format!(
+                                "Focus boost · ROI ({roi:.2} marks/hr, mastery {:.0}%)",
+                                mastery * 100.0
+                            )
+                        } else {
+                            format!(
+                                "High ROI ({roi:.2} marks/hr, mastery {:.0}%)",
+                                mastery * 100.0
+                            )
+                        },
                     });
                 }
             }
@@ -1081,5 +1104,80 @@ mod tests {
             msg.contains("Conversion error") && msg.contains("number too small"),
             "unexpected error: {msg}"
         );
+    }
+
+    #[test]
+    fn daily_plan_boosts_focus_subjects_deterministically() {
+        let dir = TempDirGuard::new("focus_boost");
+        let content_path = dir.path().join("content.db");
+        let user_path = dir.path().join("user.db");
+        let cconn = StorageEngine::create_content_db(&content_path, "focus", "1", 0).unwrap();
+        cconn
+            .execute(
+                "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+                 VALUES ('ga.quant', 'ga', 'Quant', 5.0, 60, 0),
+                        ('os.sync', 'os', 'Sync', 4.6, 60, 0)",
+                [],
+            )
+            .unwrap();
+        for (id, topic, q_type, ans) in [
+            (
+                "GA-1",
+                "ga.quant",
+                "MSQ",
+                r#"{"mode":"msq","alternatives":[1]}"#,
+            ),
+            (
+                "OS-1",
+                "os.sync",
+                "MSQ",
+                r#"{"mode":"msq","alternatives":[1]}"#,
+            ),
+        ] {
+            cconn
+                .execute(
+                    "INSERT INTO questions
+                        (id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty, year,
+                         answer_json, answer_source, gradeable, deprecated_2027,
+                         prompt_ast, solution_ast, source_label, search_text)
+                     VALUES (?1, ?2, ?3, 1, 0.0, 90, 3, 2026,
+                             ?4, 'OFFICIAL', 1, 0,
+                             '[]', '[]', ?1, ?1)",
+                    params![id, topic, q_type, ans],
+                )
+                .unwrap();
+        }
+        drop(cconn);
+
+        let mut engine = StorageEngine::open(&user_path, &content_path, "dev_test".into()).unwrap();
+        let fsrs = FSRS::default();
+        let now = 1_766_000_000_000;
+        let exam = now + 45 * MS_PER_DAY_MS;
+        let base_plan = build_daily_plan(&engine.conn, &fsrs, 30, now, exam).unwrap();
+        let base_roi: Vec<_> = base_plan
+            .items
+            .iter()
+            .filter(|i| i.bucket == PlanBucket::RoiFrontier)
+            .collect();
+        assert_eq!(base_roi[0].topic_id, "ga.quant");
+
+        // Boost `os`: 4.6 * 1.15 = 5.29 > 5.0 -> os.sync moves ahead deterministically.
+        engine
+            .record_event(
+                now,
+                &SyncEventPayload::PrefUpdated {
+                    key: "focus_subjects".into(),
+                    val_json: r#"["os"]"#.into(),
+                },
+            )
+            .unwrap();
+        let boosted_plan = build_daily_plan(&engine.conn, &fsrs, 30, now, exam).unwrap();
+        let boosted_roi: Vec<_> = boosted_plan
+            .items
+            .iter()
+            .filter(|i| i.bucket == PlanBucket::RoiFrontier)
+            .collect();
+        assert_eq!(boosted_roi[0].topic_id, "os.sync");
+        assert!(boosted_roi[0].rationale.contains("Focus boost"));
     }
 }

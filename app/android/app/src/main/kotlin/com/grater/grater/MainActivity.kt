@@ -15,4 +15,9 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
         )
     }
+
+    override fun onDestroy() {
+        AudioChannel.release()
+        super.onDestroy()
+    }
 }

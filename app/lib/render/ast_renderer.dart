@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/api.dart' as rust_api;
 import '../theme/grater_theme.dart';
+import '../widgets/grater_widgets.dart';
 
 typedef AstAssetLoader = Future<(String, Uint8List)> Function(String assetId);
 
@@ -465,19 +466,11 @@ class _CompressedAssetImage extends StatelessWidget {
         final (_, bytes) = snap.data!;
         // White rounded framing keeps dark-mode diagrams readable without
         // inverting colored lines or plots.
-        return Container(
-          padding: const EdgeInsets.all(GraterTokens.sm),
-          decoration: BoxDecoration(
-            color: GraterTokens.cropPaper,
-            borderRadius: BorderRadius.circular(GraterTokens.radiusLg),
-            border: Border.all(
-              color: GraterTokens.cropInk.withValues(alpha: 0.14),
-            ),
-          ),
+        return CropPaperFrame(
           child: Image.memory(
             bytes,
             semanticLabel: alt,
-            fit: BoxFit.contain,
+            fit: BoxFit.scaleDown,
             errorBuilder: (ctx, _, _) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(

@@ -6,9 +6,9 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `days_from_civil`, `days_in_month`, `extract_snippet`, `is_leap_year`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `read_exam_date_pref`, `runtime_arc`, `sanitize_fts5_query`, `with_runtime`
+// These functions are ignored because they are not marked as `pub`: `days_from_civil`, `days_in_month`, `extract_snippet`, `is_leap_year`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `parse_session_mode`, `read_exam_date_pref`, `runtime_arc`, `sanitize_fts5_query`, `with_runtime`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EngineRuntime`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 /// Opens user_state.db, attaches read-only content.db and loads the exam date.
 /// Pass an empty `exam_date_iso` to use the persisted user pref (or no date if unset);
@@ -97,6 +97,14 @@ Future<List<MistakeRowDto>> getMistakes({
   limit: limit,
 );
 
+/// Starts a deterministic sprint session recorded in `sync_events` and projected into `mock_sessions`.
+Future<String> startSprintSession({required String mode}) =>
+    RustLib.instance.api.crateApiStartSprintSession(mode: mode);
+
+/// Finalizes a sprint session by aggregating its recorded attempts from SQLite.
+Future<void> finishSprintSession({required String sessionId}) =>
+    RustLib.instance.api.crateApiFinishSprintSession(sessionId: sessionId);
+
 /// Completed sprint sessions with per-session attempt aggregates.
 Future<List<SprintHistoryRowDto>> getSprintHistory({required int limit}) =>
     RustLib.instance.api.crateApiGetSprintHistory(limit: limit);
@@ -113,8 +121,8 @@ Future<void> setUserPref({required String key, required String valJson}) =>
 Future<String> exportUserData() =>
     RustLib.instance.api.crateApiExportUserData();
 
-/// Clears local review history and mistake tags while preserving the offline corpus
-/// and exam date. Removes the corresponding events so replay stays deterministic.
+/// Clears local review history and mistake tags while preserving the offline corpus,
+/// exam date, and onboarding completion flag. Removes the corresponding events so replay stays deterministic.
 Future<void> resetProgress() => RustLib.instance.api.crateApiResetProgress();
 
 class AttemptVerdictDto {
@@ -595,6 +603,7 @@ class SearchHitDto {
 
 class SprintHistoryRowDto {
   final String sessionId;
+  final String mode;
   final PlatformInt64 startedAtMs;
   final PlatformInt64? finishedAtMs;
   final double totalScore;
@@ -607,6 +616,7 @@ class SprintHistoryRowDto {
 
   const SprintHistoryRowDto({
     required this.sessionId,
+    required this.mode,
     required this.startedAtMs,
     this.finishedAtMs,
     required this.totalScore,
@@ -621,6 +631,7 @@ class SprintHistoryRowDto {
   @override
   int get hashCode =>
       sessionId.hashCode ^
+      mode.hashCode ^
       startedAtMs.hashCode ^
       finishedAtMs.hashCode ^
       totalScore.hashCode ^
@@ -637,6 +648,7 @@ class SprintHistoryRowDto {
       other is SprintHistoryRowDto &&
           runtimeType == other.runtimeType &&
           sessionId == other.sessionId &&
+          mode == other.mode &&
           startedAtMs == other.startedAtMs &&
           finishedAtMs == other.finishedAtMs &&
           totalScore == other.totalScore &&
