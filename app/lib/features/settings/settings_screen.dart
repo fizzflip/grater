@@ -17,7 +17,7 @@ Future<void> showSettingsSheet(BuildContext context) {
 }
 
 /// Full Settings screen matching the Stitch HTML spec while preserving real
-/// corpus stats (93.3 MB / 89.0 MiB split pack) and enabled Dark theme mode.
+/// corpus stats (61.0 MB / 58.2 MiB split pack) and enabled Dark theme mode.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -345,7 +345,7 @@ class SettingsScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: GraterTokens.xs),
                             Text(
-                              '1991–2026 · 3,406 questions · 93.3 MB (89.0 MiB)',
+                              '1991–2026 · 3,406 questions · 61.0 MB (58.2 MiB)',
                               style: tt.bodySmall,
                             ),
                           ],

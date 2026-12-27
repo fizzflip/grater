@@ -23,31 +23,55 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AssetMode {
+    #[default]
+    Raw,
+    /// Full-resolution contrast-stretched grayscale lossless WebP (`VP8L`).
+    GrayLossless,
+}
+
 #[derive(Debug, Clone)]
 pub struct PackOptions {
-    pub optimize_webp: bool,
-    pub webp_max_width: u32,
-    pub webp_quality: u8,
+    pub asset_mode: AssetMode,
+    pub gray_levels: u8,
+    pub level_black_pct: u8,
+    pub level_white_pct: u8,
+    pub keep_color_file: Option<PathBuf>,
     pub asset_cache_dir: Option<PathBuf>,
 }
 
 impl Default for PackOptions {
     fn default() -> Self {
         Self {
-            optimize_webp: false,
-            webp_max_width: 1080,
-            webp_quality: 75,
+            asset_mode: AssetMode::Raw,
+            gray_levels: 6,
+            level_black_pct: 15,
+            level_white_pct: 86,
+            keep_color_file: None,
             asset_cache_dir: None,
         }
     }
 }
 
 impl PackOptions {
+    fn transform_profile_id(&self) -> String {
+        match self.asset_mode {
+            AssetMode::Raw => "raw".into(),
+            AssetMode::GrayLossless => format!(
+                "gray_l{}_{}_p{}_vp8l",
+                self.level_black_pct, self.level_white_pct, self.gray_levels
+            ),
+        }
+    }
+
     pub fn profile_id(&self) -> String {
-        if self.optimize_webp {
-            format!("w{}_q{}_rgb", self.webp_max_width, self.webp_quality)
-        } else {
-            "raw".into()
+        match self.asset_mode {
+            AssetMode::Raw => "raw".into(),
+            AssetMode::GrayLossless if self.keep_color_file.is_some() => {
+                format!("hybrid_{}", self.transform_profile_id())
+            }
+            AssetMode::GrayLossless => self.transform_profile_id(),
         }
     }
 }
@@ -504,19 +528,65 @@ fn is_valid_webp(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
 }
 
-fn maybe_optimize_webp(
+fn load_keep_color_shas(
+    path: Option<&Path>,
+    questions: &[ManifestQuestion],
+) -> Result<HashSet<String>> {
+    let Some(path) = path else {
+        return Ok(HashSet::new());
+    };
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading keep-color list {}", path.display()))?;
+    let by_id: HashMap<&str, &[String]> = questions
+        .iter()
+        .map(|q| (q.id.as_str(), q.crops.as_slice()))
+        .collect();
+    let mut keep = HashSet::new();
+    for (line_no, raw_line) in text.lines().enumerate() {
+        let trimmed = raw_line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let crops = by_id.get(trimmed).with_context(|| {
+            format!(
+                "{}:{}: unknown keep-color question id '{trimmed}'",
+                path.display(),
+                line_no + 1
+            )
+        })?;
+        for sha in *crops {
+            keep.insert(sha.clone());
+        }
+    }
+    Ok(keep)
+}
+
+fn maybe_transform_asset(
     sha: &str,
     src_path: &Path,
     src_bytes: Vec<u8>,
     opts: &PackOptions,
-    profile: &str,
+    transform_profile: &str,
+    keep_color_shas: &HashSet<String>,
 ) -> Result<Vec<u8>> {
-    if !opts.optimize_webp {
+    if opts.asset_mode == AssetMode::Raw || keep_color_shas.contains(sha) {
         return Ok(src_bytes);
+    }
+    if opts.gray_levels < 2 {
+        bail!("gray_levels must be >= 2, got {}", opts.gray_levels);
+    }
+    if opts.level_black_pct >= opts.level_white_pct || opts.level_white_pct > 100 {
+        bail!(
+            "invalid level range {}%,{}%",
+            opts.level_black_pct,
+            opts.level_white_pct
+        );
     }
     let cache_path = opts.asset_cache_dir.as_ref().map(|dir| {
         let shard = sha.get(..2).unwrap_or("00");
-        dir.join(profile).join(shard).join(format!("{sha}.webp"))
+        dir.join(transform_profile)
+            .join(shard)
+            .join(format!("{sha}.webp"))
     });
     if let Some(cp) = &cache_path
         && cp.is_file()
@@ -534,19 +604,25 @@ fn maybe_optimize_webp(
     std::fs::create_dir_all(tmp_dir)?;
     let tmp_out = tmp_dir.join(format!(".opt_{sha}_{}.webp.tmp", std::process::id()));
     let tmp_guard = RemoveOnDrop::new(tmp_out.clone());
-    let resize_spec = format!("{}x>", opts.webp_max_width);
-    let q_spec = opts.webp_quality.to_string();
+    let level_spec = format!("{}%,{}%", opts.level_black_pct, opts.level_white_pct);
+    let levels_spec = opts.gray_levels.to_string();
     let status = Command::new("magick")
+        .env("MAGICK_THREAD_LIMIT", "1")
+        .env("OMP_NUM_THREADS", "1")
         .arg(src_path)
-        .arg("-resize")
-        .arg(&resize_spec)
-        .arg("-quality")
-        .arg(&q_spec)
+        .arg("-colorspace")
+        .arg("Gray")
+        .arg("-level")
+        .arg(&level_spec)
+        .arg("-posterize")
+        .arg(&levels_spec)
+        .arg("-define")
+        .arg("webp:lossless=true")
         .arg("-define")
         .arg("webp:method=6")
         .arg(&tmp_out)
         .status()
-        .context("running `magick` to optimize WebP crop (is ImageMagick installed?)")?;
+        .context("running `magick` to build grayscale lossless WebP (is ImageMagick installed?)")?;
     if !status.success() {
         bail!("magick failed on {} (exit {status})", src_path.display());
     }
@@ -612,6 +688,9 @@ pub fn build_pack_with_gate_pyq_and_options(
         std::fs::remove_file(&tmp_assets)?;
     }
     let mut tmp_assets_guard = RemoveOnDrop::new(tmp_assets.clone());
+    let keep_color_shas =
+        load_keep_color_shas(opts.keep_color_file.as_deref(), &manifest.questions)?;
+    let transform_profile = opts.transform_profile_id();
     let profile = opts.profile_id();
     let built_at_ms = now_ms();
     let content_ver = manifest
@@ -662,7 +741,7 @@ pub fn build_pack_with_gate_pyq_and_options(
         }
 
         let entries: Vec<(&String, &AssetMeta)> = manifest.assets.iter().collect();
-        let worker_count = if opts.optimize_webp {
+        let worker_count = if opts.asset_mode != AssetMode::Raw {
             std::thread::available_parallelism()
                 .map(|n| n.get().min(8))
                 .unwrap_or(4)
@@ -685,7 +764,8 @@ pub fn build_pack_with_gate_pyq_and_options(
                         .iter()
                         .map(|&(sha, meta)| {
                             let crop_dir = crop_dir.as_path();
-                            let profile = profile.as_str();
+                            let transform_profile = transform_profile.as_str();
+                            let keep_color_shas = &keep_color_shas;
                             s.spawn(move || {
                                 let path = crop_dir.join(&meta.file);
                                 let bytes = std::fs::read(&path).with_context(|| {
@@ -701,7 +781,14 @@ pub fn build_pack_with_gate_pyq_and_options(
                                     bail!("asset {} byte length mismatch", meta.file);
                                 }
                                 let stored = match meta.encoding.as_str() {
-                                    "raw" => maybe_optimize_webp(sha, &path, bytes, opts, profile)?,
+                                    "raw" => maybe_transform_asset(
+                                        sha,
+                                        &path,
+                                        bytes,
+                                        opts,
+                                        transform_profile,
+                                        keep_color_shas,
+                                    )?,
                                     "zstd" => zstd::encode_all(bytes.as_slice(), 3).with_context(
                                         || format!("zstd compressing asset {}", meta.file),
                                     )?,
@@ -741,7 +828,14 @@ pub fn build_pack_with_gate_pyq_and_options(
                             bail!("asset {} byte length mismatch", meta.file);
                         }
                         let stored = match meta.encoding.as_str() {
-                            "raw" => maybe_optimize_webp(sha, &path, bytes, opts, &profile)?,
+                            "raw" => maybe_transform_asset(
+                                sha,
+                                &path,
+                                bytes,
+                                opts,
+                                &transform_profile,
+                                &keep_color_shas,
+                            )?,
                             "zstd" => zstd::encode_all(bytes.as_slice(), 3)
                                 .with_context(|| format!("zstd compressing asset {}", meta.file))?,
                             other => bail!("unsupported asset encoding for {}: {other}", meta.file),
@@ -1038,6 +1132,51 @@ mod tests {
     fn split_question_md_handles_solution_token_order() {
         let bad = "---\nid: x\n---\n\n### Solution\n\nS\n\n### Prompt\n\nP\n";
         assert!(split_question_md(bad).is_err());
+    }
+
+    #[test]
+    fn pack_options_profile_ids_and_keep_color_loader() {
+        assert_eq!(PackOptions::default().profile_id(), "raw");
+        let gray = PackOptions {
+            asset_mode: AssetMode::GrayLossless,
+            ..Default::default()
+        };
+        assert_eq!(gray.profile_id(), "gray_l15_86_p6_vp8l");
+        let hybrid = PackOptions {
+            keep_color_file: Some(PathBuf::from("keep.txt")),
+            ..gray
+        };
+        assert_eq!(hybrid.profile_id(), "hybrid_gray_l15_86_p6_vp8l");
+
+        let dir = gate_test_support::TempDirGuard::new("keep_color");
+        let good_list = dir.path().join("good.txt");
+        std::fs::write(&good_list, "# comment\n\nQ1  # pie chart\n").unwrap();
+        let bad_list = dir.path().join("bad.txt");
+        std::fs::write(&bad_list, "Q_MISSING\n").unwrap();
+        let qs = vec![ManifestQuestion {
+            id: "Q1".into(),
+            topic_id: "ga.quant".into(),
+            q_type: "MCQ".into(),
+            marks: Some(1),
+            neg_marks: 0.0,
+            expected_secs: 90,
+            difficulty: 2,
+            gradeable: true,
+            source_label: "GATE Q1".into(),
+            year: 2024,
+            deprecated_2027: false,
+            answer_source: "OFFICIAL".into(),
+            discrepancy_ids: vec![],
+            answer_raw: Some("A".into()),
+            answer: None,
+            crops: vec!["sha_a".into(), "sha_b".into()],
+            search_title: "t".into(),
+            md_path: "q.md".into(),
+        }];
+        let resolved = load_keep_color_shas(Some(&good_list), &qs).unwrap();
+        assert!(resolved.contains("sha_a") && resolved.contains("sha_b"));
+        assert_eq!(resolved.len(), 2);
+        assert!(load_keep_color_shas(Some(&bad_list), &qs).is_err());
     }
 
     #[test]

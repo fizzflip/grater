@@ -1,0 +1,23 @@
+# Verified questions whose WebP crops retain exact original raw VP8 bytes
+# when building the hybrid full-resolution grayscale lossless VP8L pack.
+# One question ID per line; `#` starts a comment.
+
+# Multi-series / multi-color charts and pie charts
+CS-2015-S1-Q8    # 4-color department pie chart
+CS-2015-S3-Q8    # 2-color Exports/Imports bar chart
+CS-2024-S1-Q8    # pastel macronutrient pie chart (avoids quantization speckle)
+CS-2024-S2-Q8    # dual pastel power-generation pie charts
+
+# Colored contour markers, plots, arrows, and diagrams
+CS-2017-S1-Q10   # contour plot with red village markers
+CS-2017-S2-Q10   # contour plot with pink pressure circles
+CS-2014-S2-Q9    # red line graph
+CS-2014-S3-Q9    # red line graph
+CS-2014-S2-Q35   # blue arrows on TTL network diagram
+CS-2016-S2-Q10   # blue piecewise curve
+CS-2020-Q8       # blue annular-ring circles
+CS-2020-Q10      # blue gradient bar graph
+CS-2022-Q22      # colored enterprise network diagram
+CS-2023-Q10      # blue star transformation shapes
+CS-2023-Q30      # blue graph diagram
+CS-2024-S2-Q10   # blue 4x4 grid lines

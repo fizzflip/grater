@@ -1,9 +1,26 @@
 //! Desktop CLI compiling content_repo/ -> out/content.db + assets.bin + pack_manifest.json.
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
-use gate_pack::{PackOptions, build_pack_with_gate_pyq_and_options, build_pack_with_options};
+use clap::{Parser, Subcommand, ValueEnum};
+use gate_pack::{
+    AssetMode, PackOptions, build_pack_with_gate_pyq_and_options, build_pack_with_options,
+};
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliAssetMode {
+    Raw,
+    GrayLossless,
+}
+
+impl From<CliAssetMode> for AssetMode {
+    fn from(value: CliAssetMode) -> Self {
+        match value {
+            CliAssetMode::Raw => AssetMode::Raw,
+            CliAssetMode::GrayLossless => AssetMode::GrayLossless,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -24,13 +41,20 @@ enum Command {
         out: PathBuf,
         #[arg(long, help = "override read-only gate-pyq fixture path")]
         gate_pyq: Option<PathBuf>,
-        #[arg(long, help = "downsample & re-encode WebP crops via magick")]
-        optimize_webp: bool,
-        #[arg(long, default_value_t = 1080)]
-        webp_max_width: u32,
-        #[arg(long, default_value_t = 75)]
-        webp_quality: u8,
-        #[arg(long, help = "cache directory for optimized WebP blobs")]
+        #[arg(long, value_enum, default_value_t = CliAssetMode::Raw)]
+        asset_mode: CliAssetMode,
+        #[arg(long, default_value_t = 6)]
+        gray_levels: u8,
+        #[arg(long, default_value_t = 15)]
+        level_black_pct: u8,
+        #[arg(long, default_value_t = 86)]
+        level_white_pct: u8,
+        #[arg(
+            long,
+            help = "question-ID allowlist kept as exact raw WebP bytes in hybrid mode"
+        )]
+        keep_color_file: Option<PathBuf>,
+        #[arg(long, help = "cache directory for transformed WebP blobs")]
         asset_cache_dir: Option<PathBuf>,
     },
 }
@@ -42,15 +66,19 @@ fn main() -> Result<()> {
             repo,
             out,
             gate_pyq,
-            optimize_webp,
-            webp_max_width,
-            webp_quality,
+            asset_mode,
+            gray_levels,
+            level_black_pct,
+            level_white_pct,
+            keep_color_file,
             asset_cache_dir,
         } => {
             let opts = PackOptions {
-                optimize_webp,
-                webp_max_width,
-                webp_quality,
+                asset_mode: asset_mode.into(),
+                gray_levels,
+                level_black_pct,
+                level_white_pct,
+                keep_color_file,
                 asset_cache_dir,
             };
             if let Some(fixture) = gate_pyq {
