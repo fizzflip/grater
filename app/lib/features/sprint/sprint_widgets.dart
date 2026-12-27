@@ -386,8 +386,6 @@ class SprintVerdictCard extends StatelessWidget {
   final rust_api.AttemptVerdictDto verdict;
   final Duration elapsed;
   final String? taggedError;
-  final VoidCallback onReview;
-  final VoidCallback onRetry;
   final ValueChanged<String> onTagError;
 
   const SprintVerdictCard({
@@ -395,8 +393,6 @@ class SprintVerdictCard extends StatelessWidget {
     required this.verdict,
     required this.elapsed,
     required this.taggedError,
-    required this.onReview,
-    required this.onRetry,
     required this.onTagError,
   });
 
@@ -485,28 +481,6 @@ class SprintVerdictCard extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          const SizedBox(height: GraterTokens.sm),
-          Wrap(
-            spacing: GraterTokens.sm,
-            runSpacing: GraterTokens.xs,
-            children: [
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: fg),
-                onPressed: onReview,
-                icon: PhosphorIcon(PhosphorIconsRegular.notePencil, size: 16),
-                label: const Text('Review'),
-              ),
-              TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: fg),
-                onPressed: onRetry,
-                icon: PhosphorIcon(
-                  PhosphorIconsRegular.arrowClockwise,
-                  size: 16,
-                ),
-                label: const Text('Retry'),
-              ),
-            ],
-          ),
           if (!verdict.isCorrect) ...[
             const SizedBox(height: GraterTokens.sm),
             Text(
@@ -557,9 +531,11 @@ Future<bool> showSprintExitDialog(
     builder: (ctx) => AlertDialog(
       title: const Text('Pause and exit sprint?'),
       content: Text(
-        '$savedCount of $totalCount questions are saved. '
-        'Your FSRS updates are recorded, and you can resume the remaining '
-        '${totalCount - savedCount} from Today.',
+        savedCount == 0
+            ? 'No answers have been saved yet. You can start fresh from Today anytime.'
+            : '$savedCount of $totalCount questions are saved. '
+                  'Your FSRS updates are recorded, and you can resume the remaining '
+                  '${totalCount - savedCount} from Today.',
       ),
       actions: [
         Row(
@@ -594,82 +570,186 @@ Future<void> showSprintJumpSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-    builder: (ctx) {
-      final cs = Theme.of(ctx).colorScheme;
-      final tt = Theme.of(ctx).textTheme;
-      final dark = Theme.of(ctx).brightness == Brightness.dark;
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            GraterTokens.pageMargin,
-            0,
-            GraterTokens.pageMargin,
-            GraterTokens.xl,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: GraterTokens.sprintMaxWidth,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.65,
+      minChildSize: 0.4,
+      maxChildSize: 0.92,
+      builder: (sheetCtx, scrollController) => _SprintJumpSheetBody(
+        questionIds: questionIds,
+        currentIndex: currentIndex,
+        savedAttempts: savedAttempts,
+        scrollController: scrollController,
+        onJump: (i) {
+          Navigator.pop(sheetCtx);
+          onJump(i);
+        },
+      ),
+    ),
+  );
+}
+
+class _SprintJumpSheetBody extends StatefulWidget {
+  final List<String> questionIds;
+  final int currentIndex;
+  final Map<String, SavedAttempt> savedAttempts;
+  final ScrollController scrollController;
+  final ValueChanged<int> onJump;
+
+  const _SprintJumpSheetBody({
+    required this.questionIds,
+    required this.currentIndex,
+    required this.savedAttempts,
+    required this.scrollController,
+    required this.onJump,
+  });
+
+  @override
+  State<_SprintJumpSheetBody> createState() => _SprintJumpSheetBodyState();
+}
+
+class _SprintJumpSheetBodyState extends State<_SprintJumpSheetBody> {
+  static const _columns = 4;
+  static const _cellHeight = 44.0;
+  static const _rowStride = _cellHeight + GraterTokens.sm;
+
+  late final int _answered;
+  late final int _right;
+  late final int _wrong;
+  late final int _skipped;
+
+  @override
+  void initState() {
+    super.initState();
+    var right = 0;
+    var wrong = 0;
+    var skipped = 0;
+    for (final id in widget.questionIds) {
+      final saved = widget.savedAttempts[id];
+      if (saved == null) continue;
+      if (saved.verdict.isSkipped) {
+        skipped++;
+      } else if (saved.verdict.isCorrect) {
+        right++;
+      } else {
+        wrong++;
+      }
+    }
+    _right = right;
+    _wrong = wrong;
+    _skipped = skipped;
+    _answered = right + wrong + skipped;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.scrollController.hasClients) return;
+      final row = widget.currentIndex ~/ _columns;
+      final target = (row * _rowStride - _rowStride).clamp(
+        0.0,
+        widget.scrollController.position.maxScrollExtent,
+      );
+      if (target > 0) {
+        widget.scrollController.jumpTo(target);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final total = widget.questionIds.length;
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: GraterTokens.sprintMaxWidth,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                GraterTokens.pageMargin,
+                0,
+                GraterTokens.pageMargin,
+                GraterTokens.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Sprint questions', style: tt.titleMedium),
+                  const SizedBox(height: GraterTokens.xs),
+                  Text(
+                    '$_answered / $total answered · '
+                    '$_right right · $_wrong wrong · $_skipped skipped',
+                    style: tt.bodySmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Sprint questions', style: tt.titleMedium),
-                const SizedBox(height: GraterTokens.xs),
-                Text(
-                  'Jump to any question in this sprint',
-                  style: tt.bodySmall,
+            Expanded(
+              child: GridView.builder(
+                controller: widget.scrollController,
+                padding: const EdgeInsets.fromLTRB(
+                  GraterTokens.pageMargin,
+                  0,
+                  GraterTokens.pageMargin,
+                  GraterTokens.md,
                 ),
-                const SizedBox(height: GraterTokens.md),
-                LayoutBuilder(
-                  builder: (_, box) {
-                    const gap = GraterTokens.sm;
-                    final cellWidth = (box.maxWidth - gap * 3) / 4;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: [
-                        for (var i = 0; i < questionIds.length; i++)
-                          SizedBox(
-                            width: cellWidth,
-                            child: _jumpCell(
-                              ctx,
-                              index: i,
-                              isCurrent: i == currentIndex,
-                              saved: savedAttempts[questionIds[i]],
-                              cs: cs,
-                              dark: dark,
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                onJump(i);
-                              },
-                            ),
-                          ),
-                      ],
-                    );
-                  },
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: _columns,
+                  mainAxisSpacing: GraterTokens.sm,
+                  crossAxisSpacing: GraterTokens.sm,
+                  mainAxisExtent: _cellHeight,
                 ),
-                const SizedBox(height: GraterTokens.md),
-                const Divider(height: 1),
-                const SizedBox(height: GraterTokens.sm),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                itemCount: total,
+                itemBuilder: (ctx, i) => _jumpCell(
+                  ctx,
+                  index: i,
+                  isCurrent: i == widget.currentIndex,
+                  saved: widget.savedAttempts[widget.questionIds[i]],
+                  cs: cs,
+                  dark: dark,
+                  onTap: () => widget.onJump(i),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  GraterTokens.pageMargin,
+                  GraterTokens.sm,
+                  GraterTokens.pageMargin,
+                  GraterTokens.md,
+                ),
+                child: Wrap(
+                  spacing: GraterTokens.md,
+                  runSpacing: GraterTokens.xs,
+                  alignment: WrapAlignment.spaceBetween,
                   children: [
-                    _legendDot(ctx, GraterTokens.success(dark), 'Done'),
-                    _legendDot(ctx, GraterTokens.warning(dark), 'Skipped'),
-                    _legendDot(ctx, cs.primary, 'Current'),
-                    _legendDot(ctx, cs.outlineVariant, 'Upcoming'),
+                    _legendDot(context, GraterTokens.success(dark), 'Right'),
+                    _legendDot(context, cs.error, 'Wrong'),
+                    _legendDot(context, GraterTokens.warning(dark), 'Skipped'),
+                    _legendDot(context, cs.primary, 'Current'),
+                    _legendDot(context, cs.outlineVariant, 'Upcoming'),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 Widget _legendDot(BuildContext ctx, Color color, String label) => Row(

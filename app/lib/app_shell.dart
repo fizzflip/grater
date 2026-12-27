@@ -90,9 +90,11 @@ class _AppShellState extends ConsumerState<AppShell> {
       if (!confirmed || !mounted) return;
       await finishActiveSprintSession(ref);
       if (!mounted) return;
-      ref
-          .read(tabIndexProvider.notifier)
-          .set(ref.read(sprintOriginTabProvider));
+      exitSprintToTab(ref);
+      return;
+    }
+    if (tab == 1) {
+      exitSprintToTab(ref);
       return;
     }
     if (tab != 0) {

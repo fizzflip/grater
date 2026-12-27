@@ -13,7 +13,6 @@ import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
-import 'answer_review_screen.dart';
 import 'saved_attempts_review_route.dart';
 import 'sprint_models.dart';
 import 'sprint_summary_screen.dart';
@@ -59,7 +58,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   String? _taggedError;
   String? _error;
   final Map<String, SavedAttempt> _savedAttempts = {};
-  List<Map<String, dynamic>>? _promptBlocksFull;
 
   @override
   void initState() {
@@ -155,7 +153,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
 
   void _cacheQuestionAst(rust_api.QuestionDetailDto q) {
     final split = splitPromptAst(q.promptAst);
-    _promptBlocksFull = decodeAstBlocks(q.promptAst);
     _promptImages = split.images;
     _promptText = split.rest;
     _solutionBlocks = decodeAstBlocks(q.solutionAst);
@@ -169,7 +166,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       _q = null;
       _promptImages = null;
       _promptText = null;
-      _promptBlocksFull = null;
       _solutionBlocks = null;
       _optionLabels = null;
       _verdict = null;
@@ -443,29 +439,8 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       _stopTimer();
       await _finalizeSessionIfActive();
       if (!context.mounted) return;
-      ref
-          .read(tabIndexProvider.notifier)
-          .set(ref.read(sprintOriginTabProvider));
+      exitSprintToTab(ref);
     }
-  }
-
-  void _openReviewRoute(
-    BuildContext context,
-    List<SavedAttempt> savedList,
-    int initialIndex,
-  ) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => SavedAttemptsReviewRoute(
-          attempts: savedList,
-          initialIndex: initialIndex,
-          questionIds: widget.questionIds,
-          bridge: ref.read(bridgeProvider),
-          assetCache: ref.read(astAssetCacheProvider),
-          onTag: _tagErrorForAttempt,
-        ),
-      ),
-    );
   }
 
   Future<void> _finishSprint(BuildContext context) async {
@@ -473,10 +448,15 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     if (!context.mounted) return;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final originTab = ref.read(sprintOriginTabProvider);
+    final nav = Navigator.of(context);
+    final bridge = ref.read(bridgeProvider);
+    final assetCache = ref.read(astAssetCacheProvider);
+    final questionIds = List.of(widget.questionIds);
     final targetRetention =
         ref.read(dailyPlanProvider).value?.targetRetention ?? 0.90;
     final savedList = [
-      for (final id in widget.questionIds)
+      for (final id in questionIds)
         if (_savedAttempts.containsKey(id)) _savedAttempts[id]!,
     ];
     final verdicts = [for (final a in savedList) a.verdict];
@@ -494,7 +474,31 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       0,
       (sum, a) => sum + a.elapsed.inMilliseconds,
     );
-    showModalBottomSheet<void>(
+
+    Future<void> safeTag(String itemId, String attemptId, String tag) async {
+      await bridge.tagAttemptError(attemptId: attemptId, errorTag: tag);
+      if (mounted) {
+        markOrInvalidateTabs(ref, analytics: true);
+      }
+    }
+
+    void openReview(int initialIndex) {
+      nav.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => SavedAttemptsReviewRoute(
+            attempts: savedList,
+            initialIndex: initialIndex,
+            questionIds: questionIds,
+            bridge: bridge,
+            assetCache: assetCache,
+            onTag: safeTag,
+          ),
+        ),
+      );
+    }
+
+    var handledByAction = false;
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -512,39 +516,48 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           onReviewAnswers: savedList.isEmpty
               ? null
               : () {
+                  handledByAction = true;
                   final startIdx = savedList.indexWhere(
                     (a) => !a.verdict.isCorrect && !a.verdict.isSkipped,
                   );
                   Navigator.pop(ctx);
-                  if (!context.mounted) return;
-                  _openReviewRoute(
-                    context,
-                    savedList,
-                    startIdx < 0 ? 0 : startIdx,
-                  );
+                  if (mounted) {
+                    exitSprintToTab(ref, targetTab: originTab);
+                  }
+                  openReview(startIdx < 0 ? 0 : startIdx);
                 },
           onReviewIndex: savedList.isEmpty
               ? null
               : (i) {
+                  handledByAction = true;
                   Navigator.pop(ctx);
-                  if (!context.mounted) return;
-                  _openReviewRoute(context, savedList, i);
+                  if (mounted) {
+                    exitSprintToTab(ref, targetTab: originTab);
+                  }
+                  openReview(i);
                 },
           onClose: () {
+            handledByAction = true;
             Navigator.pop(ctx);
-            ref
-                .read(tabIndexProvider.notifier)
-                .set(ref.read(sprintOriginTabProvider));
+            if (mounted) {
+              exitSprintToTab(ref, targetTab: originTab);
+            }
           },
           onViewProgress: () {
+            handledByAction = true;
             Navigator.pop(ctx);
-            ref.read(tabIndexProvider.notifier).set(3);
+            if (mounted) {
+              exitSprintToTab(ref, targetTab: 3);
+            }
           },
           cs: cs,
           tt: tt,
         ),
       ),
     );
+    if (!handledByAction && mounted) {
+      exitSprintToTab(ref, targetTab: originTab);
+    }
   }
 
   @override
@@ -760,53 +773,6 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                   verdict: _verdict!,
                                   elapsed: _frozenElapsed,
                                   taggedError: _taggedError,
-                                  onReview: () {
-                                    final saved = _savedAttempts[q.id];
-                                    final userLabel = formatUserSelection(
-                                      qType: q.qType,
-                                      isSkipped: _verdict!.isSkipped,
-                                      mcqSelected:
-                                          saved?.mcqSelected ?? _mcqSelected,
-                                      msqMask: saved?.msqMask ?? _msqMask,
-                                      natText: saved?.natText ?? _natCtrl.text,
-                                    );
-                                    Navigator.of(context).push<void>(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => AnswerReviewScreen(
-                                          question: q,
-                                          verdict: _verdict!,
-                                          confidence:
-                                              saved?.confidence ?? 'SURE',
-                                          userSelectionLabel: userLabel,
-                                          elapsedMs:
-                                              _frozenElapsed.inMilliseconds,
-                                          taggedError:
-                                              saved?.taggedError ??
-                                              _taggedError,
-                                          index: _index,
-                                          total: widget.questionIds.length,
-                                          topicTitle:
-                                              titles[q.topicId] ?? q.topicId,
-                                          predecodedPromptBlocks:
-                                              _promptBlocksFull,
-                                          predecodedSolutionBlocks:
-                                              _solutionBlocks,
-                                          assetLoader: assetLoader,
-                                          assetCache: assetCache,
-                                          onTag: _tagError,
-                                          onNext:
-                                              _index + 1 <
-                                                  widget.questionIds.length
-                                              ? () {
-                                                  Navigator.pop(context);
-                                                  _next();
-                                                }
-                                              : null,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  onRetry: () => _loadCurrent(forceFresh: true),
                                   onTagError: _tagError,
                                 ),
                               ],

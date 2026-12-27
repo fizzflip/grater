@@ -58,6 +58,7 @@ void main() {
       await tester.pumpAndSettle();
 
       container.read(sprintOriginTabProvider.notifier).set(3);
+      container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
       container.read(tabIndexProvider.notifier).set(1);
       container
           .read(activeSprintSessionProvider.notifier)
@@ -89,7 +90,40 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.finishedSessions, ['sess-active']);
       expect(container.read(activeSprintSessionProvider), isNull);
+      expect(container.read(sprintQueueProvider), isEmpty);
       expect(container.read(tabIndexProvider), 3);
+    },
+  );
+
+  testWidgets(
+    'PopScope on Sprint with no saved attempts clears queue and returns to origin tab',
+    (tester) async {
+      final bridge = FakeGraterBridge();
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: AppShell()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      container.read(sprintOriginTabProvider.notifier).set(3);
+      container.read(sprintQueueProvider.notifier).set(['Q1']);
+      container.read(tabIndexProvider.notifier).set(1);
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(bridge.finishedSessions, isEmpty);
+      expect(container.read(sprintQueueProvider), isEmpty);
+      expect(container.read(tabIndexProvider), 3);
+      expect(tester.takeException(), isNull);
     },
   );
 

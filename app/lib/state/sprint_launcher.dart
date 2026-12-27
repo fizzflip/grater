@@ -14,6 +14,15 @@ void clearSprintState(WidgetRef ref) {
   ref.read(activeSprintSessionProvider.notifier).set(null);
 }
 
+/// Clears in-memory sprint providers and returns to [targetTab] (or the
+/// captured `sprintOriginTabProvider` when omitted).
+void exitSprintToTab(WidgetRef ref, {int? targetTab}) {
+  final origin = ref.read(sprintOriginTabProvider);
+  final dest = targetTab ?? origin;
+  clearSprintState(ref);
+  ref.read(tabIndexProvider.notifier).set(dest);
+}
+
 /// Finalizes the currently active sprint session in SQLite (if any) and clears
 /// [activeSprintSessionProvider] atomically so callers never double-finalize or
 /// leave stale session references across exit paths.

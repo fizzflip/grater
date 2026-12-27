@@ -5,8 +5,10 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/features/analytics/analytics_screen.dart';
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
+import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
 
 import 'fake_bridge.dart';
@@ -716,6 +718,52 @@ void main() {
       final scheme = Theme.of(ctx).colorScheme;
       expect(tooltipData.getTooltipColor(spots[0]), scheme.inverseSurface);
       expect(t0?.textStyle?.color, scheme.onInverseSurface);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AnalyticsScreen does not inject status-bar padding below sticky header',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final bridge = FakeGraterBridge(examDate: _isoOffsetDays(45));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: const MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(390, 844),
+                padding: EdgeInsets.only(top: 48),
+              ),
+              child: AnalyticsScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final headerRect = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Progress'),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Container &&
+                    w.decoration is BoxDecoration &&
+                    (w.decoration as BoxDecoration).border != null,
+              ),
+            )
+            .first,
+      );
+      final selectorRect = tester.getRect(
+        find.byType(GraterSegmentedControl<int>),
+      );
+
+      expect(selectorRect.top - headerRect.bottom, GraterTokens.pageMargin);
       expect(tester.takeException(), isNull);
     },
   );

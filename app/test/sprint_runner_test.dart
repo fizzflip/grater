@@ -300,6 +300,8 @@ void main() {
     await tester.tap(find.text('Close summary'));
     await tester.pumpAndSettle();
     expect(container.read(tabIndexProvider), 0);
+    expect(container.read(sprintQueueProvider), isEmpty);
+    expect(container.read(activeSprintSessionProvider), isNull);
     expect(tester.takeException(), isNull);
   });
 
@@ -419,10 +421,10 @@ void main() {
       expect(find.text('Sure'), findsNothing);
       expect(bridge.submissions.length, 1);
 
-      // Explicit Retry unlocks inputs for a fresh attempt.
-      await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(OutlinedButton, 'Skip'), findsOneWidget);
+      // Verdict card removes Review and Retry to prevent duplicate SQLite/FSRS attempts.
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('Review'), findsNothing);
+      expect(bridge.submissions.length, 1);
       expect(tester.takeException(), isNull);
     },
   );
@@ -549,6 +551,140 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(tabIndexProvider), 3);
+      expect(container.read(sprintQueueProvider), isEmpty);
+      expect(container.read(activeSprintSessionProvider), isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Finish sprint summary scrim dismiss clears queue and returns to origin tab',
+    (tester) async {
+      final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      container.read(sprintOriginTabProvider.notifier).set(2);
+      container.read(sprintQueueProvider.notifier).set(['Q1']);
+      container.read(tabIndexProvider.notifier).set(1);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Finish sprint'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sprint complete'), findsOneWidget);
+
+      // Dismiss modal sheet by tapping the barrier above it.
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+
+      expect(container.read(tabIndexProvider), 2);
+      expect(container.read(sprintQueueProvider), isEmpty);
+      expect(container.read(activeSprintSessionProvider), isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Review answers clears sprint underneath, supports tagging, and pops to origin tab',
+    (tester) async {
+      final bridge = FakeGraterBridge(questions: {'Q1': _q('Q1', 'MCQ')});
+      final container = ProviderContainer(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GraterApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      container.read(sprintOriginTabProvider.notifier).set(3);
+      container.read(sprintQueueProvider.notifier).set(['Q1']);
+      container.read(tabIndexProvider.notifier).set(1);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('A'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Sure'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Finish sprint'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review answers'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(tabIndexProvider), 3);
+      expect(container.read(sprintQueueProvider), isEmpty);
+      expect(container.read(activeSprintSessionProvider), isNull);
+
+      await tester.scrollUntilVisible(
+        find.text('Calc'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Calc'));
+      await tester.pumpAndSettle();
+      expect(bridge.tags, [('att-1', 'SILLY_CALC')]);
+
+      await tester.tap(find.byTooltip('Back to question'));
+      await tester.pumpAndSettle();
+      expect(container.read(tabIndexProvider), 3);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Sprint jump sheet scrolls past 30 questions on phone viewport and shows pacing summary',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final ids = [for (var i = 1; i <= 55; i++) 'Q$i'];
+      final bridge = FakeGraterBridge(
+        questions: {for (final id in ids) id: _q(id, 'MCQ')},
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: MaterialApp(home: SprintRunnerScreen(questionIds: ids)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('1 / 55'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('0 / 55 answered · 0 right · 0 wrong · 0 skipped'),
+        findsOneWidget,
+      );
+      expect(find.text('Right'), findsOneWidget);
+      expect(find.text('Wrong'), findsOneWidget);
+      expect(find.text('Skipped'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('55'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('55'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Prompt for Q55'), findsOneWidget);
+      expect(find.text('55 / 55'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
