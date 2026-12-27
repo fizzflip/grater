@@ -17,6 +17,10 @@ static USER_MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!("../migrations/user/001_init.sql")),
         M::up(include_str!("../migrations/user/002_session_events.sql")),
         M::up(include_str!("../migrations/user/003_perf_indexes.sql")),
+        M::up(include_str!(
+            "../migrations/user/004_item_attempt_index.sql"
+        )),
+        M::up(include_str!("../migrations/user/005_topic_fsrs_states.sql")),
     ])
 });
 
@@ -283,6 +287,18 @@ impl StorageEngine {
                     return Ok(());
                 }
 
+                if !*is_skipped {
+                    // Out-of-order non-skipped attempt invalidates just that topic's
+                    // derived FSRS-7 cache so `ensure_topic_fsrs_states` rebuilds it cleanly.
+                    tx.execute(
+                        "DELETE FROM topic_fsrs_states
+                         WHERE topic_id = ?1
+                           AND (last_review_ms > ?2
+                                OR (last_review_ms = ?2 AND last_attempt_id >= ?3))",
+                        params![topic_id, created_at_ms, attempt_id],
+                    )?;
+                }
+
                 let false_mastery =
                     i64::from(*confidence == ConfidenceLevel::Sure && !*is_correct && !*is_skipped);
                 let lapse_inc = i64::from(*fsrs_rating == 1);
@@ -365,7 +381,7 @@ impl StorageEngine {
     pub fn replay_all_events(&mut self) -> Result<usize> {
         let tx = self.conn.transaction()?;
         tx.execute_batch(
-            "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs;",
+            "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM topic_fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs;",
         )?;
         let mut count = 0usize;
         {
@@ -533,6 +549,7 @@ mod tests {
             "fsrs_states",
             "mock_sessions",
             "sync_events",
+            "topic_fsrs_states",
             "user_prefs",
         ] {
             assert!(

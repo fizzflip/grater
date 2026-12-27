@@ -236,7 +236,7 @@ fn init_engine_validation_and_reinit() {
         .is_err()
     );
 
-    // Re-init switches exam date cleanly (far out -> 0.88 retention ratchet).
+    // Re-init switches exam date cleanly (far out -> constant 0.90 retention target).
     init_engine(
         user_path.to_string_lossy().into_owned(),
         content_path.to_string_lossy().into_owned(),
@@ -248,7 +248,7 @@ fn init_engine_validation_and_reinit() {
     )
     .unwrap();
     let plan = get_daily_plan(60).unwrap();
-    assert_eq!(plan.target_retention, 0.88);
+    assert_eq!(plan.target_retention, 0.90);
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn dynamic_exam_date_persists_across_reinit() {
     )
     .unwrap();
     assert_eq!(get_exam_date().unwrap(), None);
-    assert_eq!(get_daily_plan(30).unwrap().target_retention, 0.88);
+    assert_eq!(get_daily_plan(30).unwrap().target_retention, 0.90);
 
     let days_since_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

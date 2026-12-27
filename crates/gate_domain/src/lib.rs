@@ -10,22 +10,52 @@ pub const MS_PER_DAY_MS: i64 = 86_400_000;
 
 /// Detox prescription thresholds shared by `gate_analytics` and `gate_scheduler`.
 pub const DETOX_MIN_BLEED: f64 = 3.0;
+pub const DETOX_MIN_MCQ_N: i64 = 6;
+/// Fraction of attempted MCQ marks lost to negative marking (~30% wrong rate at -1/3 penalty).
+pub const DETOX_BLEED_MARK_RATIO: f64 = 0.10;
+pub const DETOX_RECKLESS_MIN_WRONG: i64 = 3;
+pub const DETOX_RECKLESS_MIN_BLEED: f64 = 1.5;
 pub const DETOX_MSQ_MIN_N: i64 = 4;
 pub const DETOX_MSQ_MAX_ACC: f64 = 0.55;
 pub const DETOX_CALC_MIN_WRONG: i64 = 5;
 
-/// Shared unrounded ROI expression (recoverable marks per study hour) over
-/// `content.topics t` left-joined with a `topic_mastery m` CTE (`recent_acc`).
-pub const ROI_SCORE_SQL: &str = "COALESCE((t.cs_weight * (1.0 - COALESCE(m.recent_acc, 0.0))) / (NULLIF(t.est_study_mins, 0) / 60.0), 0.0)";
+/// Typed 7-day aggregate metrics consumed by [`classify_detox`] across
+/// `gate_analytics` and `gate_scheduler` (eliminates brittle positional tuples).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DetoxMetrics {
+    pub total_bleed: f64,
+    pub msq_n: i64,
+    pub msq_acc: f64,
+    pub wrong_n: i64,
+    pub calc_errs: i64,
+    pub mcq_n: i64,
+    pub mcq_marks_possible: f64,
+    pub reckless_wrong: i64,
+}
 
-/// Shared 7-day aggregate metrics query consumed by [`classify_detox`].
+impl DetoxMetrics {
+    /// Dimensionless fraction of attempted MCQ marks lost to negative penalties.
+    #[must_use]
+    pub fn bleed_mark_ratio(&self) -> f64 {
+        if self.mcq_marks_possible > 0.0 {
+            self.total_bleed / self.mcq_marks_possible
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Shared 7-day aggregate metrics query matching [`DetoxMetrics`] field order.
 /// Parameter `?1` is `since_7d_ms`.
 pub const DETOX_METRICS_SQL: &str = "SELECT
     COALESCE(ABS(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0),
     COALESCE(SUM(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
     COALESCE(AVG(CASE WHEN q_type = 'MSQ' AND is_skipped = 0 THEN is_correct END), 1.0),
     COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
-    COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 AND error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0)
+    COALESCE(SUM(CASE WHEN is_correct = 0 AND is_skipped = 0 AND error_tag = 'SILLY_CALC' THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN q_type = 'MCQ' AND is_skipped = 0 THEN 1 ELSE 0 END), 0),
+    COALESCE(SUM(CASE WHEN q_type = 'MCQ' AND is_skipped = 0 THEN marks ELSE 0 END), 0.0),
+    COALESCE(SUM(CASE WHEN is_skipped = 0 AND score_delta < 0 AND confidence = 'GUESS' THEN 1 ELSE 0 END), 0)
  FROM attempts
  WHERE attempted_at_ms >= ?1";
 
@@ -62,21 +92,27 @@ impl DetoxPrescription {
 
 /// Pure 4-branch detox classifier shared by `gate_analytics` and `gate_scheduler`.
 ///
-/// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
+/// `SkipDiscipline` is scale-invariant: it triggers either on an elevated MCQ
+/// negative-marking bleed rate (`total_bleed >= 3.0`, `mcq_n >= 6`,
+/// `total_bleed / mcq_marks_possible >= 0.10`) or a reckless-guessing pattern
+/// (`reckless_wrong >= 3 && total_bleed >= 1.5`).
+/// Priority: `SkipDiscipline`, then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
 /// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder`.
 #[must_use]
-pub fn classify_detox(
-    total_bleed: f64,
-    msq_n: i64,
-    msq_acc: f64,
-    wrong_n: i64,
-    calc_errs: i64,
-) -> DetoxPrescription {
-    if total_bleed >= DETOX_MIN_BLEED {
+pub fn classify_detox(m: &DetoxMetrics) -> DetoxPrescription {
+    // Guard against IEEE-754 summation-order drift (e.g., 9 * (1/3) = 2.9999999999999996)
+    // between SQLite `DETOX_METRICS_SQL` and `gate_analytics::build_dashboard`'s single pass.
+    const EPS: f64 = 1e-9;
+    let high_bleed_rate = m.total_bleed + EPS >= DETOX_MIN_BLEED
+        && m.mcq_n >= DETOX_MIN_MCQ_N
+        && m.bleed_mark_ratio() + EPS >= DETOX_BLEED_MARK_RATIO;
+    let reckless_pattern = m.reckless_wrong >= DETOX_RECKLESS_MIN_WRONG
+        && m.total_bleed + EPS >= DETOX_RECKLESS_MIN_BLEED;
+    if high_bleed_rate || reckless_pattern {
         DetoxPrescription::SkipDiscipline
-    } else if msq_n >= DETOX_MSQ_MIN_N && msq_acc < DETOX_MSQ_MAX_ACC {
+    } else if m.msq_n >= DETOX_MSQ_MIN_N && m.msq_acc < DETOX_MSQ_MAX_ACC {
         DetoxPrescription::MsqDeconstructor
-    } else if wrong_n >= DETOX_CALC_MIN_WRONG && calc_errs.saturating_mul(4) >= wrong_n {
+    } else if m.wrong_n >= DETOX_CALC_MIN_WRONG && m.calc_errs.saturating_mul(4) >= m.wrong_n {
         DetoxPrescription::CalcSprint
     } else {
         DetoxPrescription::SpeedLadder
@@ -896,36 +932,137 @@ mod tests {
 
     #[test]
     fn classify_detox_priority_and_target_q_type() {
+        // High bleed rate (mark-ratio >= 0.10) triggers SkipDiscipline.
         assert_eq!(
-            classify_detox(3.0, 10, 0.0, 10, 10),
+            classify_detox(&DetoxMetrics {
+                total_bleed: 3.0,
+                mcq_n: 9,
+                mcq_marks_possible: 9.0,
+                msq_n: 10,
+                msq_acc: 0.0,
+                wrong_n: 10,
+                calc_errs: 10,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::SkipDiscipline
         );
         assert_eq!(DetoxPrescription::SkipDiscipline.target_q_type(), "MCQ");
 
+        // High-volume disciplined student (100 MCQs, 80% acc, 10 marks bled on 150 marks = 6.7%)
+        // MUST NOT trigger SkipDiscipline, allowing MSQ/Calc coaching through.
         assert_eq!(
-            classify_detox(2.99, 4, 0.54, 10, 10),
+            classify_detox(&DetoxMetrics {
+                total_bleed: 10.0,
+                mcq_n: 100,
+                mcq_marks_possible: 150.0,
+                reckless_wrong: 0,
+                msq_n: 6,
+                msq_acc: 0.33,
+                ..DetoxMetrics::default()
+            }),
+            DetoxPrescription::MsqDeconstructor
+        );
+
+        // 1m vs 2m mark-ratio invariance: 3.0 lost on 30.0 marks = 0.10 triggers;
+        // 3.0 lost on 32.0 marks = 0.09375 stays below threshold.
+        assert_eq!(
+            classify_detox(&DetoxMetrics {
+                total_bleed: 3.0,
+                mcq_n: 15,
+                mcq_marks_possible: 30.0,
+                ..DetoxMetrics::default()
+            }),
+            DetoxPrescription::SkipDiscipline
+        );
+        assert_eq!(
+            classify_detox(&DetoxMetrics {
+                total_bleed: 3.0,
+                mcq_n: 16,
+                mcq_marks_possible: 32.0,
+                ..DetoxMetrics::default()
+            }),
+            DetoxPrescription::SpeedLadder
+        );
+
+        // Reckless pattern: 2 wild guesses do not fire, 3 wild guesses with >= 1.5 bleed do.
+        assert_eq!(
+            classify_detox(&DetoxMetrics {
+                total_bleed: 2.0,
+                mcq_n: 10,
+                mcq_marks_possible: 20.0,
+                reckless_wrong: 2,
+                ..DetoxMetrics::default()
+            }),
+            DetoxPrescription::SpeedLadder
+        );
+        assert_eq!(
+            classify_detox(&DetoxMetrics {
+                total_bleed: 1.5,
+                mcq_n: 3,
+                mcq_marks_possible: 6.0,
+                reckless_wrong: 3,
+                ..DetoxMetrics::default()
+            }),
+            DetoxPrescription::SkipDiscipline
+        );
+
+        assert_eq!(
+            classify_detox(&DetoxMetrics {
+                total_bleed: 2.99,
+                mcq_n: 9,
+                mcq_marks_possible: 9.0,
+                msq_n: 4,
+                msq_acc: 0.54,
+                wrong_n: 10,
+                calc_errs: 10,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::MsqDeconstructor
         );
         assert_eq!(DetoxPrescription::MsqDeconstructor.target_q_type(), "MSQ");
         assert_eq!(
-            classify_detox(0.0, 3, 0.0, 0, 0),
+            classify_detox(&DetoxMetrics {
+                msq_n: 3,
+                msq_acc: 0.0,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::SpeedLadder
         );
         assert_eq!(
-            classify_detox(0.0, 4, 0.55, 0, 0),
+            classify_detox(&DetoxMetrics {
+                msq_n: 4,
+                msq_acc: 0.55,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::SpeedLadder
         );
 
         assert_eq!(
-            classify_detox(0.0, 4, 0.55, 5, 2),
+            classify_detox(&DetoxMetrics {
+                msq_n: 4,
+                msq_acc: 0.55,
+                wrong_n: 5,
+                calc_errs: 2,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::CalcSprint
         );
         assert_eq!(
-            classify_detox(0.0, 0, 1.0, 8, 2),
+            classify_detox(&DetoxMetrics {
+                msq_acc: 1.0,
+                wrong_n: 8,
+                calc_errs: 2,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::CalcSprint
         );
         assert_eq!(
-            classify_detox(0.0, 0, 1.0, 9, 2),
+            classify_detox(&DetoxMetrics {
+                msq_acc: 1.0,
+                wrong_n: 9,
+                calc_errs: 2,
+                ..DetoxMetrics::default()
+            }),
             DetoxPrescription::SpeedLadder
         );
         assert_eq!(DetoxPrescription::CalcSprint.target_q_type(), "NAT");

@@ -2,7 +2,7 @@
 # Delegates to tools/grater.py so commands also work without GNU make.
 .DEFAULT_GOAL := help
 
-.PHONY: help check content test test-py nextest sim lint fmt clippy audit deny check-content cache-stats clean-cache clean-out clean run-desktop apk verify docs-check
+.PHONY: help check content test test-py nextest sim sim-exam lint fmt clippy audit deny check-content cache-stats clean-cache clean-out clean run-desktop apk verify docs-check
 
 help:
 	@python3 tools/grater.py help
@@ -24,6 +24,9 @@ nextest:
 
 sim:
 	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_storage --test t1_simulations --test t2_quality_gate -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_pack --test gate_pack_tests -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_scheduler --test t4_simulations -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_analytics --test t5_simulations -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_ffi --test t6_simulations -- --nocapture
+
+sim-exam:
+	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test --release -p gate_ffi --test exam_prep_sim exam_prep_exhaustive_monte_carlo_sweep -- --ignored --nocapture
 
 audit:
 	@cargo audit

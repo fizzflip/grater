@@ -4,12 +4,14 @@
 //! tie-breaker; no `ORDER BY RANDOM()`.
 
 use anyhow::Result;
+use fsrs::FSRS;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 pub use gate_domain::DetoxPrescription;
-use gate_domain::{DETOX_METRICS_SQL, MS_PER_DAY_MS, ROI_SCORE_SQL, classify_detox};
+use gate_domain::{DETOX_METRICS_SQL, DetoxMetrics, MS_PER_DAY_MS, classify_detox};
+use gate_scheduler::topic_retrievabilities;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BleedRow {
@@ -151,64 +153,89 @@ pub fn query_calibration(conn: &Connection, since_ms: i64) -> Result<Vec<Calibra
     Ok(rows)
 }
 
-/// Expected recoverable marks per study hour (same formula as gate_scheduler's ROI bucket).
+/// Expected recoverable marks per study hour using live FSRS-7 topic retrievability
+/// (single source of truth shared with `gate_scheduler::build_daily_plan`).
 ///
-/// Lucky guesses (`fsrs_rating = 1`) count as `0.0` mastery. Ordering uses the
-/// unrounded ROI expression so rankings match `gate_scheduler::build_daily_plan`.
-pub fn query_roi(conn: &Connection, since_30d_ms: i64, limit: u32) -> Result<Vec<RoiRow>> {
-    let sql = format!(
-        "WITH topic_mastery AS (
-            SELECT topic_id,
-                   AVG(CASE WHEN fsrs_rating = 1 THEN 0.0 ELSE is_correct END) AS recent_acc
-            FROM attempts
-            WHERE attempted_at_ms >= ?1 AND is_skipped = 0
-            GROUP BY topic_id
-         )
-         SELECT t.id, t.domain, t.cs_weight, COALESCE(m.recent_acc, 0.0) AS mastery,
-                ROUND({ROI_SCORE_SQL}, 3) AS roi
-         FROM content.topics t
-         LEFT JOIN topic_mastery m ON m.topic_id = t.id
-         WHERE t.deprecated_2027 = 0 AND t.cs_weight > 0
-         ORDER BY {ROI_SCORE_SQL} DESC,
-                  t.id ASC
-         LIMIT ?2"
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt
-        .query_map(params![since_30d_ms, i64::from(limit)], |r| {
-            Ok(RoiRow {
-                topic_id: r.get(0)?,
-                domain: r.get(1)?,
-                cs_weight: r.get(2)?,
-                mastery: r.get(3)?,
-                roi_marks_per_hr: r.get(4)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+/// Lucky guesses (`fsrs_rating = 1`) never increment `real_correct_n`, keeping topic
+/// mastery at `0.0` until a real correct retrieval occurs.
+pub fn query_roi(conn: &Connection, now_ms: i64, limit: u32) -> Result<Vec<RoiRow>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let fsrs = FSRS::default();
+    let retrievability = topic_retrievabilities(conn, &fsrs, now_ms)?;
+    let mut scored: Vec<(f64, RoiRow)> = Vec::new();
+    {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, domain, cs_weight, est_study_mins
+             FROM content.topics
+             WHERE deprecated_2027 = 0 AND cs_weight > 0",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let id: String = r.get(0)?;
+            let domain: String = r.get(1)?;
+            let cs_weight: f64 = r.get(2)?;
+            let est_mins: f64 = r.get(3)?;
+            let mastery = retrievability.get(&id).copied().unwrap_or(0.0);
+            let raw_roi = if est_mins > 0.0 {
+                (cs_weight * (1.0 - mastery)) / (est_mins / 60.0)
+            } else {
+                0.0
+            };
+            scored.push((
+                raw_roi,
+                RoiRow {
+                    topic_id: id,
+                    domain,
+                    cs_weight,
+                    mastery,
+                    roi_marks_per_hr: round_to(raw_roi, 3),
+                },
+            ));
+        }
+    }
+    scored.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.topic_id.cmp(&b.1.topic_id))
+    });
+    Ok(scored
+        .into_iter()
+        .take(limit as usize)
+        .map(|(_, row)| row)
+        .collect())
 }
 
 fn format_detox_reason(
     prescription: DetoxPrescription,
-    total_bleed: f64,
-    msq_n: i64,
-    msq_acc: f64,
-    wrong_n: i64,
-    calc_errs: i64,
+    m: &DetoxMetrics,
+    sure_calibration: Option<(u32, f64)>,
 ) -> String {
     match prescription {
         DetoxPrescription::SkipDiscipline => {
-            format!("Lost {total_bleed:.2} marks to negative marking in the last 7 days.")
+            let pct = m.bleed_mark_ratio() * 100.0;
+            let tip = match sure_calibration {
+                Some((total, acc_pct)) if total >= 5 && acc_pct < 65.0 => {
+                    " (Tip: skip MCQs when confidence < 25% — negative marking turns guesses negative-EV.)"
+                }
+                _ => "",
+            };
+            format!(
+                "Lost {:.2} marks ({pct:.1}% of MCQ marks, {} wild guesses) in the last 7 days.{tip}",
+                m.total_bleed, m.reckless_wrong
+            )
         }
         DetoxPrescription::MsqDeconstructor => {
             format!(
-                "MSQ accuracy is {:.0}% ({msq_n} attempts). Drilling statement decomposition.",
-                msq_acc * 100.0
+                "MSQ accuracy is {:.0}% ({} attempts). Drilling statement decomposition.",
+                m.msq_acc * 100.0,
+                m.msq_n
             )
         }
         DetoxPrescription::CalcSprint => {
             format!(
-                "{calc_errs}/{wrong_n} recent mistakes were calculation slips. Drilling NAT precision."
+                "{}/{} recent mistakes were calculation slips. Drilling NAT precision.",
+                m.calc_errs, m.wrong_n
             )
         }
         DetoxPrescription::SpeedLadder => {
@@ -219,22 +246,23 @@ fn format_detox_reason(
 
 /// Picks the single highest-impact detox drill over a rolling 7-day window.
 ///
-/// Priority: `SkipDiscipline` (`bleed >= 3.0`), then `MsqDeconstructor` (`n >= 4 && acc < 0.55`),
-/// then `CalcSprint` (`wrong >= 5 && calc_errs >= 25%`), else `SpeedLadder` fallback.
+/// Uses scale-invariant [`classify_detox`] on [`DetoxMetrics`] so normal study
+/// volume does not lock learners in `SkipDiscipline`.
 pub fn recommend_detox(conn: &Connection, since_7d_ms: i64) -> Result<(DetoxPrescription, String)> {
-    let (total_bleed, msq_n, msq_acc, wrong_n, calc_errs): (f64, i64, f64, i64, i64) = conn
-        .query_row(DETOX_METRICS_SQL, params![since_7d_ms], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?;
-    let prescription = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
-    let reason = format_detox_reason(
-        prescription,
-        total_bleed,
-        msq_n,
-        msq_acc,
-        wrong_n,
-        calc_errs,
-    );
+    let metrics = conn.query_row(DETOX_METRICS_SQL, params![since_7d_ms], |r| {
+        Ok(DetoxMetrics {
+            total_bleed: r.get(0)?,
+            msq_n: r.get(1)?,
+            msq_acc: r.get(2)?,
+            wrong_n: r.get(3)?,
+            calc_errs: r.get(4)?,
+            mcq_n: r.get(5)?,
+            mcq_marks_possible: r.get(6)?,
+            reckless_wrong: r.get(7)?,
+        })
+    })?;
+    let prescription = classify_detox(&metrics);
+    let reason = format_detox_reason(prescription, &metrics, None);
     Ok((prescription, reason))
 }
 
@@ -251,8 +279,7 @@ pub fn build_dashboard(
 ) -> Result<DiagnosticDashboard> {
     let since_ms = now_ms.saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
     let since_7d_ms = now_ms.saturating_sub(7 * MS_PER_DAY_MS);
-    let since_30d_ms = now_ms.saturating_sub(30 * MS_PER_DAY_MS);
-    let min_since = since_ms.min(since_7d_ms).min(since_30d_ms);
+    let min_since = since_ms.min(since_7d_ms);
 
     #[derive(Default)]
     struct TopicWin {
@@ -270,28 +297,25 @@ pub fn build_dashboard(
         correct_n: u64,
         false_mastery: u32,
     }
-    #[derive(Default)]
-    struct MasteryWin {
-        sum: f64,
-        n: u64,
-    }
 
     let mut topic_wins: HashMap<String, TopicWin> = HashMap::new();
     let mut cal_wins: BTreeMap<String, CalWin> = BTreeMap::new();
-    let mut roi_mastery: HashMap<String, MasteryWin> = HashMap::new();
 
     let mut total_bleed = 0.0f64;
     let mut msq_n = 0i64;
     let mut msq_correct = 0i64;
     let mut wrong_n = 0i64;
     let mut calc_errs = 0i64;
+    let mut mcq_n = 0i64;
+    let mut mcq_marks_possible = 0.0f64;
+    let mut reckless_wrong = 0i64;
     let mut mistakes_count = 0u32;
 
     {
         let mut stmt = conn.prepare_cached(
             "SELECT topic_id, q_type, score_delta, is_correct, is_skipped,
-                    elapsed_ms, expected_ms, confidence, error_tag, fsrs_rating,
-                    attempted_at_ms
+                    elapsed_ms, expected_ms, confidence, error_tag,
+                    attempted_at_ms, marks
              FROM attempts
              WHERE attempted_at_ms >= ?1",
         )?;
@@ -306,8 +330,8 @@ pub fn build_dashboard(
             let expected_ms: i64 = r.get(6)?;
             let confidence: String = r.get(7)?;
             let error_tag: Option<String> = r.get(8)?;
-            let fsrs_rating: i64 = r.get(9)?;
-            let ts: i64 = r.get(10)?;
+            let ts: i64 = r.get(9)?;
+            let marks: f64 = r.get(10)?;
 
             if ts >= since_ms && (is_correct == 0 || error_tag.is_some()) {
                 mistakes_count = mistakes_count.saturating_add(1);
@@ -319,8 +343,14 @@ pub fn build_dashboard(
             if ts >= since_7d_ms {
                 if score_delta < 0.0 {
                     total_bleed += -score_delta;
+                    if confidence == "GUESS" {
+                        reckless_wrong += 1;
+                    }
                 }
-                if q_type == "MSQ" {
+                if q_type == "MCQ" {
+                    mcq_n += 1;
+                    mcq_marks_possible += marks;
+                } else if q_type == "MSQ" {
                     msq_n += 1;
                     if is_correct != 0 {
                         msq_correct += 1;
@@ -332,16 +362,6 @@ pub fn build_dashboard(
                         calc_errs += 1;
                     }
                 }
-            }
-
-            if ts >= since_30d_ms {
-                let m = roi_mastery.entry(topic_id.clone()).or_default();
-                m.sum += if fsrs_rating == 1 {
-                    0.0
-                } else {
-                    is_correct as f64
-                };
-                m.n += 1;
             }
 
             if ts >= since_ms {
@@ -430,61 +450,28 @@ pub fn build_dashboard(
         })
         .collect();
 
-    let mut roi_scored: Vec<(f64, RoiRow)> = Vec::new();
-    {
-        let mut tstmt = conn.prepare_cached(
-            "SELECT id, domain, cs_weight, est_study_mins
-             FROM content.topics
-             WHERE deprecated_2027 = 0 AND cs_weight > 0",
-        )?;
-        let mut trows = tstmt.query([])?;
-        while let Some(r) = trows.next()? {
-            let id: String = r.get(0)?;
-            let domain: String = r.get(1)?;
-            let cs_weight: f64 = r.get(2)?;
-            let est_mins: f64 = r.get(3)?;
-            let mastery = roi_mastery.get(&id).map_or(0.0, |m| m.sum / (m.n as f64));
-            let raw_roi = if est_mins > 0.0 {
-                (cs_weight * (1.0 - mastery)) / (est_mins / 60.0)
-            } else {
-                0.0
-            };
-            roi_scored.push((
-                raw_roi,
-                RoiRow {
-                    topic_id: id,
-                    domain,
-                    cs_weight,
-                    mastery,
-                    roi_marks_per_hr: round_to(raw_roi, 3),
-                },
-            ));
-        }
-    }
-    roi_scored.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1.topic_id.cmp(&b.1.topic_id))
-    });
-    let top_roi: Vec<RoiRow> = roi_scored
-        .into_iter()
-        .take(10)
-        .map(|(_, row)| row)
-        .collect();
+    let top_roi = query_roi(conn, now_ms, 10)?;
 
-    let msq_acc = if msq_n > 0 {
-        (msq_correct as f64) / (msq_n as f64)
-    } else {
-        0.0
-    };
-    let recommended_detox = classify_detox(total_bleed, msq_n, msq_acc, wrong_n, calc_errs);
-    let detox_reason = format_detox_reason(
-        recommended_detox,
+    let detox_metrics = DetoxMetrics {
         total_bleed,
         msq_n,
-        msq_acc,
+        msq_acc: if msq_n > 0 {
+            (msq_correct as f64) / (msq_n as f64)
+        } else {
+            0.0
+        },
         wrong_n,
         calc_errs,
-    );
+        mcq_n,
+        mcq_marks_possible,
+        reckless_wrong,
+    };
+    let sure_cal = calibration
+        .iter()
+        .find(|c| c.confidence == "SURE")
+        .map(|c| (c.total, c.actual_acc_pct));
+    let recommended_detox = classify_detox(&detox_metrics);
+    let detox_reason = format_detox_reason(recommended_detox, &detox_metrics, sure_cal);
 
     let sprints_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM mock_sessions s
@@ -672,10 +659,12 @@ mod tests {
         let ga_quad = quads.iter().find(|r| r.topic_id == "ga.quant").unwrap();
         assert_eq!(ga_quad.quadrant, "FAST_RIGHT");
 
-        let roi = query_roi(conn, now - 30 * MS_PER_DAY_MS, 10).unwrap();
+        let roi = query_roi(conn, now, 10).unwrap();
         assert_eq!(roi.len(), 3, "deprecated topic excluded");
-        // os.scheduling has mastery 0 and 1.5m/40min -> ROI 2.25 > coa's 2.0
+        // os.scheduling has 0 real correct attempts -> mastery 0.0 (highest ROI).
         assert_eq!(roi[0].topic_id, "os.scheduling");
+        assert_eq!(roi[0].mastery, 0.0);
+        assert!(roi[1..].iter().all(|r| r.mastery > 0.0 && r.mastery <= 1.0));
 
         assert_eq!(
             recommend_detox(conn, now - 7 * MS_PER_DAY_MS).unwrap().0,
@@ -845,8 +834,9 @@ mod tests {
             .iter()
             .find(|r| r.topic_id == "os.scheduling")
             .unwrap();
-        assert_eq!(ga_roi.mastery, 1.0, "since_30d is inclusive");
-        assert_eq!(os_roi.mastery, 0.0, "since_30d - 1 is exclusive");
+        // Smooth FSRS-7 decay replaces the old day-30 cliff (1ms difference stays continuous).
+        assert!(ga_roi.mastery > 0.0 && os_roi.mastery > 0.0);
+        assert!((ga_roi.mastery - os_roi.mastery).abs() < 1e-3);
 
         // Verify since_14d - 1 is excluded from bleed/quadrants/calibration.
         assert!(query_bleed(conn, since_7d).unwrap().is_empty());
@@ -1094,7 +1084,7 @@ mod tests {
             );
         }
 
-        let roi_all = query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 100).unwrap();
+        let roi_all = query_roi(&engine.conn, now, 100).unwrap();
         let ids: Vec<&str> = roi_all.iter().map(|r| r.topic_id.as_str()).collect();
         // Both t.z and t.a round to 1.000, but unrounded t.z (1.0004) > t.a (1.0001).
         assert_eq!(ids, vec!["t.lucky", "t.z", "t.a", "t.zero_mins"]);
@@ -1104,19 +1094,10 @@ mod tests {
         assert_eq!(roi_all[2].roi_marks_per_hr, 1.0);
         assert_eq!(roi_all[3].roi_marks_per_hr, 0.0);
 
-        assert!(
-            query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 0)
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 2)
-                .unwrap()
-                .len(),
-            2
-        );
+        assert!(query_roi(&engine.conn, now, 0).unwrap().is_empty());
+        assert_eq!(query_roi(&engine.conn, now, 2).unwrap().len(), 2);
 
-        // One real Sure right lowers mastery-weighted ROI from 4.0 to 3.0 (1/4 = 0.25).
+        // One real Sure right raises FSRS-7 topic recall above 0.0 and lowers ROI below 4.0.
         insert_seed(
             &engine.conn,
             SeedAttempt {
@@ -1130,12 +1111,13 @@ mod tests {
                 fsrs_rating: 3,
                 elapsed_ms: 60_000,
                 expected_ms: 100_000,
-                attempted_at_ms: now,
+                attempted_at_ms: now + 1000,
             },
         );
-        let roi_after = query_roi(&engine.conn, now - 30 * MS_PER_DAY_MS, 1).unwrap();
-        assert_eq!(roi_after[0].mastery, 0.25);
-        assert_eq!(roi_after[0].roi_marks_per_hr, 3.0);
+        let roi_after = query_roi(&engine.conn, now + 1000, 100).unwrap();
+        let lucky_row = roi_after.iter().find(|r| r.topic_id == "t.lucky").unwrap();
+        assert!(lucky_row.mastery > 0.0);
+        assert!(lucky_row.roi_marks_per_hr < 4.0);
     }
 
     #[test]

@@ -625,7 +625,7 @@ fn sim_47_day_exam_countdown() {
         }
     }
 
-    assert_eq!(retentions_seen, vec![0.90, 0.94, 0.96]);
+    assert_eq!(retentions_seen, vec![0.90]);
     assert!(
         unique_seen.len() >= 100,
         "planner stalled: only {} unique",

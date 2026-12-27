@@ -617,7 +617,7 @@ pub fn init_engine(
     let exam_ms = if provided.is_empty() {
         match read_exam_date_pref(&storage.conn)? {
             Some(iso) => parse_exam_date_ms(&iso)?,
-            None => i64::MAX, // no exam date set -> ratchet stays at 0.88
+            None => i64::MAX, // no exam date set -> infinite horizon at constant 0.90 target
         }
     } else {
         let ms = parse_exam_date_ms(provided)?;
@@ -1309,6 +1309,7 @@ pub fn reset_progress() -> Result<()> {
         tx.execute_batch(
             "DELETE FROM attempts;
              DELETE FROM fsrs_states;
+             DELETE FROM topic_fsrs_states;
              DELETE FROM mock_sessions;
              DELETE FROM user_prefs;
              DELETE FROM sync_events;",
