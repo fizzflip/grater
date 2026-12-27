@@ -5,7 +5,7 @@ execution moves to the next independent task.
 
 ## Resolved T2/T3 readiness notes (logged during T0–T1 verification & repo audit)
 
-All items below were resolved in T2 (`5539195`) and T3 (`8071110`); kept here as historical corpus invariants so future changes do not regress them:
+All items below were resolved in T2 (`0670f0e`) and T3 (`fe9af03`); kept here as historical corpus invariants so future changes do not regress them:
 
 1. **CRITICAL — `subject == "excluded"` traps 176 in-syllabus Engineering Math questions:** `subject == "excluded"` (238 Qs) is identical to `topics.json["13-other-topics"]` (symmetric diff = 0). It contains `linear-algebra` (79), `calculus` (60), `probability-statistics` (32), and `other` (5) — 108 `official_key_matched`, 53 from 2020–2026 (~5.5 marks of GATE CS 2027). Use `gate-pyq/data/syllabus.json` instead: `(topic_not_listed [114] ∪ questions.not_listed [52]) \ questions.listed [1: CS-2025-S1-Q13]` = **165** truly excluded questions.
 2. **4 colliding topic slugs across subjects:** `other` (11 subjects), `arithmetic` (`02-coa` vs `11-ga`), `hashing` (`04-ds` vs `05-alg`), and `complexity` (`05-alg` vs `06-toc`). Resolved in `topic_aliases.yaml` using subject-qualified `subject/slug` keys (132 aliases, **100% coverage**).

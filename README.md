@@ -1,48 +1,60 @@
 # grater
 
-An offline-first, native **GATE 2027 CS** daily revision app. Personal project, built for the February 2027 exam.
+A local GATE 2027 CS revision app. It builds a daily plan from your exam date and time budget, puts past-year questions in a timed sprint, grades them against official keys, and schedules the next review with FSRS-7. Diagnostics show where you're bleeding marks from negative marking or guessing, and where an hour of study buys the most marks.
 
-`grater` implements an **MVRL (Minimum Viable Revision Loop)**: a structured question bank → confidence-tagged attempts → FSRS-7 scheduling → rank-moving diagnostics → a concrete daily action plan. Everything runs locally with zero network dependency and no LLM calls.
+No account, no network at runtime, no LLM. Everything lives in SQLite on your device. Set your own exam date in the app; the retention ratchet follows it.
 
-## Status
+## Downloads
 
-**T10 complete** — Rust core (`gate_domain`, `gate_storage`, `gate_pack`, `gate_scheduler`, `gate_analytics`, `gate_ffi`), offline `content.db`, 18 FRB 2.13.0 commands, and the complete Stitch "grater — Material 3 Indigo" UI (4 tabs `Today/Sprint/Search/Progress`, Onboarding, Settings + Focus Subjects, Sprint states + Summary, Mistakes & History, Bootstrap/Startup Error; bundled Manrope + Geist Mono + Phosphor icons; light/dark themes; offline WAV sound effects). arm64-v8a Android release APK with project-local `fvm` + writable Android SDK toolchain built and verified. Next: **T9** (real-use bugfix buffer). See [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) for the triaged execution order.
+Built by CI on `v*` tags: [v0.1.0](https://github.com/fizzflip/grater/releases/tag/v0.1.0).
+
+| Platform | File | How to run |
+|---|---|---|
+| Linux x86_64 | `grater-0.1.0-x86_64.AppImage` | `chmod +x` and run |
+| Windows x64 | `grater-0.1.0-windows-x64.zip` | Extract, run `grater.exe` |
+| Android arm64-v8a | `grater-0.1.0-arm64-v8a.apk` | Install on device |
+
+The compiled 61 MB pack (`content.db` + `assets.bin`, 3,406 questions and 3,871 unique cropped WebP images) is committed under `app/assets/`, so a clone builds without the upstream corpus.
+
+## Build from source
+
+Toolchain: `devenv shell` for Rust, Python and linters; `./tools/with-flutter.sh` for Flutter 3.50.3, the writable Android SDK/NDK and `cargo-ndk`. Rust artifacts stay in `target/` and `.sccache/`; nothing is built in nix-store.
+
+```sh
+devenv shell
+./tools/with-flutter.sh bootstrap
+python3 tools/grater.py check
+python3 tools/grater.py lint
+python3 tools/grater.py test
+./tools/with-flutter.sh 'cd app && flutter build linux --debug'
+make apk
+```
+
+To regenerate the content pack, clone `SathiyarajS/gate-pyq` into `gate-pyq/` and run `python3 tools/grater.py content`. Don't edit or commit `gate-pyq/`; it's a read-only fixture.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `gate-pyq/` | Read-only upstream question corpus (nlplug / `SathiyarajS/gate-pyq`). **Never modify.** |
-| `crates/` | Rust core: domain, storage, content compiler, scheduler, analytics, FFI. |
-| `tools/` | One-time Python content importer and repo CLI. |
-| `content_repo/` | Git-tracked Markdown/YAML source of truth for `content.db`. |
-| `app/` | Flutter client (Linux/Windows + Android). |
-| `docs/` | Decisions, spec, architecture, pipeline, development, testing, task board, roadmap. |
-
-## Quick start
-
-The read-only upstream corpus must be present at `gate-pyq/` (ignored by git; copy or clone `SathiyarajS/gate-pyq` there before running T2+). `gate-pyq/` is already in this working folder.
-
-```sh
-devenv shell                      # full prebuilt toolchain (Rust, Flutter, linters, sccache)
-python3 tools/grater.py check     # verify skeleton integrity (stdlib Python only)
-python3 tools/grater.py lint      # all linters and format checks
-```
-
-Full setup and build commands: [`docs/05-DEVELOPMENT.md`](docs/05-DEVELOPMENT.md).
+| `crates/` | Rust core: domain, storage, pack compiler, FSRS-7 scheduler, analytics, FFI |
+| `app/` | Flutter client (Linux, Windows, Android) with bundled fonts, icons, sounds and content pack |
+| `content_repo/` | Git-tracked questions, syllabus, aliases and source hashes |
+| `tools/` | Content importer, pack checker, APK checker and the `grater` CLI |
+| `docs/` | Decisions, spec, architecture, pipeline, setup, testing, task board, roadmap |
+| `gate-pyq/` | Gitignored upstream fixture; never modify |
 
 ## Documentation
 
-1. [`docs/00-DECISIONS.md`](docs/00-DECISIONS.md) — locked decisions and stop rules
-2. [`docs/01-MVRL-SPEC.md`](docs/01-MVRL-SPEC.md) — scope, done criteria, non-goals
-3. [`docs/02-ARCHITECTURE.md`](docs/02-ARCHITECTURE.md) — crate boundaries and data flow
-4. [`docs/03-CONTENT-PIPELINE.md`](docs/03-CONTENT-PIPELINE.md) — corpus → `content.db` mapping
-5. [`docs/04-DATA-SOURCES.md`](docs/04-DATA-SOURCES.md) — provenance and licensing
-6. [`docs/05-DEVELOPMENT.md`](docs/05-DEVELOPMENT.md) — toolchain, builds, daily loop
-7. [`docs/06-TESTING.md`](docs/06-TESTING.md) — test strategy
-8. [`docs/07-TASK-BOARD.md`](docs/07-TASK-BOARD.md) — triaged tasks T0–T9
-9. [`docs/08-ROADMAP.md`](docs/08-ROADMAP.md) — deferred post-exam work
+- [Decisions and stop rules](docs/00-DECISIONS.md)
+- [MVRL spec](docs/01-MVRL-SPEC.md)
+- [Architecture](docs/02-ARCHITECTURE.md)
+- [Content pipeline](docs/03-CONTENT-PIPELINE.md)
+- [Data sources](docs/04-DATA-SOURCES.md)
+- [Development setup](docs/05-DEVELOPMENT.md)
+- [Testing](docs/06-TESTING.md)
+- [Task board](docs/07-TASK-BOARD.md)
+- [Post-Feb 2027 roadmap](docs/08-ROADMAP.md)
 
 ## Attribution
 
-See [`ATTRIBUTION.md`](ATTRIBUTION.md) and [`docs/04-DATA-SOURCES.md`](docs/04-DATA-SOURCES.md). Question papers and cropped question images belong to the IITs/IISc that organise GATE; data and solutions are derived from `SathiyarajS/gate-pyq` under CC BY-NC-SA 4.0.
+For personal, non-commercial use. Adapted question data, solutions and explanations come from [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0; the compiled pack changes their format for offline use. Cropped GATE question images come from the original papers of the IITs and IISc, reproduced with source and year cited for study. `grater` claims no rights in them. Details in [ATTRIBUTION.md](ATTRIBUTION.md).

@@ -8,7 +8,7 @@ Nothing here starts before T8 completes and the February exam is over. Each item
 4. **Mistake Notebook UI** — error-tag filters, saved rough-work replay, 1-tap redrill (note: basic offline FTS5 Search tab shipped pre-UI-overhaul; design doc §8 Part 2/4).
 5. **Question Hints UI** — author/populate `questions.hints_ast` (currently `NULL` across all 3,406 upstream questions) and add hint reveal UI in `SprintRunnerScreen`.
 6. **Cloudflare R2 Chunk Sync** — SigV4 `ChunkStore`, `.jsonl.zst` batches, deterministic replay with `fsrs_states` convergence test (design doc §6 Part 2). Alternative: private GitHub repo behind the same `ChunkStore` trait.
-7. **Concept Cards + Prerequisite Backtracking** — atomic 3-minute cards, cloze formulas, 1-hop `petgraph` remediation for `CONCEPT_GAP`.
+7. **Concept Cards + Cloze Formulas** — atomic 3-minute cards and cloze formulas (note: 2-hop prerequisite question remediation shipped in `gate_scheduler` without `petgraph`).
 8. **FSRS-7 Personal Parameter Optimization** — `CardPrefixes` optimizer after ~400 reviews, stored in `user_prefs`.
 9. **Second Paper (DA) / Multi-branch** — reintroduce `scope`, `da_weight`, `papers_mask`, `code_py`; shared-topic credit propagation.
 10. **Optional Online AI / Anki `.apkg` Export / Desktop polish (macOS, iOS, Windows)**.
