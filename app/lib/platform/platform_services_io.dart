@@ -86,6 +86,22 @@ Future<void> ensureContentDbExtracted(
   MethodChannel? channel,
   bool? useAndroidChannel,
   File? bundledAssetFile,
+}) => _extractContentDb(
+  contentDb,
+  prefs,
+  bundle: bundle,
+  channel: channel,
+  useAndroidChannel: useAndroidChannel,
+  bundledAssetFile: bundledAssetFile,
+);
+
+Future<void> _extractContentDb(
+  File contentDb,
+  SharedPreferences prefs, {
+  AssetBundle? bundle,
+  MethodChannel? channel,
+  bool? useAndroidChannel,
+  File? bundledAssetFile,
 }) async {
   final assetBundle = bundle ?? rootBundle;
   final manifestRaw = await assetBundle.loadString('assets/pack_manifest.json');
@@ -150,8 +166,7 @@ class _IoContentAssetExtractor implements ContentAssetExtractor {
   Future<void> ensureContentDbExtracted({
     required String contentDbPath,
     required SharedPreferences prefs,
-    AssetBundle? bundle,
-  }) => ensureContentDbExtractedFile(contentDbPath, prefs, bundle: bundle);
+  }) => _extractContentDb(File(contentDbPath), prefs);
 
   @override
   Future<(String path, int offset, int length)?>
@@ -174,12 +189,6 @@ class _IoContentAssetExtractor implements ContentAssetExtractor {
     return (path, offset, length);
   }
 }
-
-Future<void> ensureContentDbExtractedFile(
-  String contentDbPath,
-  SharedPreferences prefs, {
-  AssetBundle? bundle,
-}) => ensureContentDbExtracted(File(contentDbPath), prefs, bundle: bundle);
 
 class _IoFeedbackService implements FeedbackService {
   const _IoFeedbackService();

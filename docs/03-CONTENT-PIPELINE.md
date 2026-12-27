@@ -35,7 +35,7 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 | Tier | Rule | Graded by default? |
 |---|---|---|
 | `EXCLUDED` | `deprecated_2027 == true` via `syllabus.json` (`165` Qs; `64` overlap `official_key_matched`, `6` in 2020–2026) | No — `deprecated_2027 = true` |
-| `DISCREPANCY` | `discrepancy_ids` non-empty or `verification_status == 'discrepancy_open'` (`490` Qs; `10` overlap `official_key_matched`, `9` in 2020–2026) | No — show official key + derivation side by side |
+| `DISCREPANCY` | `discrepancy_ids` non-empty or `verification_status == 'discrepancy_open'` (`490` catalogued upstream; `23` overlap `EXCLUDED`, leaving **`467`** in the `DISCREPANCY` tier; `10` overlap `official_key_matched`, `9` in 2020–2026) | No — show official key + derivation side by side |
 | `OFFICIAL` | `official_answer != null` AND `!is_mta(official_answer)` AND `verification_status == 'official_key_matched'` (`1,505` clean Qs; `664` in 2020–2026; excludes `CS-2023-Q2` which is `MTA`) | Yes |
 | `DERIVED` | `derived_answer` only (mostly 1991–2010) | Opt-in, badge shown |
 
@@ -52,7 +52,7 @@ Build-time only, on desktop. **No LLM, no API keys, no PDF parsing, no network.*
 - `content_repo/questions/<question_id>.md` (3,406 files): YAML frontmatter with all fields above + `### Prompt` and `### Solution` sections. Human-readable mirror; generated files are excluded from markdownlint.
 - `content_repo/manifest.json` (2.4 MB): machine-readable index consumed by `gate_pack` (T3) with `schema_ver`, `source` SHA-256 fingerprints (`questions`, `syllabus`, `topics`, `crop_manifest`, `repeats`, `syllabus.yaml`, `topic_aliases.yaml`), `counts`, `assets` (`sha256 -> {file, mime_type, encoding, bytes}`), and `questions` array (including `crops` SHA-256 list in manifest order, `answer`, `derived_answer`, `repeat_of`, `search_title`, `md_path`).
 
-Run `python3 tools/import_nlplug.py` (requires PyYAML; full corpus, deterministic/idempotent, validates before replacing output). `--repo` sets the schema YAML input directory (default `content_repo`), `--out` sets generated output directory; `--year-min`, `--official-only`, and `--skip-corpus-assertions` filter or test the importer safely. Generated `CS-*.md` files in `--out/questions` are replaced only after checks pass; `manifest.json` is written atomically via temp file + `os.replace`. `content_repo/questions/**` is excluded from markdownlint so generated output stays canonical.
+Run `python3 tools/import_nlplug.py` (requires PyYAML; full corpus, deterministic/idempotent, validates before replacing output). `--repo` sets the schema YAML input directory (default `content_repo`), `--out` sets generated output directory; `--year-min`, `--official-only`, and `--skip-corpus-assertions` filter or test the importer safely. Each new `CS-*.md` file in `--out/questions` is written atomically via temp file + `fsync` + `os.replace` first, and stale `CS-*.md` files not in the new set are removed only afterward; `manifest.json` is also written atomically. `content_repo/questions/**` is excluded from markdownlint so generated output stays canonical.
 
 ## Compilation
 

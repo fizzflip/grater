@@ -1,21 +1,19 @@
-import 'dart:typed_data';
-
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/api.dart' as rust_api;
-import '../../render/ast_renderer.dart';
 import '../../state/providers.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import 'answer_review_screen.dart';
 import 'sprint_models.dart';
 
 /// Multi-item Prev/Next review flow launched from `SprintSummarySheet`.
-class SavedAttemptsReviewRoute extends StatefulWidget {
+class SavedAttemptsReviewRoute extends ConsumerStatefulWidget {
   final List<SavedAttempt> attempts;
   final int initialIndex;
   final List<String> questionIds;
-  final GraterBridge bridge;
-  final AstAssetCache assetCache;
+  final String backTooltip;
   final Future<void> Function(String itemId, String attemptId, String tag)
   onTag;
 
@@ -24,25 +22,22 @@ class SavedAttemptsReviewRoute extends StatefulWidget {
     required this.attempts,
     required this.initialIndex,
     required this.questionIds,
-    required this.bridge,
-    required this.assetCache,
+    this.backTooltip = 'Back to question',
     required this.onTag,
   });
 
   @override
-  State<SavedAttemptsReviewRoute> createState() =>
+  ConsumerState<SavedAttemptsReviewRoute> createState() =>
       _SavedAttemptsReviewRouteState();
 }
 
-class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
+class _SavedAttemptsReviewRouteState
+    extends ConsumerState<SavedAttemptsReviewRoute> {
   late int _pos = widget.initialIndex.clamp(0, widget.attempts.length - 1);
   late final List<SavedAttempt> _attempts = List.of(widget.attempts);
   final Map<String, rust_api.QuestionDetailDto> _details = {};
   int _loadSeq = 0;
   String? _error;
-
-  Future<Uint8List> _assetLoader(String id) =>
-      widget.bridge.getAssetBytes(assetId: id);
 
   @override
   void initState() {
@@ -56,9 +51,9 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
     final seq = ++_loadSeq;
     setState(() => _error = null);
     try {
-      final q = await widget.bridge.getQuestionDetail(
-        questionId: attempt.itemId,
-      );
+      final q = await ref
+          .read(bridgeProvider)
+          .getQuestionDetail(questionId: attempt.itemId);
       if (!mounted || seq != _loadSeq) return;
       setState(() => _details[attempt.itemId] = q);
     } catch (e) {
@@ -67,31 +62,72 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
     }
   }
 
+  void _step(int delta) {
+    setState(() => _pos += delta);
+    _loadCurrent();
+  }
+
   @override
   Widget build(BuildContext context) {
     final attempt = _attempts[_pos];
     final q = _details[attempt.itemId];
+    final queueIdx = widget.questionIds.indexOf(attempt.itemId);
+    final displayIdx = queueIdx < 0 ? _pos : queueIdx;
+    final total = widget.questionIds.length;
+    final onPrev = _pos > 0 ? () => _step(-1) : null;
+    final onNext = _pos + 1 < _attempts.length ? () => _step(1) : null;
+
     if (q == null) {
+      final tt = Theme.of(context).textTheme;
+      final cs = Theme.of(context).colorScheme;
       return Scaffold(
-        appBar: AppBar(title: const Text('Answer Review')),
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: widget.backTooltip,
+            icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Answer Review', style: tt.titleSmall),
+              Text(
+                'Question ${displayIdx + 1} of $total · ${attempt.qType}',
+                style: tt.bodySmall,
+              ),
+            ],
+          ),
+        ),
         body: Center(
           child: _error != null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!),
-                    const SizedBox(height: GraterTokens.md),
-                    FilledButton(
-                      onPressed: _loadCurrent,
-                      child: const Text('Retry'),
-                    ),
-                  ],
+              ? Padding(
+                  padding: const EdgeInsets.all(GraterTokens.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _error!,
+                        style: tt.bodyMedium?.copyWith(color: cs.error),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: GraterTokens.md),
+                      FilledButton(
+                        onPressed: _loadCurrent,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 )
               : const CircularProgressIndicator(),
         ),
+        bottomNavigationBar: (onPrev == null && onNext == null)
+            ? null
+            : ReviewNavFooter(onPrevious: onPrev, onNext: onNext),
       );
     }
-    final queueIdx = widget.questionIds.indexOf(attempt.itemId);
+
+    final assetLoader = ref.watch(astAssetLoaderProvider);
+    final assetCache = ref.watch(astAssetCacheProvider);
     final userLabel = formatUserSelection(
       qType: attempt.qType,
       isSkipped: attempt.verdict.isSkipped,
@@ -106,11 +142,12 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
       userSelectionLabel: userLabel,
       taggedError: attempt.taggedError,
       elapsedMs: attempt.elapsed.inMilliseconds,
-      index: queueIdx < 0 ? _pos : queueIdx,
-      total: widget.questionIds.length,
+      index: displayIdx,
+      total: total,
       topicTitle: attempt.topicTitle,
-      assetLoader: _assetLoader,
-      assetCache: widget.assetCache,
+      backTooltip: widget.backTooltip,
+      assetLoader: assetLoader,
+      assetCache: assetCache,
       onTag: (tag) async {
         await widget.onTag(attempt.itemId, attempt.verdict.attemptId, tag);
         if (!mounted) return;
@@ -118,18 +155,8 @@ class _SavedAttemptsReviewRouteState extends State<SavedAttemptsReviewRoute> {
           _attempts[_pos] = _attempts[_pos].copyWith(taggedError: tag);
         });
       },
-      onPrevious: _pos > 0
-          ? () {
-              setState(() => _pos--);
-              _loadCurrent();
-            }
-          : null,
-      onNext: _pos + 1 < _attempts.length
-          ? () {
-              setState(() => _pos++);
-              _loadCurrent();
-            }
-          : null,
+      onPrevious: onPrev,
+      onNext: onNext,
     );
   }
 }

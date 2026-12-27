@@ -4,10 +4,7 @@
 //! zero tests silently skip on clean checkouts.
 
 use fsrs::FSRS;
-use gate_analytics::{
-    DetoxPrescription, build_dashboard, query_bleed, query_calibration, query_quadrants, query_roi,
-    recommend_detox,
-};
+use gate_analytics::{DetoxPrescription, build_dashboard, query_roi};
 use gate_domain::{AnswerSpec, ConfidenceLevel, ErrorCategory, SyncEventPayload};
 use gate_scheduler::{
     AttemptRequest, PlanBucket, UserResponse, build_daily_plan, evaluate_and_schedule,
@@ -396,9 +393,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
-            .unwrap()
-            .0,
+        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
         DetoxPrescription::SkipDiscipline
     );
 
@@ -423,9 +418,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
-            .unwrap()
-            .0,
+        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
         DetoxPrescription::MsqDeconstructor
     );
 
@@ -461,18 +454,14 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         }
     }
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
-            .unwrap()
-            .0,
+        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
         DetoxPrescription::CalcSprint
     );
 
     // Advance 8 days -> everything ages out -> SpeedLadder fallback.
     ts += 8 * MS_PER_DAY_MS;
     assert_eq!(
-        recommend_detox(&eng.conn, ts - 7 * MS_PER_DAY_MS)
-            .unwrap()
-            .0,
+        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
         DetoxPrescription::SpeedLadder
     );
 }
@@ -706,9 +695,9 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
                 c_entry.1 += 1;
             }
         }
-        let bleed_actual = query_bleed(&eng.conn, since_14d).unwrap();
+        let bleed_actual = &d1.bleed;
         assert_eq!(bleed_actual.len(), expected_bleed.len());
-        for row in &bleed_actual {
+        for row in bleed_actual {
             let (nm, mb, rg) = expected_bleed[&row.topic_id];
             let mb_round = (mb * 100.0).round() / 100.0;
             assert_eq!(row.neg_mistakes, nm);
@@ -722,14 +711,14 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
                         && pair[0].topic_id < pair[1].topic_id)
             );
         }
-        let cal_actual = query_calibration(&eng.conn, since_14d).unwrap();
+        let cal_actual = &d1.calibration;
         assert_eq!(cal_actual.len(), expected_cal.len());
-        for row in &cal_actual {
+        for row in cal_actual {
             let (tot, fm) = expected_cal[row.confidence.as_str()];
             assert_eq!(row.total, tot);
             assert_eq!(row.false_mastery_hits, fm);
         }
-        for row in query_quadrants(&eng.conn, since_14d).unwrap() {
+        for row in &d1.quadrants {
             assert!(row.attempts_n >= 3);
             assert!(row.accuracy_pct.is_finite() && row.speed_ratio.is_finite());
             assert!(matches!(
@@ -795,7 +784,9 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
     assert_eq!(dash_before, dash_after);
     assert_eq!(plan_before, plan_after);
 
-    let quads_final = query_quadrants(&eng.conn, final_now_ms - 14 * MS_PER_DAY_MS).unwrap();
+    let quads_final = build_dashboard(&eng.conn, final_now_ms, 14)
+        .unwrap()
+        .quadrants;
     let avg_ms = timings_ms.iter().sum::<f64>() / timings_ms.len() as f64;
     let max_ms = timings_ms.iter().copied().fold(0.0_f64, f64::max);
     println!(

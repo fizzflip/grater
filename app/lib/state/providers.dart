@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/api.dart' as rust_api;
 import '../platform/platform_services.dart';
-import '../render/ast_renderer.dart';
+import '../render/ast_model.dart';
 
 /// Lightweight seam over generated FRB functions so widget tests can run
 /// complete MVRL flows without loading the native Rust library.
@@ -299,13 +299,6 @@ class ActiveSprintSession {
     required this.savedCount,
     required this.totalCount,
   });
-
-  ActiveSprintSession copyWith({int? savedCount, int? totalCount}) =>
-      ActiveSprintSession(
-        sessionId: sessionId,
-        savedCount: savedCount ?? this.savedCount,
-        totalCount: totalCount ?? this.totalCount,
-      );
 }
 
 class ActiveSprintSessionNotifier extends Notifier<ActiveSprintSession?> {

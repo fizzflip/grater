@@ -3,22 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
 import 'package:grater/core/app_constants.dart';
-import 'package:grater/features/mistakes_history_screen.dart';
+import 'package:grater/features/mistakes_history/mistakes_history_screen.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
 import 'package:grater/features/search/question_viewer_screen.dart';
+import 'package:grater/features/settings/focus_subjects_screen.dart';
 import 'package:grater/features/settings/settings_screen.dart';
 import 'package:grater/features/sprint/answer_review_screen.dart';
 import 'package:grater/features/sprint/sprint_runner_screen.dart';
-import 'package:grater/features/sprint/sprint_summary_screen.dart';
+import 'package:grater/features/sprint/sprint_summary_sheet.dart';
 import 'package:grater/main.dart';
 import 'package:grater/platform/platform_services.dart';
-import 'package:grater/render/ast_renderer.dart';
+import 'package:grater/render/ast_model.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_bridge.dart';
+import 'test_helpers.dart';
 
 void main() {
   testWidgets('Onboarding walks 3 steps, saves exam date and focus subjects', (
@@ -33,11 +35,13 @@ void main() {
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
+    container.read(dirtyTabsProvider.notifier).mark(0);
+    container.read(dirtyTabsProvider.notifier).mark(3);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: _OnboardingHost(bridge: bridge)),
+        child: const MaterialApp(home: _OnboardingHost()),
       ),
     );
     await tester.pumpAndSettle();
@@ -66,10 +70,12 @@ void main() {
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
+    container.read(dirtyTabsProvider.notifier).mark(0);
+    container.read(dirtyTabsProvider.notifier).mark(3);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: _OnboardingHost(bridge: bridge)),
+        child: const MaterialApp(home: _OnboardingHost()),
       ),
     );
     await tester.pumpAndSettle();
@@ -134,6 +140,8 @@ void main() {
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
+    container.read(dirtyTabsProvider.notifier).mark(0);
+    container.read(dirtyTabsProvider.notifier).mark(3);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -167,6 +175,7 @@ void main() {
     expect(container.read(themeModeProvider), ThemeMode.system);
     expect(container.read(showStopwatchProvider), isTrue);
     expect(container.read(soundEnabledProvider), isFalse);
+    expect(container.read(dirtyTabsProvider), isEmpty);
   });
 
   testWidgets('Mistakes & History shows tabs, filters and re-drill', (
@@ -213,6 +222,8 @@ void main() {
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
+    container.read(dirtyTabsProvider.notifier).mark(0);
+    container.read(dirtyTabsProvider.notifier).mark(3);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -297,6 +308,8 @@ void main() {
       overrides: [bridgeProvider.overrideWithValue(bridge)],
     );
     addTearDown(container.dispose);
+    container.read(dirtyTabsProvider.notifier).mark(0);
+    container.read(dirtyTabsProvider.notifier).mark(3);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -513,7 +526,7 @@ void main() {
         bridgeProvider.overrideWithValue(bridge),
         userPrefsProvider.overrideWith((ref) async {
           await Future<void>.delayed(const Duration(milliseconds: 150));
-          return {'focus_subjects': '["coa","algo"]'};
+          return {'focus_subjects': '["coa","alg","algo"]'};
         }),
       ],
     );
@@ -534,7 +547,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       jsonDecode(bridge.userPrefs['focus_subjects']!) as List<dynamic>,
-      containsAll(['coa', 'algo']),
+      equals(['alg', 'coa']),
     );
   });
 
@@ -589,34 +602,30 @@ void main() {
     int? tappedIndex;
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (ctx) => Scaffold(
-            body: SprintSummarySheet(
-              verdicts: const [v1, v2],
-              reviews: const [
-                SprintReview(
-                  topicTitle: 'Quant',
-                  qType: 'MCQ',
-                  confidence: 'SURE',
-                  marks: 1,
-                  verdict: v1,
-                ),
-                SprintReview(
-                  topicTitle: 'Cache',
-                  qType: 'MCQ',
-                  confidence: 'SURE',
-                  marks: 2,
-                  verdict: v2,
-                ),
-              ],
-              elapsedMs: 120000,
-              targetRetention: 0.96,
-              onClose: () {},
-              onViewProgress: () {},
-              onReviewIndex: (i) => tappedIndex = i,
-              cs: Theme.of(ctx).colorScheme,
-              tt: Theme.of(ctx).textTheme,
-            ),
+        home: Scaffold(
+          body: SprintSummarySheet(
+            verdicts: const [v1, v2],
+            reviews: const [
+              SprintReview(
+                topicTitle: 'Quant',
+                qType: 'MCQ',
+                confidence: 'SURE',
+                marks: 1,
+                verdict: v1,
+              ),
+              SprintReview(
+                topicTitle: 'Cache',
+                qType: 'MCQ',
+                confidence: 'SURE',
+                marks: 2,
+                verdict: v2,
+              ),
+            ],
+            elapsedMs: 120000,
+            targetRetention: 0.96,
+            onClose: () {},
+            onViewProgress: () {},
+            onReviewIndex: (i) => tappedIndex = i,
           ),
         ),
       ),
@@ -624,6 +633,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('0.33 / 3 marks'), findsOneWidget);
     expect(find.textContaining('96% FSRS target retention'), findsOneWidget);
+    expect(find.text('Wrong'), findsOneWidget);
+    expect(find.text('False mastery'), findsOneWidget);
+    expect(find.text('1 reset'), findsOneWidget);
     expect(find.text('Reset: 0.5d'), findsOneWidget);
     await tester.tap(find.text('Cache'));
     await tester.pumpAndSettle();
@@ -846,10 +858,95 @@ void main() {
 
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
+      expect(find.text('43 days to GATE CS'), findsOneWidget);
       final mobileHero = tester.widget<Text>(find.text('43 days to GATE CS'));
       expect(mobileHero.style?.fontSize, 30);
     },
   );
+
+  testWidgets(
+    'MistakesHistoryScreen Clear filter CTA clears tag and preserves unfiltered counts',
+    (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final bridge = FakeGraterBridge(
+        mistakes: const [
+          rust_api.MistakeRowDto(
+            attemptId: 'a1',
+            itemId: 'Q1',
+            topicId: 'coa.cache_mem',
+            topicTitle: 'Cache',
+            sourceLabel: 'GATE Q1',
+            qType: 'MCQ',
+            scoreDelta: -0.67,
+            confidence: 'SURE',
+            errorTag: 'CONCEPT_GAP',
+            elapsedMs: 1000,
+            attemptedAtMs: 1766100000000,
+            falseMastery: true,
+          ),
+        ],
+        sprintHistory: const [
+          rust_api.SprintHistoryRowDto(
+            sessionId: 's1',
+            mode: 'DAILY_SPRINT',
+            startedAtMs: 1766100000000,
+            finishedAtMs: 1766101000000,
+            totalScore: 1.0,
+            negBleed: 0.0,
+            totalQuestions: 2,
+            correct: 1,
+            skipped: 1,
+            wrong: 0,
+            elapsedMs: 60000,
+          ),
+        ],
+      );
+      final container = await pumpGrater(
+        tester,
+        const MistakesHistoryScreen(),
+        bridge: bridge,
+      );
+      expect(find.text('1 in 14d · 1 sprints total'), findsOneWidget);
+      expect(find.text('Mistakes (1)'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Misread (0)'),
+        100,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+        ),
+      );
+      await tester.tap(find.text('Misread (0)'));
+      await tester.pumpAndSettle();
+
+      // Header and segment labels remain unfiltered when a chip filter yields 0 rows.
+      expect(find.text('1 in 14d · 1 sprints total'), findsOneWidget);
+      expect(find.text('Mistakes (1)'), findsOneWidget);
+      expect(find.text('No mistakes match this filter'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Clear filter'), findsOneWidget);
+      expect(find.text('Start first sprint'), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Clear filter'));
+      await tester.pumpAndSettle();
+      expect(container.read(mistakeTagFilterProvider), isNull);
+      expect(find.text('GATE Q1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('StartupErrorScreen renders inside caller MaterialApp', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: graterTheme(Brightness.light),
+        home: const StartupErrorScreen(error: 'db init failed'),
+      ),
+    );
+    expect(find.text('Could not open local study store'), findsOneWidget);
+    expect(find.textContaining('db init failed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _RecordingFeedback implements FeedbackService {
@@ -867,8 +964,7 @@ class _RecordingFeedback implements FeedbackService {
 }
 
 class _OnboardingHost extends StatefulWidget {
-  final GraterBridge bridge;
-  const _OnboardingHost({required this.bridge});
+  const _OnboardingHost();
 
   @override
   State<_OnboardingHost> createState() => _OnboardingHostState();
@@ -879,11 +975,8 @@ class _OnboardingHostState extends State<_OnboardingHost> {
 
   @override
   Widget build(BuildContext context) {
-    return ProviderScope(
-      overrides: [bridgeProvider.overrideWithValue(widget.bridge)],
-      child: _done
-          ? const AppShell()
-          : OnboardingFlow(onFinished: () => setState(() => _done = true)),
-    );
+    return _done
+        ? const AppShell()
+        : OnboardingFlow(onFinished: () => setState(() => _done = true));
   }
 }

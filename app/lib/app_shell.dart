@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'features/analytics/analytics_screen.dart';
 import 'features/search/search_screen.dart';
+import 'features/sprint/sprint_jump_sheet.dart';
 import 'features/sprint/sprint_runner_screen.dart';
-import 'features/sprint/sprint_widgets.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
 import 'state/sprint_launcher.dart';
@@ -119,7 +119,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isWide =
         MediaQuery.sizeOf(context).width >= GraterTokens.wideBreakpoint;
     final tab = ref.watch(tabIndexProvider);
-    _visitedTabs.add(tab);
     final queue = ref.watch(sprintQueueProvider);
     final startIdx = ref.watch(sprintStartIndexProvider);
     final hasActiveSession = ref.watch(

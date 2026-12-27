@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
-
 /// Shared root-cause tags across Sprint, Answer Review, and Mistakes & History.
 const kErrorTags = [
   ('CONCEPT_GAP', 'Concept'),
@@ -30,20 +28,14 @@ const kSubjectOptions = [
   ('ga', 'General Aptitude', 'Quant, verbal, spatial'),
 ];
 
-String formatConfidenceLabel(String raw) => switch (raw) {
-  'SURE' => 'Sure',
-  'FIFTY' => '50-50',
-  'GUESS' => 'Guess',
-  _ => raw,
-};
-
-String formatSessionModeLabel(String raw) => switch (raw) {
-  'DAILY_SPRINT' => 'Daily Sprint',
-  'TOPIC_DRILL' => 'Topic Drill',
-  'FULL_CBT' => 'Full CBT',
-  'DETOX' => 'Detox Drill',
-  _ => raw,
-};
+/// Corpus display metadata constants (single source of truth across UI).
+const kCorpusYearsLabel = '1991–2026';
+const kCorpusQuestionCountLabel = '3,406';
+const kCorpusPackSizeLabel = '61.0 MB (58.2 MiB)';
+const kCorpusSummaryLabel =
+    '$kCorpusYearsLabel · $kCorpusQuestionCountLabel questions · $kCorpusPackSizeLabel';
+const kCorpusSearchEmptyLabel =
+    'Type keywords to search all $kCorpusQuestionCountLabel questions offline.';
 
 /// Decodes a JSON-encoded string user pref (e.g. `'"dark"'`), tolerating legacy
 /// unquoted values such as `'dark'`.
@@ -70,33 +62,4 @@ DateTime nextGateExamFallback(DateTime now) {
     candidate = DateTime(year + 1, 2, 1 + nextOffset);
   }
   return candidate;
-}
-
-/// Shared midnight-normalized date picker returning canonical `YYYY-MM-DD`.
-Future<String?> pickGateExamDate(
-  BuildContext context, {
-  String? currentExamIso,
-}) async {
-  final now = DateTime.now();
-  final firstDate = DateTime(now.year, now.month, now.day);
-  final lastDate = DateTime(now.year + 2, now.month, now.day);
-  final parsedCurrent = currentExamIso == null
-      ? null
-      : DateTime.tryParse(currentExamIso);
-  final fallback = nextGateExamFallback(now);
-  var initialDate = parsedCurrent ?? fallback;
-  if (initialDate.isBefore(firstDate)) initialDate = firstDate;
-  if (initialDate.isAfter(lastDate)) initialDate = lastDate;
-
-  final picked = await showDatePicker(
-    context: context,
-    initialDate: initialDate,
-    firstDate: firstDate,
-    lastDate: lastDate,
-    helpText: 'Select your GATE 2027 exam date',
-  );
-  if (picked == null) return null;
-  return '${picked.year.toString().padLeft(4, '0')}-'
-      '${picked.month.toString().padLeft(2, '0')}-'
-      '${picked.day.toString().padLeft(2, '0')}';
 }

@@ -26,7 +26,6 @@ app/.flutter-plugins-dependencies
 .fvm/
 .fvm-cache/
 .android-sdk/
-.cache/
 app/android/app/src/main/jniLibs/
 
 # Generated content pack (rebuilt via `make content`)
@@ -39,7 +38,10 @@ app/android/app/src/main/jniLibs/
 
 # Local AppImage build artifacts
 AppDir/
+appimage-builder
 appimage-builder-cache/
+appimagetool
+appimage-runtime/
 *.AppImage
 
 # Local data / credentials

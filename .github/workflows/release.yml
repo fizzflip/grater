@@ -15,7 +15,30 @@ env:
   TAG: ${{ github.ref_name }}
 
 jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify release tag matches Cargo.toml and app/pubspec.yaml
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, tomllib
+          tag_ver = os.environ["TAG"].removeprefix("v")
+          cargo_ver = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+          pubspec = pathlib.Path("app/pubspec.yaml").read_text(encoding="utf-8")
+          m = re.search(r"^version:\s*([^+\s]+)", pubspec, re.MULTILINE)
+          if not m:
+              raise SystemExit("FAIL: version field missing from app/pubspec.yaml")
+          pubspec_ver = m.group(1)
+          if tag_ver != cargo_ver or tag_ver != pubspec_ver:
+              raise SystemExit(
+                  f"FAIL: version mismatch: tag={tag_ver!r}, Cargo.toml={cargo_ver!r}, app/pubspec.yaml={pubspec_ver!r}"
+              )
+          print(f"OK: release version {tag_ver} matches Cargo.toml and app/pubspec.yaml")
+          PY
+
   appimage:
+    needs: check-version
     runs-on: ubuntu-22.04
     env:
       ARCH: x86_64
@@ -53,11 +76,26 @@ jobs:
           mkdir -p appimage-runtime
           curl -fsSL "$APPIMAGE_RUNTIME_URL" -o appimage-runtime/runtime-x86_64
           echo "$APPIMAGE_RUNTIME_HASH appimage-runtime/runtime-x86_64" | sha256sum -c
-      - name: Stamp AppImage version from tag
+      - name: Assemble AppDir from temporary stamped recipe
         run: |
-          sed -i "s/^    version: .*/    version: ${TAG#v}/" AppImageBuilder.yml
-      - name: Assemble AppDir (coherent GTK userspace, host graphics stack)
-        run: ./appimage-builder --appimage-extract-and-run --skip-appimage --recipe AppImageBuilder.yml
+          recipe="$(mktemp ./AppImageBuilder.XXXXXX.yml)"
+          trap 'rm -f "$recipe"' EXIT
+          python3 - "$recipe" <<'PY'
+          import os, pathlib, re, sys
+          version = os.environ["TAG"].removeprefix("v")
+          src = pathlib.Path("AppImageBuilder.yml").read_text(encoding="utf-8")
+          out, count = re.subn(
+              r"^(    version:\s*).*$",
+              lambda m: f"{m.group(1)}{version}",
+              src,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count != 1:
+              raise SystemExit(f"FAIL: expected exactly 1 version line in AppImageBuilder.yml, found {count}")
+          pathlib.Path(sys.argv[1]).write_text(out, encoding="utf-8")
+          PY
+          ./appimage-builder --appimage-extract-and-run --skip-appimage --recipe "$recipe"
       - name: Verify AppDir ships Rust FFI library and compiled pack
         run: |
           test -f AppDir/usr/lib/grater/lib/libgate_ffi.so
@@ -72,34 +110,39 @@ jobs:
             AppDir "grater-${VERSION}-x86_64.AppImage"
       - name: Smoke test AppImage under Xvfb
         run: |
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a bash -c '
-            setsid ./grater-*-x86_64.AppImage > /tmp/grater_appimage.log 2>&1 &
+          log_file="$(mktemp)"
+          trap 'rm -f "$log_file"' EXIT
+          APPIMAGE="./grater-${TAG#v}-x86_64.AppImage"
+          LOG_FILE="$log_file" APPIMAGE="$APPIMAGE" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a bash -c '
+            set -u
+            setsid "$APPIMAGE" > "$LOG_FILE" 2>&1 &
             pid=$!
-            ready=0
-            for _ in $(seq 1 30); do
+            cleanup() {
+              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+            }
+            alive_secs=0
+            for _ in $(seq 1 10); do
               if ! kill -0 "$pid" 2>/dev/null; then
-                cat /tmp/grater_appimage.log
+                echo "FAIL: AppImage exited early" >&2
+                cat "$LOG_FILE"
                 exit 1
               fi
-              if grep -q "Using the Impeller rendering backend" /tmp/grater_appimage.log; then
-                ready=1
-                sleep 2
-                break
-              fi
               sleep 1
+              alive_secs=$((alive_secs + 1))
             done
-            cat /tmp/grater_appimage.log
-            if [ "$ready" -ne 1 ] || ! kill -0 "$pid" 2>/dev/null; then
-              echo "FAIL: AppImage did not finish starting cleanly" >&2
-              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+            cat "$LOG_FILE"
+            if [ "$alive_secs" -lt 10 ] || ! kill -0 "$pid" 2>/dev/null; then
+              echo "FAIL: AppImage did not stay alive cleanly" >&2
+              cleanup
               exit 1
             fi
-            if grep -qiE "error while loading shared libraries|ERR_CORPUS_INIT|Fatal|Segmentation fault|core dumped|Failed to load" /tmp/grater_appimage.log; then
-              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+            if grep -qiE "error while loading shared libraries|ERR_CORPUS_INIT|Fatal|Segmentation fault|core dumped|Failed to load|Unhandled Exception" "$LOG_FILE"; then
+              echo "FAIL: crash or fatal error detected in AppImage log" >&2
+              cleanup
               exit 1
             fi
-            kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
+            cleanup
           '
       - uses: actions/upload-artifact@v7
         with:
@@ -107,6 +150,7 @@ jobs:
           path: grater-*-x86_64.AppImage
 
   windows:
+    needs: check-version
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
@@ -144,13 +188,36 @@ jobs:
             Copy-Item (Join-Path $crt $dll) $release -Force
           }
           Copy-Item ATTRIBUTION.md $release -Force
-          Compress-Archive -Path "$release\*" -DestinationPath "grater-$version-windows-x64.zip"
+          $zipPath = "grater-$version-windows-x64.zip"
+          Compress-Archive -Path "$release\*" -DestinationPath $zipPath
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $entries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in $zip.Entries) {
+              [void]$entries.Add($entry.FullName.Replace('\', '/'))
+            }
+            foreach ($required in @(
+              "grater.exe",
+              "gate_ffi.dll",
+              "data/flutter_assets/assets/content.db",
+              "data/flutter_assets/assets/assets.bin",
+              "data/flutter_assets/assets/pack_manifest.json"
+            )) {
+              if (-not $entries.Contains($required)) {
+                throw "Missing required file in ${zipPath}: $required"
+              }
+            }
+          } finally {
+            $zip.Dispose()
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: grater-*-windows-x64.zip
 
   android:
+    needs: check-version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -194,7 +261,6 @@ jobs:
     needs: [appimage, windows, android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist

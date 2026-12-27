@@ -8,15 +8,14 @@ The read-only upstream fixture in gate-pyq/ is never modified.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+from _common import atomic_write_text, sha256_file
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -43,24 +42,6 @@ class UpstreamQuestion:
     source_url: str | None = None
     key_url: str | None = None
     question_title: str | None = None
-
-
-@dataclass
-class AnswerTier:
-    """Grading provenance tier recorded on each compiled question."""
-
-    OFFICIAL = "OFFICIAL"  # official_answer + official_key_matched, non-MTA, non-disputed, in syllabus
-    DERIVED = "DERIVED"  # derived answer only
-    DISCREPANCY = "DISCREPANCY"  # catalogued key/solution conflict; never graded
-    EXCLUDED = "EXCLUDED"  # out of GATE 2027 syllabus
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def load_json(path: Path):
@@ -158,17 +139,17 @@ def compute_deprecated(
 
 def classify_tier(q: UpstreamQuestion, *, deprecated: bool, answer: dict | None) -> str:
     if deprecated:
-        return AnswerTier.EXCLUDED
+        return "EXCLUDED"
     if q.discrepancy_ids or q.verification_status == "discrepancy_open":
-        return AnswerTier.DISCREPANCY
+        return "DISCREPANCY"
     if (
         q.official_answer is not None
         and not is_mta(q.official_answer)
         and q.verification_status == "official_key_matched"
         and answer is not None
     ):
-        return AnswerTier.OFFICIAL
-    return AnswerTier.DERIVED
+        return "OFFICIAL"
+    return "DERIVED"
 
 
 def _question_sort_key(qid: str) -> tuple[int, int, int, str]:
@@ -299,11 +280,11 @@ def main() -> int:
                 f"{q.question_id}: official key {q.official_answer!r} failed parser"
             )
         tier = classify_tier(q, deprecated=deprecated, answer=answer)
-        if args.official_only and tier != AnswerTier.OFFICIAL:
+        if args.official_only and tier != "OFFICIAL":
             continue
 
         gradeable = (
-            tier == AnswerTier.OFFICIAL
+            tier == "OFFICIAL"
             and not deprecated
             and q.question_type in GRADEABLE_TYPES
             and q.marks in (1, 2)
@@ -392,10 +373,8 @@ def main() -> int:
             raise RuntimeError(
                 f"Expected 165 syllabus exclusions, got {deprecated_count}"
             )
-        if tier_counts[AnswerTier.OFFICIAL] != 1505:
-            raise RuntimeError(
-                f"Expected 1505 OFFICIAL, got {tier_counts[AnswerTier.OFFICIAL]}"
-            )
+        if tier_counts["OFFICIAL"] != 1505:
+            raise RuntimeError(f"Expected 1505 OFFICIAL, got {tier_counts['OFFICIAL']}")
     else:
         print("Filtered run: full-corpus count assertions skipped")
 
@@ -428,19 +407,22 @@ def main() -> int:
         "questions": manifest_questions,
     }
 
-    # Commit validated output non-destructively (stale cleanup happens only after checks pass).
+    # Commit validated output non-destructively: write all new files atomically
+    # first, then remove stale CS-*.md files not in the new set.
     out_questions.mkdir(parents=True, exist_ok=True)
-    for stale in out_questions.glob("CS-*.md"):
-        stale.unlink()
+    new_names: set[str] = set()
     for qid, md in rendered_md:
-        (out_questions / f"{qid}.md").write_text(md, encoding="utf-8")
+        name = f"{qid}.md"
+        new_names.add(name)
+        atomic_write_text(out_questions / name, md)
+    for stale in out_questions.glob("CS-*.md"):
+        if stale.name not in new_names:
+            stale.unlink()
 
-    manifest_tmp = args.out / "manifest.json.tmp"
-    manifest_tmp.write_text(
+    atomic_write_text(
+        args.out / "manifest.json",
         json.dumps(manifest, ensure_ascii=False, indent=None, separators=(",", ":")),
-        encoding="utf-8",
     )
-    os.replace(manifest_tmp, args.out / "manifest.json")
 
     print(f"Wrote {written} question Markdown files to {out_questions}")
     print(

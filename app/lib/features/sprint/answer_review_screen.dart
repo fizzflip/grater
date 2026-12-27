@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/api.dart' as rust_api;
-import '../../core/app_constants.dart';
-import '../../render/ast_renderer.dart';
+import '../../core/formatters.dart';
+import '../../render/ast_model.dart';
+import '../../render/ast_view.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/question_widgets.dart';
 
 /// "Sprint (Answer Review)" matching the Stitch HTML spec, including the
 /// 2-column `Your pick` vs `Correct answer` outcome summary.
@@ -19,8 +21,7 @@ class AnswerReviewScreen extends StatefulWidget {
   final int index;
   final int total;
   final String topicTitle;
-  final List<Map<String, dynamic>>? predecodedPromptBlocks;
-  final List<Map<String, dynamic>>? predecodedSolutionBlocks;
+  final String backTooltip;
   final AstAssetLoader assetLoader;
   final AstAssetCache assetCache;
   final Future<void> Function(String) onTag;
@@ -38,8 +39,7 @@ class AnswerReviewScreen extends StatefulWidget {
     required this.index,
     required this.total,
     required this.topicTitle,
-    this.predecodedPromptBlocks,
-    this.predecodedSolutionBlocks,
+    this.backTooltip = 'Back to question',
     required this.assetLoader,
     required this.assetCache,
     required this.onTag,
@@ -59,12 +59,8 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   List<Map<String, dynamic>>? _solutionBlocks;
 
   void _syncDecodedAst() {
-    _promptBlocks =
-        widget.predecodedPromptBlocks ??
-        decodeAstBlocks(widget.question.promptAst);
-    _solutionBlocks =
-        widget.predecodedSolutionBlocks ??
-        decodeAstBlocks(widget.question.solutionAst);
+    _promptBlocks = decodeAstBlocks(widget.question.promptAst);
+    _solutionBlocks = decodeAstBlocks(widget.question.solutionAst);
   }
 
   @override
@@ -106,27 +102,8 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
     final v = widget.verdict;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final confLabel = formatConfidenceLabel(widget.confidence);
-
-    final (bg, fg, borderCol, icon) = v.isSkipped
-        ? (
-            GraterTokens.warningContainer(dark),
-            GraterTokens.onWarningContainer(dark),
-            GraterTokens.warning(dark),
-            PhosphorIconsFill.skipForward,
-          )
-        : v.isCorrect
-        ? (
-            GraterTokens.successContainer(dark),
-            GraterTokens.onSuccessContainer(dark),
-            GraterTokens.success(dark),
-            PhosphorIconsFill.checkCircle,
-          )
-        : (
-            cs.errorContainer,
-            cs.onErrorContainer,
-            cs.error,
-            PhosphorIconsFill.xCircle,
-          );
+    final style = verdictStyle(v, cs, dark);
+    final hasBottomBar = widget.onPrevious != null || widget.onNext != null;
 
     final outcomeTitle = v.isSkipped
         ? 'Skipped (0.00)'
@@ -143,7 +120,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Back to question',
+          tooltip: widget.backTooltip,
           icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
@@ -177,37 +154,53 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
       body: ResponsiveColumn(
         maxWidth: GraterTokens.sprintMaxWidth,
         child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.lg +
+                (hasBottomBar ? 0 : MediaQuery.paddingOf(context).bottom),
+          ),
           children: [
             // 1. Outcome Summary card with 2-col Your pick vs Correct answer
             GraterCard(
-              surfaceColor: bg,
+              surfaceColor: style.background,
               borderRadius: BorderRadius.circular(GraterTokens.radius),
-              border: Border.all(color: borderCol),
+              border: Border.all(color: style.border),
               padding: const EdgeInsets.all(GraterTokens.lg),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      PhosphorIcon(icon, size: 24, color: fg),
+                      PhosphorIcon(
+                        style.icon,
+                        size: 24,
+                        color: style.foreground,
+                      ),
                       const SizedBox(width: GraterTokens.sm),
                       Expanded(
                         child: Text(
                           outcomeTitle,
                           style: tt.headlineLarge?.copyWith(
-                            color: fg,
+                            color: style.foreground,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ),
                       Text(
                         '${(widget.elapsedMs / 1000).round()}s',
-                        style: GraterTokens.captionMono.copyWith(color: fg),
+                        style: GraterTokens.captionMono.copyWith(
+                          color: style.foreground,
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: GraterTokens.md),
-                  Divider(height: 1, color: borderCol.withValues(alpha: 0.25)),
+                  Divider(
+                    height: 1,
+                    color: style.border.withValues(alpha: 0.25),
+                  ),
                   const SizedBox(height: GraterTokens.md),
                   Row(
                     children: [
@@ -340,27 +333,10 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
             // 3. Root-cause tags + compact FSRS scheduling row
             Text('Tag root cause', style: tt.titleSmall),
             const SizedBox(height: GraterTokens.sm),
-            Wrap(
-              spacing: GraterTokens.xs,
-              runSpacing: GraterTokens.xs,
-              children: [
-                for (final (code, label) in kErrorTags)
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: _taggedError == code,
-                    backgroundColor: cs.surfaceContainerLow,
-                    selectedColor: cs.primary,
-                    labelStyle: tt.labelMedium?.copyWith(
-                      color: _taggedError == code ? cs.onPrimary : cs.onSurface,
-                    ),
-                    side: BorderSide(
-                      color: _taggedError == code
-                          ? cs.primary
-                          : cs.outlineVariant,
-                    ),
-                    onSelected: (_) => _selectTag(code),
-                  ),
-              ],
+            ErrorTagChipRow(
+              selectedTag: _taggedError,
+              onSelected: _selectTag,
+              unselectedBackground: cs.surfaceContainerLow,
             ),
             if (_tagError != null) ...[
               const SizedBox(height: GraterTokens.sm),
@@ -399,52 +375,68 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: GraterTokens.lg),
           ],
         ),
       ),
-      bottomNavigationBar: (widget.onPrevious == null && widget.onNext == null)
+      bottomNavigationBar: !hasBottomBar
           ? null
-          : GraterBottomActionBar(
-              maxWidth: GraterTokens.sprintMaxWidth,
-              child: Row(
-                children: [
-                  if (widget.onPrevious != null) ...[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: widget.onPrevious,
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                        ),
-                        child: const Text('Previous'),
-                      ),
-                    ),
-                    if (widget.onNext != null)
-                      const SizedBox(width: GraterTokens.sm),
-                  ],
-                  if (widget.onNext != null)
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: widget.onNext,
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('Next question'),
-                            const SizedBox(width: GraterTokens.sm),
-                            PhosphorIcon(
-                              PhosphorIconsRegular.arrowRight,
-                              size: 18,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
+          : ReviewNavFooter(
+              onPrevious: widget.onPrevious,
+              onNext: widget.onNext,
+            ),
+    );
+  }
+}
+
+/// Shared Previous / Next footer reused by AnswerReviewScreen and loading/error
+/// states in SavedAttemptsReviewRoute.
+class ReviewNavFooter extends StatelessWidget {
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+
+  const ReviewNavFooter({
+    super.key,
+    required this.onPrevious,
+    required this.onNext,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GraterBottomActionBar(
+      maxWidth: GraterTokens.sprintMaxWidth,
+      child: Row(
+        children: [
+          if (onPrevious != null) ...[
+            Expanded(
+              child: OutlinedButton(
+                onPressed: onPrevious,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: const Text('Previous'),
               ),
             ),
+            if (onNext != null) const SizedBox(width: GraterTokens.sm),
+          ],
+          if (onNext != null)
+            Expanded(
+              child: FilledButton(
+                onPressed: onNext,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Next question'),
+                    const SizedBox(width: GraterTokens.sm),
+                    PhosphorIcon(PhosphorIconsRegular.arrowRight, size: 18),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

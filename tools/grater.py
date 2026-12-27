@@ -2,20 +2,23 @@
 """grater repo CLI.
 
 Stdlib-only so T0 works before any toolchain is installed. The Makefile delegates
-all targets here; heavier commands shell out to cargo/flutter when available.
+core targets here; heavier commands shell out to cargo/flutter when available.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from _common import atomic_copy_file, sha256_file
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = [
@@ -47,12 +50,18 @@ REQUIRED = (
         "ATTRIBUTION.md",
         ".gitignore",
         ".editorconfig",
+        ".yamllint.yml",
+        ".markdownlint-cli2.jsonc",
+        "AppImageBuilder.yml",
+        "tools/_common.py",
+        "tools/_env.sh",
         "tools/grater.py",
         "tools/import_nlplug.py",
         "tools/check_content.py",
         "tools/check_apk.py",
         "tools/build_rust_ffi.sh",
         "tools/requirements.txt",
+        "tools/appimage/grater.png",
         ".fvmrc",
         "content_repo/syllabus.yaml",
         "content_repo/topic_aliases.yaml",
@@ -62,12 +71,14 @@ REQUIRED = (
         "app/android/app/build.gradle.kts",
         "app/android/app/src/main/kotlin/com/grater/grater/ContentAssetChannel.kt",
         "app/lib/main.dart",
-        "app/lib/render/ast_renderer.dart",
+        "app/lib/render/ast_model.dart",
+        "app/lib/render/ast_view.dart",
         "devenv.nix",
         "devenv.yaml",
         "devenv.lock",
         "lefthook.yml",
         ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
         "scripts/lint.sh",
         "scripts/fmt.sh",
         "tools/with-toolchain.sh",
@@ -91,6 +102,30 @@ REQUIRED = (
 LOCAL_CORPUS_REQUIRED = ["gate-pyq/data/questions.json"]
 
 
+def _strip_fenced_code_blocks(text: str) -> str:
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        m = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_char is None:
+            if m:
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                continue
+            out.append(line)
+        elif (
+            m
+            and m.group(1)[0] == fence_char
+            and len(m.group(1)) >= fence_len
+            and stripped[len(m.group(1)) :].strip() == ""
+        ):
+            fence_char = None
+            fence_len = 0
+    return "\n".join(out)
+
+
 def check(*, allow_missing_corpus: bool = False) -> int:
     missing = [p for p in REQUIRED if not (ROOT / p).is_file()]
     corpus_missing = [p for p in LOCAL_CORPUS_REQUIRED if not (ROOT / p).is_file()]
@@ -109,7 +144,11 @@ def check(*, allow_missing_corpus: bool = False) -> int:
     text = (ROOT / "content_repo/syllabus.yaml").read_text(encoding="utf-8")
     topic_lines = re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.MULTILINE)
     active = [ln for ln in topic_lines if "deprecated_2027: true" not in ln]
-    weights = [float(w) for w in re.findall(r"weight:\s*([0-9.]+)", text)]
+    weights = [
+        float(m.group(1))
+        for ln in active
+        if (m := re.search(r"\bweight:\s*([0-9.]+)", ln))
+    ]
     total = sum(w for w in weights if w > 0)
     print(
         f"OK: {len(REQUIRED) + len(LOCAL_CORPUS_REQUIRED) - len(corpus_missing)} required files present"
@@ -176,7 +215,7 @@ def check(*, allow_missing_corpus: bool = False) -> int:
     )
 
     # Validate topic_aliases.yaml targets against syllabus node IDs (stdlib only).
-    node_ids = set(re.findall(r"^\s*-\s*\{\s*id:\s*([a-z0-9_.]+)", text, re.MULTILINE))
+    node_ids = set(nodes)
     aliases = (ROOT / "content_repo/topic_aliases.yaml").read_text(encoding="utf-8")
     targets = re.findall(r"^\s{2}\S+:\s*([a-z0-9_.]+)\s*$", aliases, re.MULTILINE)
     bad = sorted(set(targets) - node_ids)
@@ -185,13 +224,18 @@ def check(*, allow_missing_corpus: bool = False) -> int:
         return 1
     print(f"OK: {len(targets)} topic aliases all resolve to syllabus nodes")
 
-    if not (ROOT / "tools/with-flutter.sh").stat().st_mode & 0o111:
-        print("WARN: tools/with-flutter.sh is not executable (chmod +x)")
+    for sh in sorted(
+        list((ROOT / "tools").glob("*.sh")) + list((ROOT / "scripts").glob("*.sh"))
+    ):
+        if sh.name == "_env.sh":
+            continue
+        if not (sh.stat().st_mode & 0o111):
+            print(f"WARN: {sh.relative_to(ROOT)} is not executable (chmod +x)")
     return 0
 
 
 def docs_check() -> int:
-    errors = []
+    errors: list[str] = []
     for d in DOCS:
         p = ROOT / "docs" / d
         if not p.is_file() or p.stat().st_size < 100:
@@ -202,8 +246,13 @@ def docs_check() -> int:
         ROOT / "docs/BLOCKERS.md",
         ROOT / "app/lib/bridge/README.md",
     ] + [ROOT / "docs" / d for d in DOCS]
+    checked = 0
     for md in md_files:
-        text = md.read_text(encoding="utf-8")
+        if not md.is_file():
+            errors.append(f"missing markdown file: {md.relative_to(ROOT)}")
+            continue
+        checked += 1
+        text = _strip_fenced_code_blocks(md.read_text(encoding="utf-8"))
         for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
             if link.startswith(("http://", "https://", "mailto:")):
                 continue
@@ -215,44 +264,28 @@ def docs_check() -> int:
             print(f"FAIL: {e}")
         return 1
     print(
-        f"OK: all {len(DOCS)} docs present, links resolve across {len(md_files)} markdown files"
+        f"OK: all {len(DOCS)} docs present, links resolve across {checked} markdown files"
     )
     return 0
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _copy_file_atomic(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.tmp")
-    with src.open("rb") as sf, tmp.open("wb") as df:
-        shutil.copyfileobj(sf, df, length=1 << 20)
-        df.flush()
-        os.fsync(df.fileno())
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, dst)
-
-
 def _link_or_copy_atomic(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.tmp")
-    if tmp.exists():
-        tmp.unlink()
-    try:
-        os.link(src, tmp)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, dst)
-        return
-    except OSError:
-        if tmp.exists():
+    # Never chmod through a hardlink (it mutates src's inode mode); copy if not readable.
+    if (src.stat().st_mode & 0o444) == 0o444:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=dst.parent, prefix=f".{dst.name}.", suffix=".tmp"
+        )
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
             tmp.unlink()
-    _copy_file_atomic(src, dst)
+            os.link(src, tmp)
+            os.replace(tmp, dst)
+            return
+        except OSError:
+            tmp.unlink(missing_ok=True)
+    atomic_copy_file(src, dst)
 
 
 def _sync_app_assets() -> None:
@@ -273,41 +306,66 @@ def _sync_app_assets() -> None:
     dst_assets = app_assets / "assets.bin"
     dst_manifest = app_assets / "pack_manifest.json"
     manifest_bytes = out_manifest.read_bytes()
-    expected_sha = None
-    expected_bytes = None
-    expected_assets_sha = None
-    expected_assets_bytes = None
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-        expected_sha = manifest.get("db_sha256")
-        expected_bytes = manifest.get("db_bytes")
-        expected_assets_sha = manifest.get("assets_bin_sha256")
-        expected_assets_bytes = manifest.get("assets_bin_bytes")
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        pass
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"corrupt out/pack_manifest.json: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise TypeError("corrupt out/pack_manifest.json: expected JSON object")
+
+    expected_sha = manifest.get("db_sha256")
+    expected_bytes = manifest.get("db_bytes")
+    expected_assets_sha = manifest.get("assets_bin_sha256")
+    expected_assets_bytes = manifest.get("assets_bin_bytes")
+    if not isinstance(expected_sha, str) or not isinstance(expected_assets_sha, str):
+        raise TypeError(
+            "corrupt out/pack_manifest.json: missing db_sha256 or assets_bin_sha256"
+        )
+    if (expected_bytes is not None and not isinstance(expected_bytes, int)) or (
+        expected_assets_bytes is not None and not isinstance(expected_assets_bytes, int)
+    ):
+        raise TypeError(
+            "corrupt out/pack_manifest.json: db_bytes/assets_bin_bytes must be integers"
+        )
 
     already_synced = (
         dst_manifest.is_file()
         and dst_manifest.read_bytes() == manifest_bytes
         and dst_db.is_file()
         and (expected_bytes is None or dst_db.stat().st_size == expected_bytes)
-        and isinstance(expected_sha, str)
-        and _sha256_file(dst_db) == expected_sha
+        and sha256_file(dst_db) == expected_sha
         and dst_assets.is_file()
         and (
             expected_assets_bytes is None
             or dst_assets.stat().st_size == expected_assets_bytes
         )
-        and isinstance(expected_assets_sha, str)
-        and _sha256_file(dst_assets) == expected_assets_sha
+        and sha256_file(dst_assets) == expected_assets_sha
     )
     if already_synced:
         return
 
     _link_or_copy_atomic(out_db, dst_db)
     _link_or_copy_atomic(out_assets, dst_assets)
-    _copy_file_atomic(out_manifest, dst_manifest)
+    atomic_copy_file(out_manifest, dst_manifest)
     print("OK: synced out/{content.db,assets.bin,pack_manifest.json} -> app/assets/")
+
+
+def _ensure_app_assets() -> int:
+    try:
+        _sync_app_assets()
+    except (ValueError, TypeError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    if (
+        not (ROOT / "app" / "assets" / "content.db").is_file()
+        or not (ROOT / "app" / "assets" / "assets.bin").is_file()
+        or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
+    ):
+        print(
+            "FAIL: missing app/assets/{content.db,assets.bin,pack_manifest.json}; run `python3 tools/grater.py content` first"
+        )
+        return 1
+    return 0
 
 
 def run(
@@ -325,9 +383,10 @@ def run(
     env.setdefault("SCCACHE_DIR", str(ROOT / ".sccache"))
     env.setdefault("SCCACHE_CACHE_SIZE", "10G")
     env.setdefault("SCCACHE_BASEDIRS", str(ROOT))
+    env.setdefault("TMPDIR", str(ROOT / "target" / "test-tmp"))
     if shutil.which("sccache") is not None:
         env.setdefault("RUSTC_WRAPPER", "sccache")
-        env.setdefault("CARGO_INCREMENTAL", "0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
     if "PYTHONPATH" not in env:
         site_dirs = sorted((ROOT / ".devenv/profile/lib").glob("python*/site-packages"))
         if site_dirs:
@@ -338,177 +397,217 @@ def run(
     return subprocess.call(cmd, cwd=cwd or ROOT, env=env)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(prog="grater", description="grater repo CLI")
-    ap.add_argument(
-        "command",
-        choices=[
-            "help",
-            "check",
-            "docs-check",
-            "content",
-            "test",
-            "fmt",
-            "lint",
-            "clippy",
-            "run-desktop",
-            "apk",
-            "verify",
-        ],
+def _cmd_content(*, skip_import: bool = False) -> int:
+    if not skip_import:
+        rc = run(
+            [
+                sys.executable,
+                "tools/import_nlplug.py",
+                "--gate-pyq",
+                "gate-pyq",
+                "--out",
+                "content_repo",
+            ]
+        )
+        if rc != 0:
+            return rc
+    rc = run(
+        [
+            "cargo",
+            "run",
+            "--release",
+            "-p",
+            "gate_pack",
+            "--",
+            "build",
+            "--repo",
+            "content_repo",
+            "--out",
+            "out/content.db",
+            "--asset-mode",
+            "gray-lossless",
+            "--gray-levels",
+            "6",
+            "--level-black-pct",
+            "15",
+            "--level-white-pct",
+            "86",
+            "--keep-color-file",
+            "content_repo/keep_color_questions.txt",
+            "--asset-cache-dir",
+            "target/webp-cache",
+        ]
     )
-    ap.add_argument(
+    if rc != 0:
+        return rc
+    rc = run(
+        [
+            sys.executable,
+            "tools/check_content.py",
+            "--db",
+            "out/content.db",
+            "--repo",
+            "content_repo",
+        ]
+    )
+    if rc != 0:
+        return rc
+    try:
+        _sync_app_assets()
+    except (ValueError, TypeError) as exc:
+        print(f"FAIL: {exc}")
+        return 1
+    return 0
+
+
+def _cmd_test(*, rust_only: bool = False) -> int:
+    rc = run(["cargo", "test", "--workspace"])
+    if rc != 0 or rust_only:
+        return rc
+    rc = run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tools",
+            "-p",
+            "test_*.py",
+            "-v",
+        ]
+    )
+    if rc != 0:
+        return rc
+    if not (ROOT / ".fvmrc").is_file() or not (ROOT / ".fvm" / "flutter_sdk").exists():
+        print("flutter: skipped (bootstrap with `tools/with-flutter.sh bootstrap`)")
+        return 0
+    return run(
+        ["bash", str(ROOT / "tools/with-flutter.sh"), "flutter", "test"],
+        cwd=ROOT / "app",
+    )
+
+
+def main_content_and_test(*, skip_import: bool = False, rust_only: bool = False) -> int:
+    rc = _cmd_content(skip_import=skip_import)
+    if rc != 0:
+        return rc
+    return _cmd_test(rust_only=rust_only)
+
+
+def _print_help() -> None:
+    print("grater — offline GATE 2027 CS revision app\n")
+    print("Commands:")
+    for name, desc in [
+        ("check", "verify repository skeleton and syllabus DAG"),
+        ("docs-check", "verify docs and README links"),
+        ("content", "import gate-pyq data and compile content.db (T2+T3)"),
+        ("test", "cargo test --workspace + Python tests + flutter test"),
+        ("fmt", "format all sources (scripts/fmt.sh)"),
+        ("lint", "run all linters and format checks (scripts/lint.sh)"),
+        ("clippy", "cargo clippy --workspace --all-targets -- -D warnings"),
+        ("run-desktop", "flutter run -d linux"),
+        ("apk", "flutter build apk --release"),
+        ("verify", "run check, docs-check, content and test"),
+    ]:
+        print(f"  {name:<12} {desc}")
+    print(
+        "\nToolchain: `devenv shell` (prebuilt nixpkgs binaries), or `comma <command>` interactively"
+    )
+    print("CARGO_TARGET_DIR=./target and sccache keep Rust builds out of nix-store.")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="grater", description="grater repo CLI")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("help", help="show command summary")
+
+    p_check = sub.add_parser("check", help="verify repository skeleton and DAG")
+    p_check.add_argument(
         "--allow-missing-corpus",
         action="store_true",
         help="allow gitignored gate-pyq/ corpus to be absent (for CI)",
     )
-    ap.add_argument(
-        "--rust-only",
-        action="store_true",
-        help="skip flutter test when running the `test` command",
+
+    sub.add_parser("docs-check", help="verify docs and README links")
+
+    p_content = sub.add_parser(
+        "content", help="import gate-pyq data and compile content.db"
     )
-    ap.add_argument(
-        "--release",
-        action="store_true",
-        help="build optimized release libgate_ffi.so for `run-desktop`",
-    )
-    ap.add_argument(
+    p_content.add_argument(
         "--skip-import",
         action="store_true",
-        help="skip import_nlplug.py in `content` (CI uses tracked content_repo/)",
+        help="skip import_nlplug.py (use tracked content_repo/)",
     )
-    args = ap.parse_args()
+
+    p_test = sub.add_parser("test", help="run Rust, Python, and Flutter tests")
+    p_test.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="skip Python and Flutter tests",
+    )
+
+    sub.add_parser("fmt", help="format all sources (scripts/fmt.sh)")
+    sub.add_parser("lint", help="run all linters (scripts/lint.sh)")
+    sub.add_parser(
+        "clippy", help="cargo clippy --workspace --all-targets -- -D warnings"
+    )
+
+    p_desktop = sub.add_parser("run-desktop", help="flutter run -d linux")
+    p_desktop.add_argument(
+        "--release",
+        action="store_true",
+        help="build optimized release libgate_ffi.so",
+    )
+
+    sub.add_parser("apk", help="build arm64-v8a release APK and verify it")
+
+    p_verify = sub.add_parser("verify", help="run check, docs-check, content, and test")
+    p_verify.add_argument(
+        "--allow-missing-corpus",
+        action="store_true",
+        help="allow gitignored gate-pyq/ corpus to be absent (for CI)",
+    )
+    p_verify.add_argument(
+        "--skip-import",
+        action="store_true",
+        help="skip import_nlplug.py in content step",
+    )
+    p_verify.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="skip Python and Flutter tests in test step",
+    )
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
 
     if args.command == "help":
-        print("grater — offline GATE 2027 CS revision app\n")
-        print("Commands:")
-        for name, desc in [
-            ("check", "verify repository skeleton and syllabus DAG"),
-            ("docs-check", "verify docs and README links"),
-            ("content", "import gate-pyq data and compile content.db (T2+T3)"),
-            ("test", "cargo test --workspace + Python tests + flutter test"),
-            ("fmt", "format all sources (scripts/fmt.sh)"),
-            ("lint", "run all linters and format checks (scripts/lint.sh)"),
-            ("clippy", "cargo clippy --workspace --all-targets"),
-            ("run-desktop", "flutter run -d linux"),
-            ("apk", "flutter build apk --release"),
-            ("verify", "run check, docs-check, content and test"),
-        ]:
-            print(f"  {name:<12} {desc}")
-        print(
-            "\nToolchain: `devenv shell` (prebuilt nixpkgs binaries), or `comma <command>` interactively"
-        )
-        print(
-            "CARGO_TARGET_DIR=./target and sccache keep Rust builds out of nix-store."
-        )
+        _print_help()
         return 0
-
     if args.command == "check":
         return check(allow_missing_corpus=args.allow_missing_corpus)
     if args.command == "docs-check":
         return docs_check()
     if args.command == "content":
-        if not args.skip_import:
-            rc = run(
-                [
-                    sys.executable,
-                    "tools/import_nlplug.py",
-                    "--gate-pyq",
-                    "gate-pyq",
-                    "--out",
-                    "content_repo",
-                ]
-            )
-            if rc != 0:
-                return rc
-        rc = run(
-            [
-                "cargo",
-                "run",
-                "--release",
-                "-p",
-                "gate_pack",
-                "--",
-                "build",
-                "--repo",
-                "content_repo",
-                "--out",
-                "out/content.db",
-                "--asset-mode",
-                "gray-lossless",
-                "--gray-levels",
-                "6",
-                "--level-black-pct",
-                "15",
-                "--level-white-pct",
-                "86",
-                "--keep-color-file",
-                "content_repo/keep_color_questions.txt",
-                "--asset-cache-dir",
-                "target/webp-cache",
-            ]
-        )
-        if rc != 0:
-            return rc
-        rc = run(
-            [
-                sys.executable,
-                "tools/check_content.py",
-                "--db",
-                "out/content.db",
-                "--repo",
-                "content_repo",
-            ]
-        )
-        if rc != 0:
-            return rc
-        _sync_app_assets()
-        return 0
+        return _cmd_content(skip_import=args.skip_import)
     if args.command == "test":
-        rc = run(["cargo", "test", "--workspace"])
-        if rc != 0 or args.rust_only:
-            return rc
-        rc = run(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tools",
-                "-p",
-                "test_*.py",
-                "-v",
-            ]
-        )
-        if rc != 0:
-            return rc
-        if (
-            not (ROOT / ".fvmrc").is_file()
-            or not (ROOT / ".fvm" / "flutter_sdk").exists()
-        ):
-            print("flutter: skipped (bootstrap with `tools/with-flutter.sh bootstrap`)")
-            return 0
-        return run(
-            ["bash", str(ROOT / "tools/with-flutter.sh"), "flutter", "test"],
-            cwd=ROOT / "app",
-        )
+        return _cmd_test(rust_only=args.rust_only)
     if args.command == "fmt":
         return run(["bash", "scripts/fmt.sh"])
     if args.command == "lint":
         return run(["bash", "scripts/lint.sh"])
     if args.command == "clippy":
-        return run(["cargo", "clippy", "--workspace", "--all-targets"])
+        return run(
+            ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+        )
     if args.command == "run-desktop":
-        _sync_app_assets()
-        if (
-            not (ROOT / "app" / "assets" / "content.db").is_file()
-            or not (ROOT / "app" / "assets" / "assets.bin").is_file()
-            or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
-        ):
-            print(
-                "FAIL: missing app/assets/{content.db,assets.bin,pack_manifest.json}; run `python3 tools/grater.py content` first"
-            )
-            return 1
+        rc = _ensure_app_assets()
+        if rc != 0:
+            return rc
         ffi_profile = "release" if args.release else "debug"
         release_flag = " --release" if args.release else ""
         return run(
@@ -526,16 +625,10 @@ def main() -> int:
             },
         )
     if args.command == "apk":
-        _sync_app_assets()
-        if (
-            not (ROOT / "app" / "assets" / "content.db").is_file()
-            or not (ROOT / "app" / "assets" / "assets.bin").is_file()
-            or not (ROOT / "app" / "assets" / "pack_manifest.json").is_file()
-        ):
-            print(
-                "FAIL: missing app/assets/{content.db,assets.bin,pack_manifest.json}; run `python3 tools/grater.py content` first"
-            )
-            return 1
+        rc = _ensure_app_assets()
+        if rc != 0:
+            return rc
+        py = shlex.quote(sys.executable)
         return run(
             [
                 "bash",
@@ -543,7 +636,7 @@ def main() -> int:
                 (
                     "bash tools/build_rust_ffi.sh release android && "
                     "cd app && flutter build apk --release --target-platform android-arm64 && "
-                    f"cd .. && {shutil.which('python3') or 'python3'} tools/check_apk.py "
+                    f"cd .. && {py} tools/check_apk.py "
                     "--apk app/build/app/outputs/flutter-apk/app-release.apk "
                     "--expected-db out/content.db "
                     "--expected-assets-bin out/assets.bin"
@@ -555,18 +648,11 @@ def main() -> int:
         rc = check(allow_missing_corpus=args.allow_missing_corpus) or docs_check()
         if rc:
             return rc
-        return main_content_and_test(rust_only=args.rust_only)
+        return main_content_and_test(
+            skip_import=args.skip_import,
+            rust_only=args.rust_only,
+        )
     return 0
-
-
-def main_content_and_test(*, rust_only: bool = False) -> int:
-    rc = run([sys.executable, "tools/grater.py", "content"])
-    if rc != 0:
-        return rc
-    cmd = [sys.executable, "tools/grater.py", "test"]
-    if rust_only:
-        cmd.append("--rust-only")
-    return run(cmd)
 
 
 if __name__ == "__main__":

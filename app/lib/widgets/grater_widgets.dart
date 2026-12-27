@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../platform/platform_services.dart';
 import '../theme/app_icons.dart';
 import '../theme/grater_theme.dart';
 
@@ -18,7 +17,6 @@ class GraterCard extends StatefulWidget {
   final BoxBorder? border;
   final bool animate;
   final bool pressScale;
-  final Clip clipBehavior;
 
   const GraterCard({
     super.key,
@@ -30,7 +28,6 @@ class GraterCard extends StatefulWidget {
     this.border,
     this.animate = false,
     this.pressScale = false,
-    this.clipBehavior = Clip.none,
   });
 
   @override
@@ -63,7 +60,6 @@ class _GraterCardState extends State<GraterCard> {
       color: bgColor,
       borderRadius: br,
       animationDuration: duration,
-      clipBehavior: widget.clipBehavior,
       child: widget.onTap == null
           ? body
           : InkWell(
@@ -325,44 +321,6 @@ class CropPaperFrame extends StatelessWidget {
   }
 }
 
-class SectionHeader extends StatelessWidget {
-  final String title;
-  final String? subtitle;
-  final Widget? trailing;
-  const SectionHeader({
-    super.key,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tt = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: GraterTokens.md),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: tt.titleMedium),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: GraterTokens.xs),
-                    child: Text(subtitle!, style: tt.bodySmall),
-                  ),
-              ],
-            ),
-          ),
-          ?trailing,
-        ],
-      ),
-    );
-  }
-}
-
 class StatusBadge extends StatelessWidget {
   final String label;
   final Color? background;
@@ -399,16 +357,15 @@ class StatusBadge extends StatelessWidget {
   }
 }
 
-/// Centers desktop content to the design's 760px Sprint column.
+/// Centers desktop content to a bounded column while letting scrollables own
+/// their own internal padding and bottom safe-area inset (zero edge clipping).
 class ResponsiveColumn extends StatelessWidget {
   final Widget child;
   final double maxWidth;
-  final EdgeInsetsGeometry padding;
   const ResponsiveColumn({
     super.key,
     required this.child,
     this.maxWidth = GraterTokens.sprintMaxWidth,
-    this.padding = const EdgeInsets.all(GraterTokens.pageMargin),
   });
 
   @override
@@ -417,71 +374,8 @@ class ResponsiveColumn extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: Padding(padding: padding, child: child),
+        child: child,
       ),
     );
-  }
-}
-
-String formatClock(Duration d) {
-  final m = d.inMinutes.toString().padLeft(2, '0');
-  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-  return '$m:$s';
-}
-
-String formatElapsedMs(int ms) => formatClock(Duration(milliseconds: ms));
-
-String formatSignedMarks(double value, {int decimals = 2}) =>
-    '${value >= 0 ? '+' : ''}${value.toStringAsFixed(decimals)}';
-
-String formatRelativeDate(int ms) {
-  final then = DateTime.fromMillisecondsSinceEpoch(ms);
-  final now = DateTime.now();
-  final days = DateTime.utc(
-    now.year,
-    now.month,
-    now.day,
-  ).difference(DateTime.utc(then.year, then.month, then.day)).inDays;
-  final time =
-      '${then.hour.toString().padLeft(2, '0')}:${then.minute.toString().padLeft(2, '0')}';
-  if (days == 0) return 'Today · $time';
-  if (days == 1) return 'Yesterday · $time';
-  return '${then.day} ${_monthShort(then.month)} · $time';
-}
-
-String _monthShort(int m) => const [
-  '',
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-][m];
-
-/// Local-only feedback helper routed through injectable [FeedbackService].
-class FeedbackCue {
-  static Future<void> tap({
-    required FeedbackService service,
-    required bool haptics,
-    required bool sound,
-  }) async {
-    if (haptics) await service.tap();
-    if (sound) await service.playSound('tap');
-  }
-
-  static Future<void> success({
-    required FeedbackService service,
-    required bool haptics,
-    required bool sound,
-  }) async {
-    if (haptics) await service.success();
-    if (sound) await service.playSound('success');
   }
 }

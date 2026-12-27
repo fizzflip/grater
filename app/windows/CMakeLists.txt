@@ -89,11 +89,17 @@ endif()
 
 # Install the Rust FFI DLL built by `cargo build [--release] -p gate_ffi`
 # so Windows bundles load `gate_ffi.dll` (FRB stem: 'gate_ffi').
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/gate_ffi.dll"
+set(GATE_TARGET_DIR "$ENV{CARGO_TARGET_DIR}")
+if(NOT GATE_TARGET_DIR)
+  set(GATE_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../target")
+elseif(NOT IS_ABSOLUTE "${GATE_TARGET_DIR}")
+  get_filename_component(GATE_TARGET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../${GATE_TARGET_DIR}" ABSOLUTE)
+endif()
+install(FILES "${GATE_TARGET_DIR}/release/gate_ffi.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/gate_ffi.dll"
+install(FILES "${GATE_TARGET_DIR}/debug/gate_ffi.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   CONFIGURATIONS Debug
   COMPONENT Runtime)

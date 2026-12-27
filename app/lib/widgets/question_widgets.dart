@@ -1,23 +1,77 @@
 import 'package:material_ui/material_ui.dart';
-import '../theme/app_icons.dart';
 
-import '../render/ast_renderer.dart';
+import '../bridge/api.dart' as rust_api;
+import '../core/app_constants.dart';
+import '../render/ast_model.dart';
+import '../render/ast_view.dart';
+import '../theme/app_icons.dart';
 import '../theme/grater_theme.dart';
 import 'grater_widgets.dart';
 
-String answerSourceLabel(String raw) => switch (raw) {
-  'OFFICIAL' => 'OFFICIAL',
-  'DERIVED' => 'DERIVED',
-  'DISCREPANCY' => 'DISPUTED',
-  'EXCLUDED' => 'EXCLUDED',
-  _ => raw,
-};
+/// Shared semantic styling for graded attempt verdicts across Sprint, Review,
+/// Jump Sheet, and Summary.
+({Color background, Color foreground, Color border, IconData icon})
+verdictStyle(rust_api.AttemptVerdictDto verdict, ColorScheme cs, bool dark) =>
+    verdict.isSkipped
+    ? (
+        background: GraterTokens.warningContainer(dark),
+        foreground: GraterTokens.onWarningContainer(dark),
+        border: GraterTokens.warning(dark),
+        icon: PhosphorIconsFill.skipForward,
+      )
+    : verdict.isCorrect
+    ? (
+        background: GraterTokens.successContainer(dark),
+        foreground: GraterTokens.onSuccessContainer(dark),
+        border: GraterTokens.success(dark),
+        icon: PhosphorIconsFill.checkCircle,
+      )
+    : (
+        background: cs.errorContainer,
+        foreground: cs.onErrorContainer,
+        border: cs.error,
+        icon: PhosphorIconsFill.xCircle,
+      );
 
-String qTypeLabel(String qType) => switch (qType) {
-  'MSQ' => 'Select all that apply',
-  'NAT' => 'Numeric Answer',
-  _ => '',
-};
+/// Shared 1-tap root-cause chip row used by Sprint verdict and Answer Review.
+class ErrorTagChipRow extends StatelessWidget {
+  final String? selectedTag;
+  final ValueChanged<String> onSelected;
+  final Color unselectedBackground;
+
+  const ErrorTagChipRow({
+    super.key,
+    required this.selectedTag,
+    required this.onSelected,
+    required this.unselectedBackground,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Wrap(
+      spacing: GraterTokens.xs,
+      runSpacing: GraterTokens.xs,
+      children: [
+        for (final (code, label) in kErrorTags)
+          ChoiceChip(
+            label: Text(label),
+            selected: selectedTag == code,
+            backgroundColor: unselectedBackground,
+            selectedColor: cs.primary,
+            labelStyle: tt.labelMedium?.copyWith(
+              color: selectedTag == code ? cs.onPrimary : cs.onSurface,
+            ),
+            side: BorderSide(
+              color: selectedTag == code ? cs.primary : cs.outlineVariant,
+            ),
+            onSelected: (_) => onSelected(code),
+          ),
+      ],
+    );
+  }
+}
 
 /// Tonal warning banner displayed for deprecated or non-gradeable questions.
 class ReadOnlyNoticeBanner extends StatelessWidget {

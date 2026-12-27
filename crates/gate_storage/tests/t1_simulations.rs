@@ -5,10 +5,13 @@
 
 use gate_domain::{
     AnswerSpec, ConfidenceLevel, ErrorCategory, MS_PER_DAY_MS, MemoryStateSnapshot, QuestionType,
-    SyncEventPayload, is_mta, parse_official_answer,
+    SyncEventPayload, TopicDef, is_mta, parse_official_answer,
 };
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, XorShift64, repo_root};
+use gate_test_support::{
+    TempDirGuard, XorShift64, dump_projection as dump_conn_projection, insert_raw_event_with,
+    parse_syllabus_yaml, repo_root,
+};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -23,178 +26,18 @@ struct RawEvent {
 }
 
 fn insert_raw_event(engine: &mut StorageEngine, ev: &RawEvent) {
-    let event_type = ev.payload.event_type();
-    let payload_json = serde_json::to_string(&ev.payload).unwrap();
-    let tx = engine.conn.transaction().unwrap();
-    tx.execute(
-        "INSERT INTO sync_events (event_id, device_id, event_type, payload_json, created_at_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            ev.event_id,
-            ev.device_id,
-            event_type,
-            payload_json,
-            ev.created_at_ms
-        ],
-    )
-    .unwrap();
-    StorageEngine::project_event(&tx, ev.created_at_ms, &ev.payload).unwrap();
-    tx.commit().unwrap();
+    insert_raw_event_with(
+        &mut engine.conn,
+        &ev.event_id,
+        ev.device_id,
+        ev.created_at_ms,
+        &ev.payload,
+        StorageEngine::project_event,
+    );
 }
 
-type ProjectionDump = (Vec<String>, Vec<String>, Vec<String>);
-
-fn dump_projection(engine: &StorageEngine) -> ProjectionDump {
-    let attempts = engine
-        .conn
-        .prepare(
-            "SELECT attempt_id, item_id, topic_id, q_type, marks, score_delta, is_correct,
-                    confidence, error_tag, fsrs_rating, attempted_at_ms
-             FROM attempts ORDER BY attempt_id",
-        )
-        .unwrap()
-        .query_map([], |r| {
-            Ok(format!(
-                "{}|{}|{}|{}|{}|{:.4}|{}|{}|{:?}|{}|{}",
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, f64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, Option<String>>(8)?,
-                r.get::<_, i64>(9)?,
-                r.get::<_, i64>(10)?,
-            ))
-        })
-        .unwrap()
-        .map(|x| x.unwrap())
-        .collect();
-
-    let fsrs = engine
-        .conn
-        .prepare(
-            "SELECT item_id, item_scope, stability, stability_fast, difficulty,
-                    due_at_ms, last_review_ms, reps, lapses, false_mastery_flag
-             FROM fsrs_states ORDER BY item_id",
-        )
-        .unwrap()
-        .query_map([], |r| {
-            Ok(format!(
-                "{}|{}|{:.5}|{:.5}|{:.5}|{}|{}|{}|{}|{}",
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-                r.get::<_, f64>(3)?,
-                r.get::<_, f64>(4)?,
-                r.get::<_, i64>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, i64>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, i64>(9)?,
-            ))
-        })
-        .unwrap()
-        .map(|x| x.unwrap())
-        .collect();
-
-    let prefs = engine
-        .conn
-        .prepare("SELECT key, val_json FROM user_prefs ORDER BY key")
-        .unwrap()
-        .query_map([], |r| {
-            Ok(format!(
-                "{}={}",
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?
-            ))
-        })
-        .unwrap()
-        .map(|x| x.unwrap())
-        .collect();
-
-    (attempts, fsrs, prefs)
-}
-
-#[derive(Debug)]
-struct SyllabusNode {
-    id: String,
-    domain: String,
-    weight: f64,
-    mins: i64,
-    prereqs: Vec<String>,
-    deprecated: bool,
-}
-
-fn parse_syllabus_yaml(path: &Path) -> Vec<SyllabusNode> {
-    let text = std::fs::read_to_string(path).unwrap();
-    let mut nodes = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        let Some(rest) = trimmed.strip_prefix("- {") else {
-            continue;
-        };
-        let inner = rest.trim_end().trim_end_matches('}');
-        let (mut id, mut domain, mut weight, mut mins, mut deprecated) =
-            (String::new(), String::new(), 0.0f64, 45i64, false);
-        let mut prereqs = Vec::new();
-        let mut idx = 0usize;
-        while idx < inner.len() {
-            let chunk = inner[idx..].trim_start();
-            let Some(colon) = chunk.find(':') else {
-                break;
-            };
-            let key = chunk[..colon].trim();
-            let after = chunk[colon + 1..].trim_start();
-            let (val, consumed) = if after.starts_with('[') {
-                let end = after.find(']').unwrap();
-                (&after[1..end], chunk.len() - after.len() + end + 1)
-            } else if let Some(unquoted) = after.strip_prefix('"') {
-                let end = unquoted.find('"').unwrap();
-                (&unquoted[..end], chunk.len() - after.len() + end + 2)
-            } else if let Some(comma) = after.find(',') {
-                (after[..comma].trim(), chunk.len() - after.len() + comma + 1)
-            } else {
-                (after.trim(), chunk.len())
-            };
-            match key {
-                "id" => id = val.to_string(),
-                "domain" => domain = val.to_string(),
-                "weight" => weight = val.parse().unwrap(),
-                "mins" => mins = val.parse().unwrap(),
-                "prereqs" => {
-                    prereqs = val
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from)
-                        .collect();
-                }
-                "deprecated_2027" => deprecated = val == "true",
-                _ => {}
-            }
-            idx += chunk.len() - chunk.trim_start().len() + consumed;
-            if let Some(comma_off) = inner[idx..].find(',') {
-                let between = inner[idx..idx + comma_off].trim();
-                if between.is_empty() {
-                    idx += comma_off + 1;
-                }
-            }
-        }
-        if !id.is_empty() {
-            nodes.push(SyllabusNode {
-                id,
-                domain,
-                weight,
-                mins,
-                prereqs,
-                deprecated,
-            });
-        }
-    }
-    nodes
+fn dump_projection(engine: &StorageEngine) -> gate_test_support::ProjectionDump {
+    dump_conn_projection(&engine.conn)
 }
 
 fn load_subject_defaults(path: &Path) -> HashMap<String, String> {
@@ -218,7 +61,7 @@ fn load_subject_defaults(path: &Path) -> HashMap<String, String> {
     map
 }
 
-fn populate_syllabus(conn: &Connection, nodes: &[SyllabusNode]) {
+fn populate_syllabus(conn: &Connection, nodes: &[TopicDef]) {
     let tx = conn.unchecked_transaction().unwrap();
     for n in nodes {
         tx.execute(
@@ -230,7 +73,7 @@ fn populate_syllabus(conn: &Connection, nodes: &[SyllabusNode]) {
                 n.id,
                 n.weight,
                 n.mins,
-                i64::from(n.deprecated)
+                i64::from(n.deprecated_2027)
             ],
         )
         .unwrap();
@@ -527,7 +370,7 @@ fn sim_season_persistence_restart_and_replay_scale() {
                 } else {
                     0.0
                 },
-                i64::from(node.deprecated),
+                i64::from(node.deprecated_2027),
             ],
         )
         .unwrap();

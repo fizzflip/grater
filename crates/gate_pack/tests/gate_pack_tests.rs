@@ -4,21 +4,12 @@
 use gate_domain::{ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload};
 use gate_pack::build_pack_with_gate_pyq;
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, compiled_content_db, repo_root};
+use gate_test_support::{TempDirGuard, compiled_content_db, repo_root, sha256_file, sha256_hex};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-fn sha256_file(path: &Path) -> String {
-    sha256_hex(&std::fs::read(path).unwrap())
-}
 
 struct Fixture {
     _dir: TempDirGuard,

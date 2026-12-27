@@ -725,6 +725,13 @@ dependencies = [
 name = "gate_test_support"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "gate_domain",
+ "hex",
+ "rusqlite",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
  "ulid",
 ]
 

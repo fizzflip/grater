@@ -102,11 +102,12 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
     return db_path, repo
 
 
-def _write_pack_manifest(db_path: Path) -> None:
+def _write_pack_manifest(db_path: Path, *, asset_profile: str = "raw") -> None:
     assets_bin = db_path.parent / "assets.bin"
     pm = {
         "pack_id": "p",
         "schema_ver": 2,
+        "asset_profile": asset_profile,
         "db_bytes": db_path.stat().st_size,
         "db_sha256": hashlib.sha256(db_path.read_bytes()).hexdigest(),
         "assets_bin_bytes": assets_bin.stat().st_size,
@@ -201,6 +202,44 @@ class TestCheckContent(unittest.TestCase):
             conn.close()
             _write_pack_manifest(db)
             self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+
+    def test_raw_profile_checks_blob_sha256_and_hybrid_allows_transform(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db, repo = _build_fixture(Path(td))
+            transformed = b"RIFF\x10\x00\x00\x00WEBPBBBB11112222"
+            (db.parent / "assets.bin").write_bytes(transformed)
+            _write_pack_manifest(db, asset_profile="raw")
+            # Raw profile must reject valid WebP bytes whose SHA-256 differs from asset_id.
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+
+            # Hybrid transformed profile allows transformed WebP when not allowlisted.
+            _write_pack_manifest(db, asset_profile="hybrid_gray_l15_86_p6_vp8l")
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 0)
+
+            # Allowlisted question must retain exact original SHA-256 bytes.
+            (repo / "keep_color_questions.txt").write_text(
+                "CS-2025-Q1  # keep original\n", encoding="utf-8"
+            )
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+            (db.parent / "assets.bin").write_bytes(WEBP_BYTES)
+            _write_pack_manifest(db, asset_profile="hybrid_gray_l15_86_p6_vp8l")
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 0)
+
+    def test_topic_count_derived_from_syllabus_yaml_without_56_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db, repo = _build_fixture(Path(td))
+            m_path = repo / "manifest.json"
+            manifest = json.loads(m_path.read_text(encoding="utf-8"))
+            del manifest["counts"]["topics"]
+            m_path.write_text(json.dumps(manifest), encoding="utf-8")
+            # Neither syllabus.yaml nor counts.topics present -> must fail (no 56 fallback).
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+
+            (repo / "syllabus.yaml").write_text(
+                'topics:\n  - { id: os.sched, domain: os, title: "Sched", weight: 100.0 }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 0)
 
 
 if __name__ == "__main__":

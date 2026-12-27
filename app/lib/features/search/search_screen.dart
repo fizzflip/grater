@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
+import '../../core/app_constants.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import 'question_viewer_screen.dart';
@@ -128,27 +129,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     },
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      filled: true,
-                      fillColor: cs.surfaceContainerLowest,
                       hintText: 'Search topics, algorithms, keywords…',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          GraterTokens.radiusMd,
-                        ),
-                        borderSide: BorderSide(color: cs.outline),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          GraterTokens.radiusMd,
-                        ),
-                        borderSide: BorderSide(color: cs.outline),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(
-                          GraterTokens.radiusMd,
-                        ),
-                        borderSide: BorderSide(color: cs.primary, width: 1.5),
-                      ),
                       prefixIcon: PhosphorIcon(
                         PhosphorIconsRegular.magnifyingGlass,
                         size: 20,
@@ -193,7 +174,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         child: Padding(
                           padding: const EdgeInsets.all(GraterTokens.xl),
                           child: Text(
-                            'Type keywords to search all 3,406 questions offline.',
+                            kCorpusSearchEmptyLabel,
                             style: tt.bodyMedium?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),

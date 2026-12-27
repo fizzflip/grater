@@ -746,19 +746,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final headerRect = tester.getRect(
-        find
-            .ancestor(
-              of: find.text('Progress'),
-              matching: find.byWidgetPredicate(
-                (w) =>
-                    w is Container &&
-                    w.decoration is BoxDecoration &&
-                    (w.decoration as BoxDecoration).border != null,
-              ),
-            )
-            .first,
-      );
+      final headerRect = tester.getRect(find.byType(AppBar));
       final selectorRect = tester.getRect(
         find.byType(GraterSegmentedControl<int>),
       );

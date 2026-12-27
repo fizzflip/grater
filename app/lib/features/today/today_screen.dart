@@ -3,35 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
-import '../../core/app_constants.dart';
 import '../../state/providers.dart';
-import '../../state/sprint_launcher.dart';
 import '../../theme/grater_theme.dart';
+import '../../widgets/exam_date_picker.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/sprint_dialogs.dart';
 import '../settings/settings_screen.dart';
 
 class TodayScreen extends ConsumerWidget {
   const TodayScreen({super.key});
-
-  Future<void> _pickExamDate(
-    BuildContext context,
-    WidgetRef ref,
-    String? currentExamIso,
-  ) async {
-    final iso = await pickGateExamDate(context, currentExamIso: currentExamIso);
-    if (iso == null || !context.mounted) return;
-    try {
-      await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
-      if (!context.mounted) return;
-      ref.invalidate(examDateProvider);
-      ref.invalidate(dailyPlanProvider);
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to save exam date: $e')));
-    }
-  }
 
   String _countdownHeadline(int? daysLeft) {
     if (daysLeft == null) return 'Set your exam date';
@@ -116,210 +96,230 @@ class TodayScreen extends ConsumerWidget {
             maxWidth: 768,
             child: CustomScrollView(
               slivers: [
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SizedBox(height: GraterTokens.xs),
-                      // Open typographic hero anchor on surface (no card wrapper).
-                      Text(
-                        _countdownHeadline(daysLeft),
-                        style: (wide ? tt.displayLarge : tt.displayMedium)
-                            ?.copyWith(color: cs.onSurface),
-                      ),
-                      const SizedBox(height: GraterTokens.xs),
-                      Text(
-                        'FSRS target retention: ${(plan.targetRetention * 100).toStringAsFixed(0)}%'
-                        ' · ${budget}m daily target',
-                        style: tt.bodyMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GraterTokens.pageMargin,
+                    GraterTokens.pageMargin,
+                    GraterTokens.pageMargin,
+                    0,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: GraterTokens.xs),
+                        // Open typographic hero anchor on surface (no card wrapper).
+                        Text(
+                          _countdownHeadline(daysLeft),
+                          style: (wide ? tt.displayLarge : tt.displayMedium)
+                              ?.copyWith(color: cs.onSurface),
                         ),
-                      ),
-                      if (daysLeft == null) ...[
-                        const SizedBox(height: GraterTokens.sm),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: ActionChip(
-                            avatar: PhosphorIcon(
-                              PhosphorIconsRegular.calendarBlank,
-                              size: 16,
-                            ),
-                            label: const Text('Choose exam date'),
-                            onPressed: () =>
-                                _pickExamDate(context, ref, examIso),
+                        const SizedBox(height: GraterTokens.xs),
+                        Text(
+                          'FSRS target retention: ${(plan.targetRetention * 100).toStringAsFixed(0)}%'
+                          ' · ${budget}m daily target',
+                          style: tt.bodyMedium?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
-                      ],
-                      const SizedBox(height: GraterTokens.lg),
-                      Wrap(
-                        spacing: GraterTokens.sm,
-                        runSpacing: GraterTokens.sm,
-                        children: [
-                          for (final entry in bucketCounts.entries)
+                        if (daysLeft == null) ...[
+                          const SizedBox(height: GraterTokens.sm),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: ActionChip(
+                              avatar: PhosphorIcon(
+                                PhosphorIconsRegular.calendarBlank,
+                                size: 16,
+                              ),
+                              label: const Text('Choose exam date'),
+                              onPressed: () => pickAndSaveGateExamDate(
+                                context,
+                                ref,
+                                currentExamIso: examIso,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: GraterTokens.lg),
+                        Wrap(
+                          spacing: GraterTokens.sm,
+                          runSpacing: GraterTokens.sm,
+                          children: [
+                            for (final entry in bucketCounts.entries)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: GraterTokens.md,
+                                  vertical: GraterTokens.xs,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainer,
+                                  borderRadius: BorderRadius.circular(9999),
+                                ),
+                                child: Text(
+                                  '${_bucketLabel(entry.key)}: ${entry.value}',
+                                  style: tt.labelMedium?.copyWith(
+                                    color: cs.onSurface,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: GraterTokens.md,
                                 vertical: GraterTokens.xs,
                               ),
                               decoration: BoxDecoration(
-                                color: cs.surfaceContainer,
+                                color: cs.secondaryContainer,
                                 borderRadius: BorderRadius.circular(9999),
                               ),
-                              child: Text(
-                                '${_bucketLabel(entry.key)}: ${entry.value}',
-                                style: tt.labelMedium?.copyWith(
-                                  color: cs.onSurface,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GraterTokens.md,
-                              vertical: GraterTokens.xs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: cs.secondaryContainer,
-                              borderRadius: BorderRadius.circular(9999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                PhosphorIcon(
-                                  PhosphorIconsRegular.timer,
-                                  size: 16,
-                                  color: cs.onSecondaryContainer,
-                                ),
-                                const SizedBox(width: GraterTokens.xs),
-                                Text(
-                                  '~${plan.totalEstMins}m',
-                                  style: tt.labelMedium?.copyWith(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  PhosphorIcon(
+                                    PhosphorIconsRegular.timer,
+                                    size: 16,
                                     color: cs.onSecondaryContainer,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: GraterTokens.lg),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: questionIds.isEmpty
-                              ? null
-                              : () => launchSprintQueue(
-                                  context,
-                                  ref,
-                                  questionIds: questionIds,
-                                  mode: 'DAILY_SPRINT',
-                                  originTab: 0,
-                                ),
-                          icon: PhosphorIcon(PhosphorIconsFill.play, size: 18),
-                          label: Text(
-                            'Start Daily Sprint (${questionIds.length} '
-                            '${questionIds.length == 1 ? 'question' : 'questions'})',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.lg),
-                      const Divider(height: 1),
-                      const SizedBox(height: GraterTokens.sm),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: GraterTokens.sm,
-                          runSpacing: GraterTokens.xs,
-                          children: [
-                            Text(
-                              'Queue preview',
-                              style: tt.titleSmall?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            Text(
-                              '${plan.items.length} items queued',
-                              style: tt.bodySmall?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
+                                  const SizedBox(width: GraterTokens.xs),
+                                  Text(
+                                    '~${plan.totalEstMins}m',
+                                    style: tt.labelMedium?.copyWith(
+                                      color: cs.onSecondaryContainer,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: GraterTokens.xs),
-                    ],
-                  ),
-                ),
-                // Open lazy divide-y queue list (no enclosing card).
-                SliverList.separated(
-                  itemCount: plan.items.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (ctx, idx) {
-                    final item = plan.items[idx];
-                    final (icon, iconColor) = _bucketStyle(
-                      item.bucket,
-                      cs,
-                      dark,
-                    );
-                    return Semantics(
-                      hint: 'Starts a focused drill for this topic',
-                      child: InkWell(
-                        onTap: () => launchTopicDrill(
-                          ctx,
-                          ref,
-                          topicId: item.topicId,
-                          topicTitle: titles[item.topicId] ?? item.topicId,
-                          originTab: 0,
-                          leadItemId: item.itemId,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: GraterTokens.md,
+                        const SizedBox(height: GraterTokens.lg),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: questionIds.isEmpty
+                                ? null
+                                : () => launchSprintQueueWithDialog(
+                                    context,
+                                    ref,
+                                    questionIds: questionIds,
+                                    mode: 'DAILY_SPRINT',
+                                    originTab: 0,
+                                  ),
+                            icon: PhosphorIcon(
+                              PhosphorIconsFill.play,
+                              size: 18,
+                            ),
+                            label: Text(
+                              'Start Daily Sprint (${questionIds.length} '
+                              '${questionIds.length == 1 ? 'question' : 'questions'})',
+                            ),
                           ),
-                          child: Row(
+                        ),
+                        const SizedBox(height: GraterTokens.lg),
+                        const Divider(height: 1),
+                        const SizedBox(height: GraterTokens.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: GraterTokens.sm,
+                            runSpacing: GraterTokens.xs,
                             children: [
-                              PhosphorIcon(icon, size: 20, color: iconColor),
-                              const SizedBox(width: GraterTokens.md),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${titles[item.topicId] ?? item.topicId}'
-                                      ' · ${_bucketLabel(item.bucket)}',
-                                      style: tt.titleSmall,
-                                    ),
-                                    const SizedBox(height: GraterTokens.xs),
-                                    Text(item.rationale, style: tt.bodySmall),
-                                  ],
+                              Text(
+                                'Queue preview',
+                                style: tt.titleSmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
                                 ),
                               ),
-                              const SizedBox(width: GraterTokens.sm),
                               Text(
-                                '${(item.estSecs / 60).ceil()}m',
-                                style: GraterTokens.captionMono.copyWith(
-                                  color: cs.onSurfaceVariant,
+                                '${plan.items.length} items queued',
+                                style: tt.bodySmall?.copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ),
-                    );
-                  },
+                        const SizedBox(height: GraterTokens.xs),
+                      ],
+                    ),
+                  ),
                 ),
-                const SliverToBoxAdapter(
-                  child: SizedBox(height: GraterTokens.lg),
+                // Open lazy divide-y queue list (no enclosing card).
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    GraterTokens.pageMargin,
+                    0,
+                    GraterTokens.pageMargin,
+                    GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  sliver: SliverList.separated(
+                    itemCount: plan.items.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (ctx, idx) {
+                      final item = plan.items[idx];
+                      final (icon, iconColor) = _bucketStyle(
+                        item.bucket,
+                        cs,
+                        dark,
+                      );
+                      return Semantics(
+                        hint: 'Starts a focused drill for this topic',
+                        child: InkWell(
+                          onTap: () => launchTopicDrillWithFeedback(
+                            ctx,
+                            ref,
+                            topicId: item.topicId,
+                            topicTitle: titles[item.topicId] ?? item.topicId,
+                            originTab: 0,
+                            leadItemId: item.itemId,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: GraterTokens.md,
+                            ),
+                            child: Row(
+                              children: [
+                                PhosphorIcon(icon, size: 20, color: iconColor),
+                                const SizedBox(width: GraterTokens.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${titles[item.topicId] ?? item.topicId}'
+                                        ' · ${_bucketLabel(item.bucket)}',
+                                        style: tt.titleSmall,
+                                      ),
+                                      const SizedBox(height: GraterTokens.xs),
+                                      Text(item.rationale, style: tt.bodySmall),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: GraterTokens.sm),
+                                Text(
+                                  '${(item.estSecs / 60).ceil()}m',
+                                  style: GraterTokens.captionMono.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ],
             ),

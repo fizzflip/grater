@@ -120,11 +120,6 @@ abstract final class PhosphorIconsRegular {
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
-  static const IconData notePencil = IconData(
-    0xe34c,
-    fontFamily: 'PhosphorRegular',
-    matchTextDirection: true,
-  );
   static const IconData shieldCheck = IconData(
     0xe40c,
     fontFamily: 'PhosphorRegular',

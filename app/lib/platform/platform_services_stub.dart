@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'platform_services.dart';
@@ -10,7 +9,6 @@ class _StubContentAssetExtractor implements ContentAssetExtractor {
   Future<void> ensureContentDbExtracted({
     required String contentDbPath,
     required SharedPreferences prefs,
-    AssetBundle? bundle,
   }) async {
     throw UnsupportedError(
       'Local SQLite extraction requires a dart:io platform.',

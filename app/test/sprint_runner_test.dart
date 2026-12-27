@@ -4,13 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/features/sprint/answer_review_screen.dart';
+import 'package:grater/features/sprint/saved_attempts_review_route.dart';
+import 'package:grater/features/sprint/sprint_models.dart';
 import 'package:grater/features/sprint/sprint_runner_screen.dart';
 import 'package:grater/main.dart';
+import 'package:grater/render/ast_model.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
 import 'package:grater/widgets/grater_widgets.dart';
 
 import 'fake_bridge.dart';
+import 'test_helpers.dart';
 
 rust_api.QuestionDetailDto _q(String id, String qType, {int? marks = 2}) =>
     rust_api.QuestionDetailDto(
@@ -638,7 +643,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.tags, [('att-1', 'SILLY_CALC')]);
 
-      await tester.tap(find.byTooltip('Back to question'));
+      await tester.tap(find.byTooltip('Back to Progress'));
       await tester.pumpAndSettle();
       expect(container.read(tabIndexProvider), 3);
       expect(tester.takeException(), isNull);
@@ -685,6 +690,165 @@ void main() {
 
       expect(find.text('Prompt for Q55'), findsOneWidget);
       expect(find.text('55 / 55'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Jump sheet tapping active index preserves unsaved selection', (
+    tester,
+  ) async {
+    final bridge = FakeGraterBridge(
+      questions: {
+        'Q1': makeQuestion(id: 'Q1'),
+        'Q2': makeQuestion(id: 'Q2'),
+      },
+    );
+    await pumpGrater(
+      tester,
+      const SprintRunnerScreen(questionIds: ['Q1', 'Q2']),
+      bridge: bridge,
+    );
+    await tester.tap(find.text('C'));
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, 'Sure'), findsOneWidget);
+
+    await tester.tap(find.text('1 / 2'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1'));
+    await tester.pumpAndSettle();
+
+    // Tapping active index 1 must keep the selected option and confidence bar.
+    expect(find.widgetWithText(FilledButton, 'Sure'), findsOneWidget);
+    expect(find.text('Skip'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AnswerReviewScreen defaults backTooltip to Back to question', (
+    tester,
+  ) async {
+    const verdict = rust_api.AttemptVerdictDto(
+      attemptId: 'a1',
+      isCorrect: true,
+      isSkipped: false,
+      scoreDelta: 2.0,
+      fsrsRating: 3,
+      falseMastery: false,
+      nextIntervalDays: 3.0,
+      nextDueMs: 0,
+      correctAnswerDisplay: 'Option A',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnswerReviewScreen(
+          question: makeQuestion(id: 'Q1'),
+          verdict: verdict,
+          confidence: 'SURE',
+          elapsedMs: 10000,
+          index: 0,
+          total: 1,
+          topicTitle: 'Cache',
+          assetLoader: (_) async => kTestPngBytes,
+          assetCache: AstAssetCache(),
+          onTag: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Back to question'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'SavedAttemptsReviewRoute keeps header and Prev/Next chrome in loading/error states',
+    (tester) async {
+      final q1Gate = Completer<rust_api.QuestionDetailDto>();
+      final bridge = FakeGraterBridge()
+        ..onGetDetail = (id) => id == 'Q1'
+            ? q1Gate.future
+            : Future.error(StateError('load failed'));
+
+      const v1 = rust_api.AttemptVerdictDto(
+        attemptId: 'a1',
+        isCorrect: true,
+        isSkipped: false,
+        scoreDelta: 2.0,
+        fsrsRating: 3,
+        falseMastery: false,
+        nextIntervalDays: 3.0,
+        nextDueMs: 0,
+        correctAnswerDisplay: 'Option A',
+      );
+      const v2 = rust_api.AttemptVerdictDto(
+        attemptId: 'a2',
+        isCorrect: false,
+        isSkipped: false,
+        scoreDelta: -0.67,
+        fsrsRating: 1,
+        falseMastery: false,
+        nextIntervalDays: 1.0,
+        nextDueMs: 0,
+        correctAnswerDisplay: 'Option B',
+      );
+      final attempts = [
+        SavedAttempt(
+          mcqSelected: 0,
+          msqMask: 0,
+          natText: '',
+          itemId: 'Q1',
+          confidence: 'SURE',
+          qType: 'MCQ',
+          marks: 2,
+          topicTitle: 'Cache',
+          elapsed: const Duration(seconds: 12),
+          verdict: v1,
+          taggedError: null,
+          showSolution: false,
+        ),
+        SavedAttempt(
+          mcqSelected: 0,
+          msqMask: 0,
+          natText: '',
+          itemId: 'Q2',
+          confidence: 'SURE',
+          qType: 'MCQ',
+          marks: 2,
+          topicTitle: 'OS',
+          elapsed: const Duration(seconds: 18),
+          verdict: v2,
+          taggedError: null,
+          showSolution: false,
+        ),
+      ];
+
+      await pumpGrater(
+        tester,
+        SavedAttemptsReviewRoute(
+          attempts: attempts,
+          initialIndex: 0,
+          questionIds: const ['Q1', 'Q2'],
+          backTooltip: 'Back to Today',
+          onTag: (_, _, _) async {},
+        ),
+        bridge: bridge,
+        settle: false,
+      );
+      await tester.pump();
+
+      // Loading state keeps header, origin tooltip, and Next question footer.
+      expect(find.byTooltip('Back to Today'), findsOneWidget);
+      expect(find.text('Question 1 of 2 · MCQ'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Next question'), findsOneWidget);
+
+      // Stepping to Q2 error state keeps header and Previous footer + Retry.
+      await tester.tap(find.text('Next question'));
+      await tester.pumpAndSettle();
+      expect(find.text('Question 2 of 2 · MCQ'), findsOneWidget);
+      expect(find.textContaining('load failed'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Previous'), findsOneWidget);
+
+      q1Gate.complete(makeQuestion(id: 'Q1'));
       expect(tester.takeException(), isNull);
     },
   );

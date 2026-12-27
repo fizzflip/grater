@@ -215,6 +215,99 @@ class TestCheckApk(unittest.TestCase):
                 errs,
             )
 
+    def test_build_tool_version_sort_and_android_sdk_root_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp)
+            for ver in ("9.0.0", "36.0.0", "35.0.1"):
+                d = sdk / "build-tools" / ver
+                d.mkdir(parents=True)
+                (d / "aapt2").write_text("", encoding="utf-8")
+            with mock.patch.dict(
+                check_apk.os.environ,
+                {"ANDROID_HOME": "", "ANDROID_SDK_ROOT": str(sdk)},
+                clear=False,
+            ):
+                found = check_apk._find_latest_build_tool("aapt2")
+            self.assertEqual(found, sdk / "build-tools" / "36.0.0" / "aapt2")
+
+    def test_corrupt_pack_manifest_reports_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app.apk"
+            _build_fixture_apk(apk)
+            bad = Path(tmp) / "bad.apk"
+            with zipfile.ZipFile(apk, "r") as zin, zipfile.ZipFile(bad, "w") as zout:
+                for item in zin.infolist():
+                    data = (
+                        b"{corrupt"
+                        if item.filename
+                        == "assets/flutter_assets/assets/pack_manifest.json"
+                        else zin.read(item.filename)
+                    )
+                    zout.writestr(item, data)
+            errs = check_apk.verify_apk(bad, skip_sdk_tools=True)
+            self.assertTrue(any("Corrupt" in e for e in errs), errs)
+
+    def test_non_arm64_abi_skips_arm64_disassembly_and_no_disk_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr(
+                    "lib/x86_64/libgate_ffi.so",
+                    _make_elf64_so(),
+                    compress_type=zipfile.ZIP_STORED,
+                )
+                z.writestr(
+                    "assets/flutter_assets/assets/content.db",
+                    b"sqlite-fixture-content",
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+                z.writestr(
+                    "assets/flutter_assets/assets/assets.bin",
+                    b"RIFF\x04\x00\x00\x00WEBP",
+                    compress_type=zipfile.ZIP_STORED,
+                )
+                z.writestr(
+                    "assets/flutter_assets/assets/pack_manifest.json",
+                    json.dumps(
+                        {
+                            "db_bytes": 22,
+                            "db_sha256": hashlib.sha256(
+                                b"sqlite-fixture-content"
+                            ).hexdigest(),
+                            "assets_bin_bytes": 12,
+                            "assets_bin_sha256": hashlib.sha256(
+                                b"RIFF\x04\x00\x00\x00WEBP"
+                            ).hexdigest(),
+                        }
+                    ),
+                )
+                z.writestr("classes.dex", b"|".join(check_apk.EXPECTED_DEX_STRINGS))
+                for sound in ("tap.wav", "success.wav"):
+                    z.writestr(f"assets/flutter_assets/assets/sounds/{sound}", b"RIFF")
+            frb = Path(tmp) / "frb_generated.dart"
+            frb.write_text("int get rustContentHash => 1234;\n", encoding="utf-8")
+            with mock.patch.object(check_apk, "_check_output", return_value=""):
+                errs = check_apk.verify_apk(
+                    apk,
+                    allowed_abis={"x86_64"},
+                    frb_dart=frb,
+                    skip_sdk_tools=True,
+                )
+            self.assertEqual(errs, [])
+
+            # When libgate_ffi.so is absent from APK, verify_apk must NOT inspect any disk file.
+            empty_apk = Path(tmp) / "empty.apk"
+            with zipfile.ZipFile(empty_apk, "w") as z:
+                z.writestr("classes.dex", b"|".join(check_apk.EXPECTED_DEX_STRINGS))
+            with mock.patch.object(
+                check_apk, "_check_elf_needed_and_frb_hash"
+            ) as elf_mock:
+                errs = check_apk.verify_apk(empty_apk, skip_sdk_tools=True)
+                elf_mock.assert_not_called()
+            self.assertTrue(
+                any("lib/arm64-v8a/libgate_ffi.so" in e for e in errs), errs
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

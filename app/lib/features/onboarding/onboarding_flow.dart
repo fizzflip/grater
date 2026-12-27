@@ -2,12 +2,16 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../theme/app_icons.dart';
 
 import '../../core/app_constants.dart';
+import '../../core/formatters.dart';
 import '../../state/providers.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
+import '../../widgets/exam_date_picker.dart';
 import '../../widgets/grater_widgets.dart';
+
+const int _defaultTargetRetentionPct = 90;
 
 /// 3-step first-run flow matching the Stitch HTML specs:
 /// Welcome → Schedule (exam date + daily budget) → Focus Topics → Today.
@@ -82,20 +86,20 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
     return exam.difference(today).inDays;
   }
 
-  int _previewRetentionPct(int days) {
-    if (days > 60) return 88;
-    if (days >= 22) return 90;
-    if (days >= 7) return 94;
-    return 96;
+  void _toggleSubject(String id) {
+    setState(() {
+      if (_subjects.contains(id)) {
+        _subjects.remove(id);
+      } else {
+        _subjects.add(id);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
     final budget = ref.watch(budgetMinsProvider);
-    final days = _daysRemaining();
-
     final primaryLabel = switch (_step) {
       0 => 'Set exam date',
       1 => 'Pick focus areas',
@@ -131,297 +135,26 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
           Expanded(
             child: ResponsiveColumn(
               maxWidth: 640,
-              padding: const EdgeInsets.symmetric(
-                horizontal: GraterTokens.pageMargin,
-                vertical: GraterTokens.xl,
-              ),
               child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_step == 0) ...[
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: cs.secondaryContainer,
-                          borderRadius: BorderRadius.circular(
-                            GraterTokens.radiusMd,
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        child: PhosphorIcon(
-                          PhosphorIconsFill.stack,
-                          size: 24,
-                          color: cs.onSecondaryContainer,
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.lg),
-                      Text(
-                        'Revise GATE CS by marks per hour',
-                        style: tt.headlineLarge,
-                      ),
-                      const SizedBox(height: GraterTokens.sm),
-                      Text(
-                        'grater schedules past GATE CS questions right before memory fades, '
-                        'and trains you to skip traps before they cost negative marks.',
-                        style: tt.bodyMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.xl),
-                      for (var i = 0; i < _welcomeFeatures.length; i++) ...[
-                        if (i > 0) const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: GraterTokens.md,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: cs.surfaceContainerHigh,
-                                  shape: BoxShape.circle,
-                                ),
-                                alignment: Alignment.center,
-                                child: PhosphorIcon(
-                                  _welcomeFeatures[i].$1,
-                                  size: 18,
-                                  color: cs.primary,
-                                ),
-                              ),
-                              const SizedBox(width: GraterTokens.md),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _welcomeFeatures[i].$2,
-                                      style: tt.titleSmall,
-                                    ),
-                                    const SizedBox(height: GraterTokens.xs),
-                                    Text(
-                                      _welcomeFeatures[i].$3,
-                                      style: tt.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ] else if (_step == 1) ...[
-                      Text('When is your exam?', style: tt.headlineLarge),
-                      const SizedBox(height: GraterTokens.sm),
-                      Text(
-                        'FSRS scales your target retention automatically as GATE CS approaches.',
-                        style: tt.bodyMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.xl),
-                      Text('Target exam date', style: tt.titleSmall),
-                      const SizedBox(height: GraterTokens.sm),
-                      Material(
-                        color: cs.surfaceContainerLowest,
-                        borderRadius: BorderRadius.circular(
-                          GraterTokens.radiusMd,
-                        ),
-                        child: InkWell(
-                          onTap: _pickExamDate,
-                          borderRadius: BorderRadius.circular(
-                            GraterTokens.radiusMd,
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GraterTokens.lg,
-                              vertical: GraterTokens.md,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(
-                                GraterTokens.radiusMd,
-                              ),
-                              border: Border.all(color: cs.outlineVariant),
-                            ),
-                            child: Row(
-                              children: [
-                                PhosphorIcon(
-                                  PhosphorIconsRegular.calendarBlank,
-                                  size: 20,
-                                  color: cs.primary,
-                                ),
-                                const SizedBox(width: GraterTokens.md),
-                                Expanded(
-                                  child: Text(
-                                    _examDate ?? 'Choose exam date',
-                                    style:
-                                        (_examDate != null
-                                                ? GraterTokens.mono(size: 15)
-                                                : tt.bodyMedium)
-                                            ?.copyWith(
-                                              color: _examDate != null
-                                                  ? cs.onSurface
-                                                  : cs.onSurfaceVariant,
-                                            ),
-                                  ),
-                                ),
-                                PhosphorIcon(
-                                  PhosphorIconsRegular.caretRight,
-                                  size: 16,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (days != null) ...[
-                        const SizedBox(height: GraterTokens.sm),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: GraterTokens.md,
-                            vertical: GraterTokens.sm,
-                          ),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(
-                              GraterTokens.radiusMd,
-                            ),
-                            border: Border.all(color: cs.outlineVariant),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  days >= 0
-                                      ? '$days days remaining'
-                                      : 'Exam date passed',
-                                  style: tt.bodySmall?.copyWith(
-                                    color: cs.onSurface,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: GraterTokens.sm),
-                              StatusBadge(
-                                label: '${_previewRetentionPct(days)}% FSRS',
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: GraterTokens.xl),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: GraterTokens.sm,
-                          runSpacing: GraterTokens.xs,
-                          children: [
-                            Text('Daily time budget', style: tt.titleSmall),
-                            Text(
-                              '~${(budget / 5).round()} questions/day',
-                              style: GraterTokens.captionMono.copyWith(
-                                color: cs.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.md),
-                      GraterSegmentedControl<int>(
-                        semanticLabel: 'Daily time budget',
-                        segments: [
-                          for (final m in kBudgetOptions) (m, '${m}m'),
-                        ],
-                        selected: budget,
-                        onChanged: (m) =>
-                            ref.read(budgetMinsProvider.notifier).set(m),
-                      ),
-                      const SizedBox(height: GraterTokens.sm),
-                      Text(
-                        'You can adjust your daily target anytime from Settings.',
-                        style: tt.bodySmall,
-                      ),
-                    ] else ...[
-                      Text(
-                        'Which subjects feel shaky?',
-                        style: tt.headlineLarge,
-                      ),
-                      const SizedBox(height: GraterTokens.sm),
-                      Text(
-                        "We'll weight your first sprint toward these. Optional—FSRS adapts "
-                        'from your answers either way.',
-                        style: tt.bodyMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.lg),
-                      SizedBox(
-                        width: double.infinity,
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: GraterTokens.sm,
-                          runSpacing: GraterTokens.xs,
-                          children: [
-                            Text(
-                              'GATE CS subjects',
-                              style: tt.labelMedium?.copyWith(
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            Text(
-                              '${_subjects.length} selected',
-                              style: GraterTokens.captionMono.copyWith(
-                                color: cs.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.sm),
-                      LayoutBuilder(
-                        builder: (ctx, box) {
-                          final columns = box.maxWidth >= 560 ? 2 : 1;
-                          final gap = GraterTokens.sm;
-                          final cell =
-                              (box.maxWidth - gap * (columns - 1)) / columns;
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: [
-                              for (final sub in kSubjectOptions)
-                                SizedBox(
-                                  width: cell,
-                                  child: SubjectOptionCard(
-                                    selected: _subjects.contains(sub.$1),
-                                    title: sub.$2,
-                                    subtitle: sub.$3,
-                                    onTap: () => setState(() {
-                                      if (_subjects.contains(sub.$1)) {
-                                        _subjects.remove(sub.$1);
-                                      } else {
-                                        _subjects.add(sub.$1);
-                                      }
-                                    }),
-                                  ),
-                                ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ],
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GraterTokens.pageMargin,
+                  vertical: GraterTokens.xl,
                 ),
+                child: switch (_step) {
+                  0 => const _WelcomeStep(),
+                  1 => _ScheduleStep(
+                    examDate: _examDate,
+                    daysRemaining: _daysRemaining(),
+                    budget: budget,
+                    onPickExamDate: _pickExamDate,
+                    onBudgetChanged: (m) =>
+                        ref.read(budgetMinsProvider.notifier).set(m),
+                  ),
+                  _ => _FocusTopicsStep(
+                    selected: _subjects,
+                    onToggle: _toggleSubject,
+                  ),
+                },
               ),
             ),
           ),
@@ -452,6 +185,292 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _WelcomeStep extends StatelessWidget {
+  const _WelcomeStep();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: cs.secondaryContainer,
+            borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+          ),
+          alignment: Alignment.center,
+          child: PhosphorIcon(
+            PhosphorIconsFill.stack,
+            size: 24,
+            color: cs.onSecondaryContainer,
+          ),
+        ),
+        const SizedBox(height: GraterTokens.lg),
+        Text('Revise GATE CS by marks per hour', style: tt.headlineLarge),
+        const SizedBox(height: GraterTokens.sm),
+        Text(
+          'grater schedules past GATE CS questions right before memory fades, '
+          'and trains you to skip traps before they cost negative marks.',
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: GraterTokens.xl),
+        for (var i = 0; i < _welcomeFeatures.length; i++) ...[
+          if (i > 0) const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: GraterTokens.md),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHigh,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: PhosphorIcon(
+                    _welcomeFeatures[i].$1,
+                    size: 18,
+                    color: cs.primary,
+                  ),
+                ),
+                const SizedBox(width: GraterTokens.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_welcomeFeatures[i].$2, style: tt.titleSmall),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(_welcomeFeatures[i].$3, style: tt.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ScheduleStep extends StatelessWidget {
+  final String? examDate;
+  final int? daysRemaining;
+  final int budget;
+  final VoidCallback onPickExamDate;
+  final ValueChanged<int> onBudgetChanged;
+
+  const _ScheduleStep({
+    required this.examDate,
+    required this.daysRemaining,
+    required this.budget,
+    required this.onPickExamDate,
+    required this.onBudgetChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final days = daysRemaining;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('When is your exam?', style: tt.headlineLarge),
+        const SizedBox(height: GraterTokens.sm),
+        Text(
+          'FSRS targets $_defaultTargetRetentionPct% retention automatically up to GATE CS exam day.',
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: GraterTokens.xl),
+        Text('Target exam date', style: tt.titleSmall),
+        const SizedBox(height: GraterTokens.sm),
+        Material(
+          color: cs.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+          child: InkWell(
+            onTap: onPickExamDate,
+            borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: GraterTokens.lg,
+                vertical: GraterTokens.md,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                border: Border.all(color: cs.outlineVariant),
+              ),
+              child: Row(
+                children: [
+                  PhosphorIcon(
+                    PhosphorIconsRegular.calendarBlank,
+                    size: 20,
+                    color: cs.primary,
+                  ),
+                  const SizedBox(width: GraterTokens.md),
+                  Expanded(
+                    child: Text(
+                      examDate ?? 'Choose exam date',
+                      style:
+                          (examDate != null
+                                  ? GraterTokens.mono(size: 15)
+                                  : tt.bodyMedium)
+                              ?.copyWith(
+                                color: examDate != null
+                                    ? cs.onSurface
+                                    : cs.onSurfaceVariant,
+                              ),
+                    ),
+                  ),
+                  PhosphorIcon(
+                    PhosphorIconsRegular.caretRight,
+                    size: 16,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (days != null) ...[
+          const SizedBox(height: GraterTokens.sm),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: GraterTokens.md,
+              vertical: GraterTokens.sm,
+            ),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+              border: Border.all(color: cs.outlineVariant),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    days >= 0 ? '$days days remaining' : 'Exam date passed',
+                    style: tt.bodySmall?.copyWith(
+                      color: cs.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: GraterTokens.sm),
+                const StatusBadge(label: '$_defaultTargetRetentionPct% FSRS'),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: GraterTokens.xl),
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: GraterTokens.sm,
+            runSpacing: GraterTokens.xs,
+            children: [
+              Text('Daily time budget', style: tt.titleSmall),
+              Text(
+                '~${estimatedQuestionsPerDay(budget)} questions/day',
+                style: GraterTokens.captionMono.copyWith(color: cs.primary),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: GraterTokens.md),
+        GraterSegmentedControl<int>(
+          semanticLabel: 'Daily time budget',
+          segments: [for (final m in kBudgetOptions) (m, '${m}m')],
+          selected: budget,
+          onChanged: onBudgetChanged,
+        ),
+        const SizedBox(height: GraterTokens.sm),
+        Text(
+          'You can adjust your daily target anytime from Settings.',
+          style: tt.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+class _FocusTopicsStep extends StatelessWidget {
+  final Set<String> selected;
+  final ValueChanged<String> onToggle;
+
+  const _FocusTopicsStep({required this.selected, required this.onToggle});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Which subjects feel shaky?', style: tt.headlineLarge),
+        const SizedBox(height: GraterTokens.sm),
+        Text(
+          "We'll weight your first sprint toward these. Optional—FSRS adapts "
+          'from your answers either way.',
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: GraterTokens.lg),
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: GraterTokens.sm,
+            runSpacing: GraterTokens.xs,
+            children: [
+              Text(
+                'GATE CS subjects',
+                style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              Text(
+                '${selected.length} selected',
+                style: GraterTokens.captionMono.copyWith(color: cs.primary),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: GraterTokens.sm),
+        LayoutBuilder(
+          builder: (_, box) {
+            final columns = box.maxWidth >= 560 ? 2 : 1;
+            const gap = GraterTokens.sm;
+            final cell = (box.maxWidth - gap * (columns - 1)) / columns;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final sub in kSubjectOptions)
+                  SizedBox(
+                    width: cell,
+                    child: SubjectOptionCard(
+                      selected: selected.contains(sub.$1),
+                      title: sub.$2,
+                      subtitle: sub.$3,
+                      onTap: () => onToggle(sub.$1),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 }

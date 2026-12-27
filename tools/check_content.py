@@ -4,20 +4,27 @@
 Checks schema version, SQLite integrity/foreign keys/vacuum state, stray temp
 files, pack_manifest.json parity + checksum, per-row parity against
 content_repo/manifest.json, AST quality (no empty lists/ASTs), WebP/zstd asset
-integrity, and FTS5 coverage across active domains. Uses stdlib sqlite3 only.
+integrity (per-blob SHA-256 for raw profiles; whole-pack SHA-256, RIFF/WEBP
+magic, and keep_color_questions.txt SHA-256 allowlist for transformed profiles),
+and FTS5 coverage across active domains. Uses stdlib sqlite3 only.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
+
+from _common import sha256_file_with_size
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_SCHEMA_VER = 2
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+_CHUNK_SIZE = 1 << 20
 FTS_DOMAIN_PROBES = (
     "probability",
     "eigenvalue",
@@ -37,6 +44,48 @@ def fail(msg: str) -> None:
     print(f"FAIL: {msg}")
 
 
+def _hash_span(af, offset: int, length: int) -> str:
+    af.seek(offset)
+    h = hashlib.sha256()
+    remaining = length
+    while remaining > 0:
+        chunk = af.read(min(_CHUNK_SIZE, remaining))
+        if not chunk:
+            break
+        h.update(chunk)
+        remaining -= len(chunk)
+    return h.hexdigest()
+
+
+def _expected_topic_count(repo: Path, counts: dict[str, object]) -> int | None:
+    syllabus_yaml = repo / "syllabus.yaml"
+    if syllabus_yaml.is_file():
+        text = syllabus_yaml.read_text(encoding="utf-8")
+        return len(re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.MULTILINE))
+    raw = counts.get("topics")
+    return raw if isinstance(raw, int) else None
+
+
+def _load_keep_color_asset_ids(
+    keep_color_path: Path,
+    manifest_by_id: dict[str, dict],
+    errors: list[str],
+) -> set[str]:
+    keep_ids: set[str] = set()
+    for line in keep_color_path.read_text(encoding="utf-8").splitlines():
+        qid = line.split("#", 1)[0].strip()
+        if not qid:
+            continue
+        mq = manifest_by_id.get(qid)
+        if mq is None:
+            errors.append(
+                f"keep_color_questions.txt references unknown question: {qid}"
+            )
+            continue
+        keep_ids.update(mq["crops"])
+    return keep_ids
+
+
 def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     if not db_path.is_file():
         fail(
@@ -50,11 +99,54 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     pack_manifest_path = db_path.parent / "pack_manifest.json"
     errors: list[str] = []
 
+    pm: dict[str, object] | None = None
+    asset_profile: str | None = None
+    if pack_manifest_path.is_file():
+        try:
+            parsed_pm = json.loads(pack_manifest_path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(f"corrupt pack_manifest.json: {exc}")
+        else:
+            if not isinstance(parsed_pm, dict):
+                errors.append("corrupt pack_manifest.json: expected JSON object")
+            else:
+                pm = parsed_pm
+                raw_profile = pm.get("asset_profile")
+                if raw_profile is None or raw_profile == "":
+                    asset_profile = "raw"
+                elif isinstance(raw_profile, str):
+                    asset_profile = raw_profile
+                else:
+                    errors.append(
+                        f"pack_manifest.json asset_profile must be a string, got {type(raw_profile).__name__}"
+                    )
+    else:
+        errors.append("pack_manifest.json missing")
+
+    is_raw_profile = asset_profile == "raw"
+    is_transformed_profile = isinstance(
+        asset_profile, str
+    ) and asset_profile.startswith(("hybrid_gray_", "gray_"))
+    if asset_profile is not None and not is_raw_profile and not is_transformed_profile:
+        errors.append(f"unrecognized asset_profile: {asset_profile!r}")
+
+    keep_color_path = repo / "keep_color_questions.txt"
+    keep_color_asset_ids: set[str] = set()
+    if (
+        isinstance(asset_profile, str)
+        and asset_profile.startswith("hybrid_")
+        and keep_color_path.is_file()
+    ):
+        keep_color_asset_ids = _load_keep_color_asset_ids(
+            keep_color_path, manifest_by_id, errors
+        )
+
     stray_tmps = sorted(p.name for p in db_path.parent.glob("*.tmp"))
     if stray_tmps:
         errors.append(f"stray temp files beside content.db: {stray_tmps}")
 
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    db_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(db_uri, uri=True)
     try:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
@@ -94,9 +186,12 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         }
         got = {k: conn.execute(sql).fetchone()[0] for k, sql in queries.items()}
 
-        expected_topics = counts.get("topics", 56)
-        want = {
-            "topics": expected_topics,
+        expected_topics = _expected_topic_count(repo, counts)
+        if expected_topics is None:
+            errors.append(
+                "cannot determine expected topic count: missing syllabus.yaml and manifest counts.topics"
+            )
+        want: dict[str, int] = {
             "questions": counts["questions"],
             "gradeable": counts["gradeable"],
             "deprecated_2027": counts["deprecated_2027"],
@@ -105,6 +200,8 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             "positive_neg_marks": 0,
             "gradeable_invariants_bad": 0,
         }
+        if expected_topics is not None:
+            want["topics"] = expected_topics
         for k, expected in want.items():
             if got[k] != expected:
                 errors.append(f"{k}: got {got[k]}, expected {expected}")
@@ -121,37 +218,35 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
 
         # Asset offset table + companion assets.bin WebP / zstd header integrity
         assets_bin_path = db_path.parent / "assets.bin"
-        if not assets_bin_path.is_file():
+        has_assets_bin = assets_bin_path.is_file()
+        if not has_assets_bin:
             errors.append(f"assets.bin not found beside content.db: {assets_bin_path}")
             assets_bin_bytes = 0
             assets_bin_sha = ""
         else:
-            assets_bin_bytes = assets_bin_path.stat().st_size
-            ah = hashlib.sha256()
-            with assets_bin_path.open("rb") as af:
-                for chunk in iter(lambda: af.read(1 << 20), b""):
-                    ah.update(chunk)
-            assets_bin_sha = ah.hexdigest()
+            assets_bin_bytes, assets_bin_sha = sha256_file_with_size(assets_bin_path)
 
         asset_ids: set[str] = set()
         asset_spans: list[tuple[int, int, str]] = []
         with (
             assets_bin_path.open("rb")
-            if assets_bin_path.is_file()
-            else open("/dev/null", "rb") as af
-        ):
+            if has_assets_bin
+            else contextlib.nullcontext(None)
+        ) as af:
             for asset_id, mime, encoding, byte_offset, byte_len in conn.execute(
                 "SELECT asset_id, mime_type, encoding, byte_offset, byte_len FROM assets ORDER BY byte_offset ASC"
             ):
                 asset_ids.add(asset_id)
                 if (
-                    byte_offset < 0
+                    af is None
+                    or byte_offset < 0
                     or byte_len <= 0
                     or byte_offset + byte_len > assets_bin_bytes
                 ):
-                    errors.append(
-                        f"asset {asset_id}: span ({byte_offset}, {byte_len}) out of bounds for assets.bin ({assets_bin_bytes})"
-                    )
+                    if has_assets_bin:
+                        errors.append(
+                            f"asset {asset_id}: span ({byte_offset}, {byte_len}) out of bounds for assets.bin ({assets_bin_bytes})"
+                        )
                     continue
                 asset_spans.append((byte_offset, byte_offset + byte_len, asset_id))
                 af.seek(byte_offset)
@@ -163,6 +258,17 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                         errors.append(
                             f"asset {asset_id}: invalid WebP header in assets.bin"
                         )
+                    elif is_raw_profile or asset_id in keep_color_asset_ids:
+                        actual_sha = _hash_span(af, byte_offset, byte_len)
+                        if actual_sha != asset_id:
+                            label = (
+                                "allowlisted color asset"
+                                if asset_id in keep_color_asset_ids
+                                else "raw asset"
+                            )
+                            errors.append(
+                                f"{label} {asset_id}: SHA-256 mismatch (got {actual_sha})"
+                            )
                 elif encoding == "zstd":
                     if len(head) < 4 or head[:4] != ZSTD_MAGIC:
                         errors.append(
@@ -178,10 +284,16 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                     f"asset {aid}: gap/overlap in assets.bin (start={start}, prev_end={prev_end})"
                 )
             prev_end = end
-        if assets_bin_path.is_file() and prev_end != assets_bin_bytes:
+        if has_assets_bin and prev_end != assets_bin_bytes:
             errors.append(
                 f"assets.bin trailing bytes: spans cover {prev_end}, file is {assets_bin_bytes}"
             )
+        if has_assets_bin and keep_color_asset_ids:
+            missing_keep = sorted(keep_color_asset_ids - asset_ids)
+            if missing_keep:
+                errors.append(
+                    f"keep_color_questions.txt assets missing from DB: {missing_keep[:5]}"
+                )
 
         # AST, answer JSON, crop order, and per-row manifest parity across all questions
         crop_refs = 0
@@ -250,11 +362,9 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                 errors.append(f"{qid}: crop order mismatch vs manifest.json")
 
             for block in s_blocks:
-                if block.get("t") == "bullet_list" and any(
-                    len(item) == 0 for item in block.get("items", [])
-                ):
+                if block.get("t") == "bullet_list":
                     empty_list_items += sum(
-                        1 for item in block.get("items", []) if len(item) == 0
+                        1 for item in block.get("items", []) if not item
                     )
 
             if gradeable:
@@ -296,26 +406,21 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     finally:
         conn.close()
 
-    if pack_manifest_path.is_file():
-        pm = json.loads(pack_manifest_path.read_text(encoding="utf-8"))
-        db_bytes = db_path.stat().st_size
-        hasher = hashlib.sha256()
-        with db_path.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                hasher.update(chunk)
-        db_sha = hasher.hexdigest()
+    db_bytes, db_sha = sha256_file_with_size(db_path)
+    if pm is not None:
         if pm.get("db_sha256") != db_sha:
             errors.append("pack_manifest.json db_sha256 mismatch")
         if pm.get("db_bytes") != db_bytes:
             errors.append(
                 f"pack_manifest.json db_bytes={pm.get('db_bytes')} != {db_bytes}"
             )
-        if pm.get("assets_bin_sha256") != assets_bin_sha:
-            errors.append("pack_manifest.json assets_bin_sha256 mismatch")
-        if pm.get("assets_bin_bytes") != assets_bin_bytes:
-            errors.append(
-                f"pack_manifest.json assets_bin_bytes={pm.get('assets_bin_bytes')} != {assets_bin_bytes}"
-            )
+        if has_assets_bin:
+            if pm.get("assets_bin_sha256") != assets_bin_sha:
+                errors.append("pack_manifest.json assets_bin_sha256 mismatch")
+            if pm.get("assets_bin_bytes") != assets_bin_bytes:
+                errors.append(
+                    f"pack_manifest.json assets_bin_bytes={pm.get('assets_bin_bytes')} != {assets_bin_bytes}"
+                )
         if pm.get("schema_ver") != EXPECTED_SCHEMA_VER:
             errors.append("pack_manifest.json schema_ver mismatch")
         for pm_key, db_key in (
@@ -331,8 +436,6 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                 errors.append(
                     f"pack_manifest.json {pm_key}={pm.get(pm_key)} != db {got[db_key]}"
                 )
-    else:
-        errors.append("pack_manifest.json missing")
 
     for k, v in got.items():
         print(f"{k}: {v}")
@@ -344,8 +447,8 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             fail(e)
         return 1
     print(
-        f"OK: content.db ({db_path.stat().st_size / 1e6:.2f} MB) + assets.bin "
-        f"({(db_path.parent / 'assets.bin').stat().st_size / 1e6:.2f} MB) verified"
+        f"OK: content.db ({db_bytes / 1e6:.2f} MB) + assets.bin "
+        f"({assets_bin_bytes / 1e6:.2f} MB) verified"
     )
     return 0
 

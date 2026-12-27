@@ -10,18 +10,14 @@ abstract final class GraterTokens {
   static const lg = 16.0;
   static const xl = 24.0;
 
-  static const radiusSm = 4.0;
   static const radius = 8.0;
   static const radiusMd = 12.0;
   static const radiusLg = 16.0;
-  static const radiusXl = 24.0;
 
   static const stateChange = Duration(milliseconds: 250);
-  static const surfaceEnter = Duration(milliseconds: 500);
   static const motionCurve = Cubic(0.22, 1, 0.36, 1);
 
   static const cropPaper = Color(0xFFFFFFFF);
-  static const cropInk = Color(0xFF1A1B22);
   static const fastWrong = Color(0xFFE65100);
   static const sprintMaxWidth = 760.0;
   static const wideBreakpoint = 900.0;

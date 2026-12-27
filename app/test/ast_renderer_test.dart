@@ -2,9 +2,13 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/render/ast_renderer.dart';
+import 'package:grater/render/ast_model.dart';
+import 'package:grater/render/ast_view.dart';
 
 import 'fake_bridge.dart';
+
+Future<Uint8List> _unusedLoader(String id) async =>
+    throw StateError('unexpected asset load: $id');
 
 void main() {
   setUp(clearAstAssetCache);
@@ -28,7 +32,9 @@ void main() {
 ''';
       await tester.pumpWidget(
         const MaterialApp(
-          home: Scaffold(body: AstView(astJson: ast)),
+          home: Scaffold(
+            body: AstView(astJson: ast, assetLoader: _unusedLoader),
+          ),
         ),
       );
       expect(
@@ -63,7 +69,9 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
-          body: SingleChildScrollView(child: AstView(astJson: ast)),
+          body: SingleChildScrollView(
+            child: AstView(astJson: ast, assetLoader: _unusedLoader),
+          ),
         ),
       ),
     );
@@ -154,7 +162,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           key: ValueKey(raw),
-          home: Scaffold(body: AstView(astJson: raw)),
+          home: Scaffold(
+            body: AstView(astJson: raw, assetLoader: _unusedLoader),
+          ),
         ),
       );
       expect(tester.takeException(), isNull, reason: 'input: $raw');

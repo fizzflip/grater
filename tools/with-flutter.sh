@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Project-local Flutter + Android toolchain (D16): fvm 3.50.3, writable .android-sdk,
-# rust-overlay (for aarch64-linux-android std), cargo-ndk, jdk17, Linux desktop libs.
-# Replaces the old `nix-shell -p flutter` wrapper: Flutter is pinned in .fvmrc and
-# cached in .fvm-cache/, never evaluated through nixpkgs' Flutter wrapper.
+# Project-local Flutter + Android toolchain (D16): fvm (pinned in .fvmrc), writable
+# .android-sdk, rust-overlay (for aarch64-linux-android std), cargo-ndk, jdk17,
+# and Linux desktop libs. Replaces the old `nix-shell -p flutter` wrapper.
 #
 # Usage:
 #   tools/with-flutter.sh bootstrap          # one-time SDK + Flutter setup
@@ -12,12 +11,15 @@
 # Everything is installed inside this repo folder (D1) and no grater Rust crate
 # is ever built in nix-store (D16).
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/_env.sh
+source "$SCRIPT_DIR/_env.sh"
+ROOT="$GRATER_ROOT"
 CALLER_PWD="$PWD"
 
-# Pinned nixpkgs (matching devenv.lock) + rust-overlay revision for reproducible builds.
-NIXPKGS_URL="https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz"
-RUST_OVERLAY_URL="https://github.com/oxalica/rust-overlay/archive/cbb147b0c1ba528cf4cf888be59d4b236ed0c59f.tar.gz"
+FLUTTER_VERSION="$(grater_read_flutter_version "$ROOT/.fvmrc")"
+# Pinned rust-overlay revision matching devenv.lock/nixpkgs for reproducible builds.
+RUST_OVERLAY_URL="${RUST_OVERLAY_URL:-https://github.com/oxalica/rust-overlay/archive/cbb147b0c1ba528cf4cf888be59d4b236ed0c59f.tar.gz}"
 NDK_VERSION="28.2.13676358"
 SDK_PACKAGES=(
   "cmdline-tools;latest"
@@ -58,12 +60,8 @@ export ANDROID_HOME="$ROOT/.android-sdk"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-export SCCACHE_DIR="${SCCACHE_DIR:-$ROOT/.sccache}"
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
-export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$ROOT}"
+# sccache is provided in SHELL_EXPR even if absent on host PATH.
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
-export TMPDIR="${TMPDIR:-$ROOT/target/test-tmp}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$ROOT/.cache}"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ROOT/.fvm/flutter_sdk/bin:$PATH"
 mkdir -p "$FVM_CACHE_PATH" "$ANDROID_HOME" "$CARGO_TARGET_DIR" "$SCCACHE_DIR" "$TMPDIR" "$XDG_CACHE_HOME"
@@ -75,8 +73,9 @@ else
   BOOTSTRAP=0
 fi
 
-# Support both `tools/with-flutter.sh 'cd app && flutter test'` and argv form.
-if [ "$#" -eq 1 ] && [[ "$1" == *" "* ]]; then
+# Support `tools/with-flutter.sh 'cd app && flutter test'` without breaking a
+# single spaced executable path like `tools/with-flutter.sh "/path with spaces/tool"`.
+if [ "$#" -eq 1 ] && [[ "$1" == *" "* ]] && [ ! -e "$1" ]; then
   set -- bash -c "$1"
 fi
 
@@ -88,6 +87,7 @@ SDK_Q=""
 for pkg in "${SDK_PACKAGES[@]}"; do
   SDK_Q+=" $(printf '%q' "$pkg")"
 done
+FLUTTER_Q="$(printf '%q' "$FLUTTER_VERSION")"
 
 INNER="set -e
 cd $(printf '%q' "$ROOT")
@@ -96,7 +96,7 @@ export JAVA_HOME=\"\$(dirname \"\$(dirname \"\$(readlink -f \"\$(command -v java
 if [ \"$BOOTSTRAP\" = 1 ]; then
   yes | sdkmanager --sdk_root=\"\$ANDROID_HOME\" --licenses >/dev/null 2>&1 || true
   sdkmanager --sdk_root=\"\$ANDROID_HOME\" $SDK_Q
-  FVM_CACHE_PATH=\"\$FVM_CACHE_PATH\" fvm use 3.50.3 --force
+  FVM_CACHE_PATH=\"\$FVM_CACHE_PATH\" fvm use $FLUTTER_Q --force
   FVM_CACHE_PATH=\"\$FVM_CACHE_PATH\" fvm flutter config --android-sdk \"\$ANDROID_HOME\" --no-analytics
   (cd app && FVM_CACHE_PATH=\"\$FVM_CACHE_PATH\" fvm flutter pub get)
   FVM_CACHE_PATH=\"\$FVM_CACHE_PATH\" fvm flutter --version

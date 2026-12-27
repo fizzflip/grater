@@ -2,13 +2,12 @@
 """Verify release APK packaging, ABI parity, 16 KB alignment, content hash, and manifest.
 
 Stdlib-only for ZIP/ELF/DEX checks; invokes Android SDK tools (aapt2, zipalign,
-apksigner) when present under ANDROID_HOME / .android-sdk/.
+apksigner) when present under ANDROID_HOME / ANDROID_SDK_ROOT / .android-sdk/.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -18,6 +17,8 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+
+from _common import parse_version_tuple, sha256_file_with_size, sha256_stream
 
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_DEX_STRINGS = (
@@ -38,14 +39,27 @@ EXPECTED_DEX_STRINGS = (
 ALLOWED_NEEDED_LIBS = {"liblog.so", "libdl.so", "libm.so", "libc.so"}
 
 
-def _sha256_file(path: Path) -> tuple[int, str]:
-    h = hashlib.sha256()
-    size = 0
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            size += len(chunk)
-            h.update(chunk)
-    return size, h.hexdigest()
+def _android_sdk_root() -> Path:
+    raw = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    return Path(raw) if raw else (ROOT / ".android-sdk")
+
+
+def _ndk_version_key(path: Path, sdk_root: Path) -> tuple[int, ...]:
+    try:
+        rel = path.relative_to(sdk_root / "ndk")
+        return parse_version_tuple(rel.parts[0])
+    except ValueError:
+        return parse_version_tuple(str(path))
+
+
+def _check_output(cmd: list[str], label: str, errors: list[str]) -> str | None:
+    try:
+        return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = getattr(exc, "output", None) or str(exc)
+        last_line = detail.strip().splitlines()[-1:] or ["unknown"]
+        errors.append(f"{label} failed: {last_line[0]}")
+        return None
 
 
 def _check_elf64_16k_alignment(data: bytes, label: str, errors: list[str]) -> None:
@@ -78,15 +92,36 @@ def _check_elf64_16k_alignment(data: bytes, label: str, errors: list[str]) -> No
 
 
 def _find_latest_build_tool(name: str) -> Path | None:
-    sdk_root = Path(os.environ.get("ANDROID_HOME") or (ROOT / ".android-sdk"))
+    sdk_root = _android_sdk_root()
     build_tools = sdk_root / "build-tools"
     if not build_tools.is_dir():
         return None
+    names = [name, f"{name}.bat"] if os.name == "nt" else [name]
     candidates = sorted(
-        (p / name for p in build_tools.iterdir() if (p / name).is_file()),
-        key=lambda p: p.parent.name,
+        (
+            p / cand
+            for p in build_tools.iterdir()
+            if p.is_dir()
+            for cand in names
+            if (p / cand).is_file()
+        ),
+        key=lambda p: (parse_version_tuple(p.parent.name), p.name == name),
     )
     return candidates[-1] if candidates else None
+
+
+def _find_readelf(sdk_root: Path) -> Path | None:
+    system_readelf = shutil.which("readelf")
+    if system_readelf:
+        return Path(system_readelf)
+    ndk_readelfs = sorted(
+        sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf*"),
+        key=lambda p: _ndk_version_key(p, sdk_root),
+    )
+    if ndk_readelfs:
+        return ndk_readelfs[-1]
+    devenv_readelf = ROOT / ".devenv/profile/bin/readelf"
+    return devenv_readelf if devenv_readelf.is_file() else None
 
 
 def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> None:
@@ -94,39 +129,44 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
     if aapt2 is None:
         print("WARN: aapt2 not found; skipping manifest/badging checks")
     else:
-        badging = subprocess.check_output(
-            [str(aapt2), "dump", "badging", str(apk)], text=True
+        badging = _check_output(
+            [str(aapt2), "dump", "badging", str(apk)], "aapt2 dump badging", errors
         )
-        if "application-debuggable" in badging:
-            errors.append("APK manifest has application-debuggable set")
-        native_m = re.search(r"^native-code:\s*(.+)$", badging, re.MULTILINE)
-        if native_m:
-            declared = set(re.findall(r"'([^']+)'", native_m.group(1)))
-            if declared != allowed_abis:
-                errors.append(
-                    f"native-code ABIs mismatch: got {sorted(declared)}, expected {sorted(allowed_abis)}"
-                )
-        else:
-            errors.append("aapt2 badging missing native-code declaration")
+        if badging is not None:
+            if "application-debuggable" in badging:
+                errors.append("APK manifest has application-debuggable set")
+            native_m = re.search(r"^native-code:\s*(.+)$", badging, re.MULTILINE)
+            if native_m:
+                declared = set(re.findall(r"'([^']+)'", native_m.group(1)))
+                if declared != allowed_abis:
+                    errors.append(
+                        f"native-code ABIs mismatch: got {sorted(declared)}, expected {sorted(allowed_abis)}"
+                    )
+            else:
+                errors.append("aapt2 badging missing native-code declaration")
 
-        perms = subprocess.check_output(
-            [str(aapt2), "dump", "permissions", str(apk)], text=True
+        perms = _check_output(
+            [str(aapt2), "dump", "permissions", str(apk)],
+            "aapt2 dump permissions",
+            errors,
         )
-        if "android.permission.INTERNET" in perms:
+        if perms is not None and "android.permission.INTERNET" in perms:
             errors.append("APK requests unexpected android.permission.INTERNET")
 
-        xml = subprocess.check_output(
+        xml = _check_output(
             [str(aapt2), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk)],
-            text=True,
+            "aapt2 dump xmltree",
+            errors,
         )
-        for attr, expected in [
-            ("allowBackup", "false"),
-            ("extractNativeLibs", "false"),
-            ("minSdkVersion", "24"),
-            ("targetSdkVersion", "36"),
-        ]:
-            if not re.search(rf":{attr}\([^)]+\)={expected}\b", xml):
-                errors.append(f"AndroidManifest.xml missing {attr}={expected}")
+        if xml is not None:
+            for attr, expected in [
+                ("allowBackup", "false"),
+                ("extractNativeLibs", "false"),
+                ("minSdkVersion", "24"),
+                ("targetSdkVersion", "36"),
+            ]:
+                if not re.search(rf":{attr}\([^)]+\)={expected}\b", xml):
+                    errors.append(f"AndroidManifest.xml missing {attr}={expected}")
 
     zipalign = _find_latest_build_tool("zipalign")
     if zipalign is None:
@@ -148,12 +188,12 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
     if apksigner is None or shutil.which("java") is None:
         print("WARN: apksigner or java not found; skipping APK signature verification")
     else:
-        proc = subprocess.run(
-            ["bash", str(apksigner), "verify", str(apk)],
-            capture_output=True,
-            text=True,
-            check=False,
+        cmd = (
+            [str(apksigner), "verify", str(apk)]
+            if apksigner.suffix.lower() == ".bat"
+            else ["bash", str(apksigner), "verify", str(apk)]
         )
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [
                 "unknown"
@@ -162,23 +202,31 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
 
 
 def _check_elf_needed_and_frb_hash(
-    so_path: Path | None, frb_dart: Path | None, errors: list[str]
+    so_path: Path | None,
+    frb_dart: Path | None,
+    errors: list[str],
+    *,
+    abi: str = "arm64-v8a",
 ) -> None:
     if so_path is None or not so_path.is_file():
         return
-    readelf = shutil.which("readelf") or str(ROOT / ".devenv/profile/bin/readelf")
-    if not Path(readelf).is_file():
+    sdk_root = _android_sdk_root()
+    readelf = _find_readelf(sdk_root)
+    if readelf is None:
         print("WARN: readelf not found; skipping DT_NEEDED library check")
     else:
-        dyn = subprocess.check_output([readelf, "-d", str(so_path)], text=True)
-        needed = set(re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn))
-        unexpected = sorted(needed - ALLOWED_NEEDED_LIBS)
-        if unexpected:
-            errors.append(
-                f"{so_path.name}: unexpected DT_NEEDED libraries: {unexpected}"
+        dyn = _check_output([str(readelf), "-d", str(so_path)], "readelf -d", errors)
+        if dyn is not None:
+            needed = set(
+                re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dyn)
             )
+            unexpected = sorted(needed - ALLOWED_NEEDED_LIBS)
+            if unexpected:
+                errors.append(
+                    f"{so_path.name} ({abi}): unexpected DT_NEEDED libraries: {unexpected}"
+                )
 
-    if frb_dart is None or not frb_dart.is_file():
+    if abi != "arm64-v8a" or frb_dart is None or not frb_dart.is_file():
         return
     hash_m = re.search(
         r"rustContentHash => (-?\d+);", frb_dart.read_text(encoding="utf-8")
@@ -188,22 +236,25 @@ def _check_elf_needed_and_frb_hash(
         return
     expected_u32 = int(hash_m.group(1)) & 0xFFFFFFFF
 
-    sdk_root = Path(os.environ.get("ANDROID_HOME") or (ROOT / ".android-sdk"))
     objdumps = sorted(
-        sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-objdump")
+        sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-objdump*"),
+        key=lambda p: _ndk_version_key(p, sdk_root),
     )
     if not objdumps:
         print("WARN: llvm-objdump not found; skipping FRB content hash verification")
     else:
-        dis = subprocess.check_output(
+        dis = _check_output(
             [
                 str(objdumps[-1]),
                 "-d",
                 "--disassemble-symbols=frb_get_rust_content_hash",
                 str(so_path),
             ],
-            text=True,
+            "llvm-objdump",
+            errors,
         )
+        if dis is None:
+            return
         lo_m = re.search(r"(?:mov|movz)\s+w0,\s*#(0x[0-9a-fA-F]+|\d+)", dis)
         hi_m = re.search(
             r"movk\s+w0,\s*#(0x[0-9a-fA-F]+|\d+),\s*lsl\s*#16",
@@ -234,7 +285,6 @@ def verify_apk(
     allowed_abis: set[str] | None = None,
     expected_db: Path | None = None,
     expected_assets_bin: Path | None = None,
-    jnilibs_so: Path | None = None,
     frb_dart: Path | None = None,
     skip_sdk_tools: bool = False,
 ) -> list[str]:
@@ -243,7 +293,7 @@ def verify_apk(
     if not apk.is_file():
         return [f"APK not found: {apk}"]
 
-    apk_gate_ffi_bytes: bytes | None = None
+    apk_gate_ffi_by_abi: dict[str, bytes] = {}
     with zipfile.ZipFile(apk) as z:
         names = set(z.namelist())
         abis = {
@@ -271,8 +321,8 @@ def verify_apk(
                     )
                 so_bytes = z.read(entry_name)
                 _check_elf64_16k_alignment(so_bytes, entry_name, errors)
-                if entry_name == so_name and abi == "arm64-v8a":
-                    apk_gate_ffi_bytes = so_bytes
+                if entry_name == so_name:
+                    apk_gate_ffi_by_abi[abi] = so_bytes
 
         for sound_name in ("tap.wav", "success.wav"):
             sound_entry = f"assets/flutter_assets/assets/sounds/{sound_name}"
@@ -282,22 +332,25 @@ def verify_apk(
         manifest_name = "assets/flutter_assets/assets/pack_manifest.json"
         db_name = "assets/flutter_assets/assets/content.db"
         assets_bin_name = "assets/flutter_assets/assets/assets.bin"
+        manifest: dict[str, object] = {}
         if manifest_name not in names:
             errors.append(f"Missing asset: {manifest_name}")
-            manifest: dict[str, object] = {}
         else:
-            manifest = json.loads(z.read(manifest_name).decode("utf-8"))
+            try:
+                parsed = json.loads(z.read(manifest_name).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                errors.append(f"Corrupt {manifest_name}: {exc}")
+            else:
+                if not isinstance(parsed, dict):
+                    errors.append(f"Corrupt {manifest_name}: expected JSON object")
+                else:
+                    manifest = parsed
 
         if db_name not in names:
             errors.append(f"Missing asset: {db_name}")
         else:
-            h = hashlib.sha256()
-            db_len = 0
             with z.open(db_name) as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    db_len += len(chunk)
-                    h.update(chunk)
-            db_sha = h.hexdigest()
+                db_len, db_sha = sha256_stream(f)
             if manifest:
                 if manifest.get("db_bytes") != db_len:
                     errors.append(
@@ -308,7 +361,7 @@ def verify_apk(
                         f"content.db SHA-256 mismatch: apk={db_sha}, manifest={manifest.get('db_sha256')}"
                     )
             if expected_db is not None:
-                exp_len, exp_sha = _sha256_file(expected_db)
+                exp_len, exp_sha = sha256_file_with_size(expected_db)
                 if db_len != exp_len or db_sha != exp_sha:
                     errors.append(
                         f"content.db mismatch vs {expected_db}: apk=({db_len}, {db_sha}), expected=({exp_len}, {exp_sha})"
@@ -322,13 +375,8 @@ def verify_apk(
                 errors.append(
                     f"{assets_bin_name} must be STORED (noCompress), got compress_type={ainfo.compress_type}"
                 )
-            ah = hashlib.sha256()
-            a_len = 0
             with z.open(assets_bin_name) as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    a_len += len(chunk)
-                    ah.update(chunk)
-            a_sha = ah.hexdigest()
+                a_len, a_sha = sha256_stream(f)
             if manifest:
                 if manifest.get("assets_bin_bytes") != a_len:
                     errors.append(
@@ -339,7 +387,7 @@ def verify_apk(
                         f"assets.bin SHA-256 mismatch: apk={a_sha}, manifest={manifest.get('assets_bin_sha256')}"
                     )
             if expected_assets_bin is not None:
-                exp_len, exp_sha = _sha256_file(expected_assets_bin)
+                exp_len, exp_sha = sha256_file_with_size(expected_assets_bin)
                 if a_len != exp_len or a_sha != exp_sha:
                     errors.append(
                         f"assets.bin mismatch vs {expected_assets_bin}: apk=({a_len}, {a_sha}), expected=({exp_len}, {exp_sha})"
@@ -359,14 +407,12 @@ def verify_apk(
 
     if not skip_sdk_tools:
         _check_sdk_tools(apk, allowed, errors)
-    # Inspect the actual libgate_ffi.so packaged inside the APK rather than jniLibs/ on disk.
-    if apk_gate_ffi_bytes is not None:
+    # Inspect only libgate_ffi.so entries extracted from the APK (never fall back to disk).
+    for abi, so_bytes in sorted(apk_gate_ffi_by_abi.items()):
         with tempfile.TemporaryDirectory() as tmp:
             extracted_so = Path(tmp) / "libgate_ffi.so"
-            extracted_so.write_bytes(apk_gate_ffi_bytes)
-            _check_elf_needed_and_frb_hash(extracted_so, frb_dart, errors)
-    else:
-        _check_elf_needed_and_frb_hash(jnilibs_so, frb_dart, errors)
+            extracted_so.write_bytes(so_bytes)
+            _check_elf_needed_and_frb_hash(extracted_so, frb_dart, errors, abi=abi)
     return errors
 
 
@@ -379,11 +425,6 @@ def main() -> int:
     )
     ap.add_argument("--expected-db", type=Path, default=ROOT / "out/content.db")
     ap.add_argument("--expected-assets-bin", type=Path, default=ROOT / "out/assets.bin")
-    ap.add_argument(
-        "--jnilibs-so",
-        type=Path,
-        default=ROOT / "app/android/app/src/main/jniLibs/arm64-v8a/libgate_ffi.so",
-    )
     ap.add_argument(
         "--frb-dart",
         type=Path,
@@ -401,7 +442,6 @@ def main() -> int:
         expected_assets_bin=(
             args.expected_assets_bin if args.expected_assets_bin.is_file() else None
         ),
-        jnilibs_so=args.jnilibs_so,
         frb_dart=args.frb_dart,
         skip_sdk_tools=args.skip_sdk_tools,
     )

@@ -81,11 +81,26 @@ fn main() -> Result<()> {
                 keep_color_file,
                 asset_cache_dir,
             };
-            if let Some(fixture) = gate_pyq {
-                build_pack_with_gate_pyq_and_options(&repo, &fixture, &out, &opts)?;
+            let report = if let Some(fixture) = gate_pyq {
+                build_pack_with_gate_pyq_and_options(&repo, &fixture, &out, &opts)?
             } else {
-                build_pack_with_options(&repo, &out, &opts)?;
-            }
+                build_pack_with_options(&repo, &out, &opts)?
+            };
+            let short_sha = report.db_sha256.get(..12).unwrap_or(&report.db_sha256);
+            println!(
+                "Built {} ({} bytes, sha256 {}) + assets.bin ({} bytes, {}) | {} topics, {} questions ({} gradeable, {} deprecated), {} assets, {} FTS rows",
+                out.display(),
+                report.db_bytes,
+                short_sha,
+                report.assets_bin_bytes,
+                report.asset_profile,
+                report.topics,
+                report.questions,
+                report.gradeable,
+                report.deprecated_2027,
+                report.assets,
+                report.fts_rows
+            );
         }
     }
     Ok(())

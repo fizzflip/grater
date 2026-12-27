@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_constants.dart';
+import '../../core/formatters.dart';
 import '../../state/providers.dart';
 import '../../state/sprint_launcher.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
+import '../../widgets/exam_date_picker.dart';
 import '../../widgets/grater_widgets.dart';
+import 'focus_subjects_screen.dart';
 
 Future<void> showSettingsSheet(BuildContext context) {
   return Navigator.of(
@@ -21,38 +24,22 @@ Future<void> showSettingsSheet(BuildContext context) {
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
-  Future<void> _pickExamDate(
-    BuildContext context,
-    WidgetRef ref,
-    String? currentExamIso,
-  ) async {
-    final iso = await pickGateExamDate(context, currentExamIso: currentExamIso);
-    if (iso == null || !context.mounted) return;
-    try {
-      await ref.read(bridgeProvider).setExamDate(examDateIso: iso);
-      if (!context.mounted) return;
-      ref.invalidate(examDateProvider);
-      ref.invalidate(dailyPlanProvider);
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to save exam date: $e')));
-    }
-  }
-
   Future<void> _savePref(
     BuildContext context,
     WidgetRef ref,
     String key,
-    Object value,
-  ) async {
+    Object value, {
+    required VoidCallback rollback,
+  }) async {
     try {
       await ref
           .read(bridgeProvider)
           .setUserPref(key: key, valJson: jsonEncode(value));
+      if (!context.mounted) return;
+      ref.invalidate(userPrefsProvider);
     } catch (e) {
       if (!context.mounted) return;
+      rollback();
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to save setting: $e')));
@@ -112,6 +99,7 @@ class SettingsScreen extends ConsumerWidget {
       ref.read(hapticsEnabledProvider.notifier).set(true);
       ref.read(soundEnabledProvider.notifier).set(false);
       ref.read(mistakeTagFilterProvider.notifier).set(null);
+      ref.read(dirtyTabsProvider.notifier).clear();
       clearSprintState(ref);
       ref.invalidate(allMistakesProvider);
       ref.invalidate(sprintHistoryProvider);
@@ -161,6 +149,12 @@ class SettingsScreen extends ConsumerWidget {
       body: ResponsiveColumn(
         maxWidth: 720,
         child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.section + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             const SizedBox(height: GraterTokens.sm),
             Text('Study & FSRS', style: tt.titleMedium),
@@ -184,7 +178,11 @@ class SettingsScreen extends ConsumerWidget {
                         PhosphorIconsRegular.caretRight,
                         size: 18,
                       ),
-                      onTap: () => _pickExamDate(context, ref, examIso),
+                      onTap: () => pickAndSaveGateExamDate(
+                        context,
+                        ref,
+                        currentExamIso: examIso,
+                      ),
                     ),
                   ),
                   const Divider(),
@@ -202,7 +200,7 @@ class SettingsScreen extends ConsumerWidget {
                         children: [
                           Text('Daily time budget', style: tt.titleSmall),
                           Text(
-                            '~${(budget / 5).round()} questions/day',
+                            '~${estimatedQuestionsPerDay(budget)} questions/day',
                             style: GraterTokens.captionMono.copyWith(
                               color: cs.primary,
                             ),
@@ -216,8 +214,16 @@ class SettingsScreen extends ConsumerWidget {
                     segments: [for (final m in kBudgetOptions) (m, '${m}m')],
                     selected: budget,
                     onChanged: (m) {
+                      final prev = ref.read(budgetMinsProvider);
                       ref.read(budgetMinsProvider.notifier).set(m);
-                      _savePref(context, ref, 'budget_mins', m);
+                      _savePref(
+                        context,
+                        ref,
+                        'budget_mins',
+                        m,
+                        rollback: () =>
+                            ref.read(budgetMinsProvider.notifier).set(prev),
+                      );
                     },
                   ),
                   const Divider(height: GraterTokens.xl),
@@ -263,8 +269,17 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                       value: stopwatch,
                       onChanged: (v) {
+                        final prev = ref.read(showStopwatchProvider);
                         ref.read(showStopwatchProvider.notifier).set(v);
-                        _savePref(context, ref, 'show_stopwatch', v);
+                        _savePref(
+                          context,
+                          ref,
+                          'show_stopwatch',
+                          v,
+                          rollback: () => ref
+                              .read(showStopwatchProvider.notifier)
+                              .set(prev),
+                        );
                       },
                     ),
                   ),
@@ -279,8 +294,17 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                       value: haptics,
                       onChanged: (v) {
+                        final prev = ref.read(hapticsEnabledProvider);
                         ref.read(hapticsEnabledProvider.notifier).set(v);
-                        _savePref(context, ref, 'haptics_enabled', v);
+                        _savePref(
+                          context,
+                          ref,
+                          'haptics_enabled',
+                          v,
+                          rollback: () => ref
+                              .read(hapticsEnabledProvider.notifier)
+                              .set(prev),
+                        );
                       },
                     ),
                   ),
@@ -293,8 +317,16 @@ class SettingsScreen extends ConsumerWidget {
                       subtitle: const Text('Off by default for quiet study'),
                       value: sound,
                       onChanged: (v) {
+                        final prev = ref.read(soundEnabledProvider);
                         ref.read(soundEnabledProvider.notifier).set(v);
-                        _savePref(context, ref, 'sound_enabled', v);
+                        _savePref(
+                          context,
+                          ref,
+                          'sound_enabled',
+                          v,
+                          rollback: () =>
+                              ref.read(soundEnabledProvider.notifier).set(prev),
+                        );
                       },
                     ),
                   ),
@@ -319,8 +351,16 @@ class SettingsScreen extends ConsumerWidget {
                     ],
                     selected: themeMode,
                     onChanged: (mode) {
+                      final prev = ref.read(themeModeProvider);
                       ref.read(themeModeProvider.notifier).set(mode);
-                      _savePref(context, ref, 'theme_mode', mode.name);
+                      _savePref(
+                        context,
+                        ref,
+                        'theme_mode',
+                        mode.name,
+                        rollback: () =>
+                            ref.read(themeModeProvider.notifier).set(prev),
+                      );
                     },
                   ),
                 ],
@@ -344,10 +384,7 @@ class SettingsScreen extends ConsumerWidget {
                               style: tt.titleSmall,
                             ),
                             const SizedBox(height: GraterTokens.xs),
-                            Text(
-                              '1991–2026 · 3,406 questions · 61.0 MB (58.2 MiB)',
-                              style: tt.bodySmall,
-                            ),
+                            Text(kCorpusSummaryLabel, style: tt.bodySmall),
                           ],
                         ),
                       ),
@@ -424,157 +461,9 @@ class SettingsScreen extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(height: GraterTokens.section),
           ],
         ),
       ),
-    );
-  }
-}
-
-class FocusSubjectsScreen extends ConsumerStatefulWidget {
-  const FocusSubjectsScreen({super.key});
-
-  @override
-  ConsumerState<FocusSubjectsScreen> createState() =>
-      _FocusSubjectsScreenState();
-}
-
-class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
-  Set<String> _selected = <String>{};
-  bool _loaded = false;
-  bool _saving = false;
-  String? _loadError;
-
-  Future<void> _loadSubjects() async {
-    setState(() => _loadError = null);
-    try {
-      final async = ref.read(userPrefsProvider);
-      final map = async.hasValue
-          ? async.value!
-          : await ref.read(userPrefsProvider.future);
-      final selected = decodeFocusSubjects(map['focus_subjects']).toSet();
-      if (!mounted) return;
-      setState(() {
-        _selected = selected;
-        _loaded = true;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loadError = '$e');
-    }
-  }
-
-  Future<void> _save() async {
-    if (!_loaded || _saving) return;
-    setState(() => _saving = true);
-    try {
-      await ref
-          .read(bridgeProvider)
-          .setUserPref(
-            key: 'focus_subjects',
-            valJson: jsonEncode(_selected.toList()..sort()),
-          );
-      ref.invalidate(userPrefsProvider);
-      ref.invalidate(dailyPlanProvider);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to save subjects: $e')));
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSubjects();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back to Settings',
-          icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text('Focus subjects', style: tt.headlineMedium),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
-            child: Center(
-              child: Text(
-                '${_selected.length} selected',
-                style: GraterTokens.captionMono.copyWith(color: cs.primary),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: ResponsiveColumn(
-        maxWidth: 720,
-        child: _loadError != null
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Could not load saved subjects: $_loadError'),
-                    const SizedBox(height: GraterTokens.md),
-                    FilledButton(
-                      onPressed: () {
-                        ref.invalidate(userPrefsProvider);
-                        _loadSubjects();
-                      },
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              )
-            : ListView(
-                children: [
-                  Text(
-                    'Selected domains receive a gentle 1.15× priority boost in your daily ROI queue.',
-                    style: tt.bodySmall,
-                  ),
-                  const SizedBox(height: GraterTokens.md),
-                  for (final s in kSubjectOptions) ...[
-                    SubjectOptionCard(
-                      selected: _selected.contains(s.$1),
-                      title: s.$2,
-                      subtitle: s.$3,
-                      onTap: () => setState(() {
-                        if (_selected.contains(s.$1)) {
-                          _selected.remove(s.$1);
-                        } else {
-                          _selected.add(s.$1);
-                        }
-                      }),
-                    ),
-                    const SizedBox(height: GraterTokens.sm),
-                  ],
-                  const SizedBox(height: GraterTokens.md),
-                ],
-              ),
-      ),
-      bottomNavigationBar: _loadError != null
-          ? null
-          : GraterBottomActionBar(
-              maxWidth: 720,
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: (!_loaded || _saving) ? null : _save,
-                  icon: PhosphorIcon(PhosphorIconsRegular.check, size: 18),
-                  label: const Text('Save focus subjects'),
-                ),
-              ),
-            ),
     );
   }
 }

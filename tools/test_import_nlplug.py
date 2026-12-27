@@ -171,17 +171,17 @@ class TestImportUnit(unittest.TestCase):
             imp.classify_tier(
                 _make_q(discrepancy_ids=["D1"]), deprecated=True, answer=ans
             ),
-            imp.AnswerTier.EXCLUDED,
+            "EXCLUDED",
         )
         self.assertEqual(
             imp.classify_tier(
                 _make_q(discrepancy_ids=["D1"]), deprecated=False, answer=ans
             ),
-            imp.AnswerTier.DISCREPANCY,
+            "DISCREPANCY",
         )
         self.assertEqual(
             imp.classify_tier(_make_q(), deprecated=False, answer=ans),
-            imp.AnswerTier.OFFICIAL,
+            "OFFICIAL",
         )
         # CS-2023-Q2: official_key_matched + MTA must never be OFFICIAL.
         self.assertEqual(
@@ -190,7 +190,7 @@ class TestImportUnit(unittest.TestCase):
                 deprecated=False,
                 answer=None,
             ),
-            imp.AnswerTier.DERIVED,
+            "DERIVED",
         )
 
     def test_load_repeat_map_numeric_sort_and_duplicate_guard(self) -> None:

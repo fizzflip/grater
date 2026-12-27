@@ -2,7 +2,7 @@
 
 A local GATE 2027 CS revision app. It builds a daily plan from your exam date and time budget, puts past-year questions in a timed sprint, grades them against official keys, and schedules the next review with FSRS-7. Diagnostics show where you're bleeding marks from negative marking or guessing, and where an hour of study buys the most marks.
 
-No account, no network at runtime, no LLM. Everything lives in SQLite on your device. Set your own exam date in the app; the retention ratchet follows it.
+No account, no network at runtime, no LLM. Everything lives in SQLite on your device. Set your own exam date in the app; the exam-clamped FSRS-7 schedule (constant `0.90` target retention) follows it.
 
 ## Downloads
 

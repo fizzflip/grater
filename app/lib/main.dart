@@ -102,14 +102,15 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
         examDateIso: '',
       );
 
-      final userPrefs = await rust_api.getUserPrefs();
+      const bridge = RustGraterBridge();
+      final userPrefs = await bridge.getUserPrefs();
       final map = <String, String>{
         for (final row in userPrefs) row.key: row.valJson,
       };
       var onboardingDone = map['onboarding_done'] == 'true';
       // One-time migration from legacy SharedPreferences flag into Rust user_prefs.
       if (!onboardingDone && (prefs.getBool('onboarding_done') ?? false)) {
-        await rust_api.setUserPref(key: 'onboarding_done', valJson: 'true');
+        await bridge.setUserPref(key: 'onboarding_done', valJson: 'true');
         map['onboarding_done'] = 'true';
         onboardingDone = true;
       }
@@ -119,6 +120,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
 
       final restoredContainer = ProviderContainer(
         overrides: [
+          bridgeProvider.overrideWithValue(bridge),
           platformServicesProvider.overrideWithValue(_platform),
           userPrefsProvider.overrideWith((_) async => Map.of(map)),
           if (int.tryParse(map['budget_mins'] ?? '') case final int budget?)
@@ -156,21 +158,27 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   @override
   Widget build(BuildContext context) {
     if (_ready) {
-      final container = _container;
-      final app = GraterApp(
-        showOnboarding: _showOnboarding,
-        onOnboardingFinished: () => setState(() => _showOnboarding = false),
+      return UncontrolledProviderScope(
+        container: _container!,
+        child: GraterApp(
+          showOnboarding: _showOnboarding,
+          onOnboardingFinished: () => setState(() => _showOnboarding = false),
+        ),
       );
-      return container == null
-          ? ProviderScope(child: app)
-          : UncontrolledProviderScope(container: container, child: app);
     }
     if (_error != null) {
-      return StartupErrorScreen(
-        error: _error!,
-        userDbPath: _paths?.userDbPath,
-        contentDbPath: _paths?.contentDbPath,
-        onRetry: _bootstrap,
+      return MaterialApp(
+        title: 'grater · Startup Error',
+        debugShowCheckedModeBanner: false,
+        theme: graterLightTheme,
+        darkTheme: graterDarkTheme,
+        themeMode: ThemeMode.system,
+        home: StartupErrorScreen(
+          error: _error!,
+          userDbPath: _paths?.userDbPath,
+          contentDbPath: _paths?.contentDbPath,
+          onRetry: _bootstrap,
+        ),
       );
     }
     return MaterialApp(

@@ -21,7 +21,7 @@ pre-commit:
       run: markdownlint-cli2 {staged_files}
     shellcheck:
       glob: "*.sh"
-      run: 'command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/*.sh tools/*.sh || echo "shellcheck: skipped"'
+      run: 'if command -v shellcheck >/dev/null 2>&1; then shellcheck tools/_env.sh scripts/*.sh tools/*.sh; else echo "shellcheck: skipped"; fi'
     dart:
       glob: "*.dart"
-      run: 'command -v dart >/dev/null 2>&1 && (cd app && dart format --output=none --set-exit-if-changed lib test) || echo "dart: skipped"'
+      run: 'if command -v dart >/dev/null 2>&1; then (cd app && dart format --output=none --set-exit-if-changed lib test); else echo "dart: skipped"; fi'

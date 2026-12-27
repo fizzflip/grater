@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 export 'platform_services_stub.dart'
@@ -31,7 +30,6 @@ abstract interface class ContentAssetExtractor {
   Future<void> ensureContentDbExtracted({
     required String contentDbPath,
     required SharedPreferences prefs,
-    AssetBundle? bundle,
   });
 
   Future<(String path, int offset, int length)?> resolveAssetsPackLocation() =>

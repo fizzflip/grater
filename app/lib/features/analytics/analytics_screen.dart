@@ -1,50 +1,15 @@
-import 'dart:math' as math;
-
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../theme/app_icons.dart';
 
-import '../../bridge/api.dart' as rust_api;
-import '../../core/app_constants.dart';
 import '../../state/providers.dart';
-import '../../state/sprint_launcher.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
-import '../mistakes_history_screen.dart';
-
-class _QuadrantSpot extends ScatterSpot {
-  final rust_api.QuadrantRowDto row;
-
-  _QuadrantSpot(super.x, super.y, {required this.row, super.dotPainter});
-}
+import '../../widgets/sprint_dialogs.dart';
+import '../mistakes_history/mistakes_history_screen.dart';
+import 'analytics_sections.dart';
 
 class AnalyticsScreen extends ConsumerWidget {
   const AnalyticsScreen({super.key});
-
-  String _detoxLabel(rust_api.DetoxPrescriptionDto detox) => switch (detox) {
-    rust_api.DetoxPrescriptionDto.skipDiscipline => 'Skip discipline',
-    rust_api.DetoxPrescriptionDto.msqDeconstructor => 'MSQ deconstructor',
-    rust_api.DetoxPrescriptionDto.calcSprint => 'Calc sprint',
-    rust_api.DetoxPrescriptionDto.speedLadder => 'Speed ladder',
-  };
-
-  Color _quadrantColor(String quadrant, BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return switch (quadrant) {
-      'FAST_RIGHT' => GraterTokens.success(dark),
-      'SLOW_RIGHT' => GraterTokens.warning(dark),
-      'FAST_WRONG' => GraterTokens.fastWrong,
-      _ => Theme.of(context).colorScheme.error,
-    };
-  }
-
-  Color _confidenceBarColor(String confidence, ColorScheme cs) =>
-      switch (confidence) {
-        'SURE' => cs.primary,
-        'FIFTY' => cs.secondary,
-        _ => cs.tertiary,
-      };
 
   Future<void> _launchTopicDrill(
     BuildContext context,
@@ -52,7 +17,7 @@ class AnalyticsScreen extends ConsumerWidget {
     String topicId,
   ) {
     final titles = ref.read(topicTitlesProvider).value ?? const {};
-    return launchTopicDrill(
+    return launchTopicDrillWithFeedback(
       context,
       ref,
       topicId: topicId,
@@ -63,9 +28,7 @@ class AnalyticsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
     final titles = ref.watch(
@@ -73,610 +36,78 @@ class AnalyticsScreen extends ConsumerWidget {
     );
 
     return Scaffold(
-      body: Column(
-        children: [
-          // Sticky bottom-bordered title header (no Settings gear on Progress,
-          // per Stitch Progress_Desktop.html).
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: cs.surface,
-              border: Border(bottom: BorderSide(color: cs.outlineVariant)),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 896),
-                  child: Padding(
-                    padding: const EdgeInsets.all(GraterTokens.pageMargin),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Progress', style: tt.headlineMedium),
-                    ),
-                  ),
+      appBar: AppBar(title: Text('Progress', style: tt.headlineMedium)),
+      body: ResponsiveColumn(
+        maxWidth: 896,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.pageMargin,
+            GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
+          ),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 384),
+                child: GraterSegmentedControl<int>(
+                  semanticLabel: 'Diagnostic window',
+                  segments: const [(7, '7d'), (14, '14d'), (30, '30d')],
+                  selected: days,
+                  onChanged: (d) =>
+                      ref.read(diagnosticsWindowProvider.notifier).set(d),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 896),
-                  child: ListView(
-                    padding: EdgeInsets.fromLTRB(
-                      GraterTokens.pageMargin,
-                      GraterTokens.pageMargin,
-                      GraterTokens.pageMargin,
-                      GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
-                    ),
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 384),
-                          child: GraterSegmentedControl<int>(
-                            semanticLabel: 'Diagnostic window',
-                            segments: const [
-                              (7, '7d'),
-                              (14, '14d'),
-                              (30, '30d'),
-                            ],
-                            selected: days,
-                            onChanged: (d) => ref
-                                .read(diagnosticsWindowProvider.notifier)
-                                .set(d),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: GraterTokens.md),
-                      dashAsync.when(
-                        loading: () => const Padding(
-                          padding: EdgeInsets.symmetric(
-                            vertical: GraterTokens.xl,
-                          ),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                        error: (e, _) => Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: GraterTokens.xl,
-                          ),
-                          child: Center(child: Text('Analytics error: $e')),
-                        ),
-                        data: (dash) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // 1. Borderless tonal Detox callout
-                            Container(
-                              padding: const EdgeInsets.all(GraterTokens.lg),
-                              decoration: BoxDecoration(
-                                color: GraterTokens.warningContainer(dark),
-                                borderRadius: BorderRadius.circular(
-                                  GraterTokens.radiusLg,
-                                ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: cs.surfaceContainerLowest
-                                          .withValues(alpha: dark ? 0.25 : 0.7),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: PhosphorIcon(
-                                      PhosphorIconsRegular.firstAidKit,
-                                      size: 22,
-                                      color: GraterTokens.onWarningContainer(
-                                        dark,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: GraterTokens.md),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Detox: ${_detoxLabel(dash.recommendedDetox)}',
-                                          style: tt.titleMedium?.copyWith(
-                                            color:
-                                                GraterTokens.onWarningContainer(
-                                                  dark,
-                                                ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: GraterTokens.xs),
-                                        Text(
-                                          dash.detoxReason,
-                                          style: tt.bodyMedium?.copyWith(
-                                            color:
-                                                GraterTokens.onWarningContainer(
-                                                  dark,
-                                                ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: GraterTokens.md),
-                            // 2. Mistakes & History entry card
-                            GraterCard(
-                              onTap: () => Navigator.of(context).push<void>(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const MistakesHistoryScreen(),
-                                ),
-                              ),
-                              padding: const EdgeInsets.all(GraterTokens.md),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: cs.secondaryContainer,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: PhosphorIcon(
-                                      PhosphorIconsRegular
-                                          .clockCounterClockwise,
-                                      size: 20,
-                                      color: cs.onSecondaryContainer,
-                                    ),
-                                  ),
-                                  const SizedBox(width: GraterTokens.md),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text('Mistakes', style: tt.titleSmall),
-                                        Text(
-                                          '${dash.mistakesCount} missed questions · ${dash.sprintsCount} completed sprints',
-                                          style: tt.bodySmall?.copyWith(
-                                            fontFeatures: const [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  PhosphorIcon(
-                                    PhosphorIconsRegular.caretRight,
-                                    size: 18,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: GraterTokens.lg),
-                            // 3. Speed × Accuracy Quadrants (open section; only plot boxed)
-                            const Divider(height: 1),
-                            const SizedBox(height: GraterTokens.md),
-                            Text(
-                              'Speed × Accuracy Quadrants',
-                              style: tt.titleMedium,
-                            ),
-                            const SizedBox(height: GraterTokens.xs),
-                            Text(
-                              'X: actual / expected time (0–2.2×) · Y: topic accuracy (0–100%)',
-                              style: tt.bodySmall,
-                            ),
-                            const SizedBox(height: GraterTokens.md),
-                            Container(
-                              height: 240,
-                              padding: const EdgeInsets.fromLTRB(
-                                12,
-                                16,
-                                16,
-                                12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: dark
-                                    ? cs.surfaceContainer
-                                    : cs.surfaceContainerLowest,
-                                borderRadius: BorderRadius.circular(
-                                  GraterTokens.radiusMd,
-                                ),
-                                border: Border.all(color: cs.outlineVariant),
-                              ),
-                              child: dash.quadrants.isEmpty
-                                  ? Center(
-                                      child: Text(
-                                        'Solve at least 3 questions in a topic to plot quadrants.',
-                                        style: tt.bodySmall,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    )
-                                  : _QuadrantsChart(
-                                      quadrants: dash.quadrants,
-                                      titles: titles,
-                                      cs: cs,
-                                      dark: dark,
-                                    ),
-                            ),
-                            const SizedBox(height: GraterTokens.sm),
-                            Wrap(
-                              spacing: GraterTokens.lg,
-                              runSpacing: GraterTokens.xs,
-                              children: [
-                                for (final (code, label) in const [
-                                  ('FAST_RIGHT', 'Fast Right'),
-                                  ('SLOW_RIGHT', 'Slow Right'),
-                                  ('FAST_WRONG', 'Fast Wrong'),
-                                  ('SLOW_WRONG', 'Slow Wrong'),
-                                ])
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 10,
-                                        height: 10,
-                                        decoration: BoxDecoration(
-                                          color: _quadrantColor(code, context),
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: GraterTokens.xs),
-                                      Text(label, style: tt.labelSmall),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: GraterTokens.xl),
-                            // 4. Confidence Calibration (open section)
-                            const Divider(height: 1),
-                            const SizedBox(height: GraterTokens.md),
-                            Text(
-                              'Confidence Calibration',
-                              style: tt.titleMedium,
-                            ),
-                            const SizedBox(height: GraterTokens.md),
-                            if (dash.calibration.isEmpty)
-                              Text(
-                                'No graded attempts yet.',
-                                style: tt.bodySmall,
-                              )
-                            else
-                              Column(
-                                children: [
-                                  for (final c in dash.calibration)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: GraterTokens.md,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          SizedBox(
-                                            width: double.infinity,
-                                            child: Wrap(
-                                              alignment:
-                                                  WrapAlignment.spaceBetween,
-                                              spacing: GraterTokens.sm,
-                                              runSpacing: 2,
-                                              children: [
-                                                Text(
-                                                  '${formatConfidenceLabel(c.confidence)} (n=${c.total})',
-                                                  style: tt.labelMedium?.copyWith(
-                                                    fontFeatures: const [
-                                                      FontFeature.tabularFigures(),
-                                                    ],
-                                                  ),
-                                                ),
-                                                Text(
-                                                  '${c.actualAccPct.toStringAsFixed(1)}%'
-                                                  '${c.falseMasteryHits > 0 ? ' · ${c.falseMasteryHits} false mastery' : ''}',
-                                                  style: GraterTokens
-                                                      .captionMono
-                                                      .copyWith(
-                                                        color:
-                                                            c.falseMasteryHits >
-                                                                0
-                                                            ? cs.error
-                                                            : cs.onSurfaceVariant,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          const SizedBox(
-                                            height: GraterTokens.xs,
-                                          ),
-                                          LinearProgressIndicator(
-                                            value: (c.actualAccPct / 100.0)
-                                                .clamp(0.0, 1.0),
-                                            minHeight: 8,
-                                            borderRadius: BorderRadius.circular(
-                                              9999,
-                                            ),
-                                            backgroundColor:
-                                                cs.surfaceContainerHighest,
-                                            color: _confidenceBarColor(
-                                              c.confidence,
-                                              cs,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            const SizedBox(height: GraterTokens.sm),
-                            // 5. Negative-Marking Bleed (open divide-y list)
-                            const Divider(height: 1),
-                            const SizedBox(height: GraterTokens.md),
-                            Text(
-                              'Negative-Marking Bleed',
-                              style: tt.titleMedium,
-                            ),
-                            const SizedBox(height: GraterTokens.xs),
-                            if (dash.bleed.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: GraterTokens.md,
-                                ),
-                                child: Text(
-                                  'Zero negative-marking bleed in this window!',
-                                  style: tt.bodySmall,
-                                ),
-                              )
-                            else
-                              for (var i = 0; i < dash.bleed.length; i++) ...[
-                                if (i > 0) const Divider(height: 1),
-                                Builder(
-                                  builder: (_) {
-                                    final b = dash.bleed[i];
-                                    return InkWell(
-                                      onTap: () => _launchTopicDrill(
-                                        context,
-                                        ref,
-                                        b.topicId,
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: GraterTokens.md,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    titles[b.topicId] ??
-                                                        b.topicId,
-                                                    style: tt.titleSmall,
-                                                  ),
-                                                  Text(
-                                                    '${b.negMistakes} penalties · ${b.recklessGuesses} wild guesses',
-                                                    style: tt.bodySmall?.copyWith(
-                                                      fontFeatures: const [
-                                                        FontFeature.tabularFigures(),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            Text(
-                                              '-${b.marksBled.toStringAsFixed(2)}',
-                                              style: GraterTokens.mono(
-                                                size: 14,
-                                              ).copyWith(color: cs.error),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            const SizedBox(height: GraterTokens.lg),
-                            // 6. Top ROI Topics (open divide-y list)
-                            const Divider(height: 1),
-                            const SizedBox(height: GraterTokens.md),
-                            Text(
-                              'Top ROI Topics (Tap to Drill)',
-                              style: tt.titleMedium,
-                            ),
-                            const SizedBox(height: GraterTokens.xs),
-                            if (dash.topRoi.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: GraterTokens.md,
-                                ),
-                                child: Text(
-                                  'No ROI topics available yet.',
-                                  style: tt.bodySmall,
-                                ),
-                              )
-                            else
-                              for (var i = 0; i < dash.topRoi.length; i++) ...[
-                                if (i > 0) const Divider(height: 1),
-                                Builder(
-                                  builder: (_) {
-                                    final r = dash.topRoi[i];
-                                    return InkWell(
-                                      onTap: () => _launchTopicDrill(
-                                        context,
-                                        ref,
-                                        r.topicId,
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: GraterTokens.md,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    '${titles[r.topicId] ?? r.topicId} (${r.domain.toUpperCase()})',
-                                                    style: tt.titleSmall,
-                                                  ),
-                                                  Text(
-                                                    'Weight: ${r.csWeight.toStringAsFixed(1)}m · '
-                                                    'Mastery: ${(r.mastery * 100).toStringAsFixed(0)}%',
-                                                    style: tt.bodySmall?.copyWith(
-                                                      fontFeatures: const [
-                                                        FontFeature.tabularFigures(),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            const SizedBox(
-                                              width: GraterTokens.sm,
-                                            ),
-                                            StatusBadge(
-                                              label:
-                                                  '${r.roiMarksPerHr.toStringAsFixed(2)} m/hr',
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            const SizedBox(height: GraterTokens.lg),
-                          ],
-                        ),
-                      ),
-                    ],
+            const SizedBox(height: GraterTokens.md),
+            dashAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.symmetric(vertical: GraterTokens.xl),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (e, _) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: GraterTokens.xl),
+                child: Center(child: Text('Analytics error: $e')),
+              ),
+              data: (dash) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DetoxCalloutSection(
+                    prescription: dash.recommendedDetox,
+                    reason: dash.detoxReason,
                   ),
-                ),
+                  const SizedBox(height: GraterTokens.md),
+                  MistakesEntryCard(
+                    mistakesCount: dash.mistakesCount,
+                    sprintsCount: dash.sprintsCount,
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const MistakesHistoryScreen(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: GraterTokens.lg),
+                  QuadrantsSection(quadrants: dash.quadrants, titles: titles),
+                  const SizedBox(height: GraterTokens.xl),
+                  CalibrationSection(calibration: dash.calibration),
+                  const SizedBox(height: GraterTokens.sm),
+                  BleedSection(
+                    bleed: dash.bleed,
+                    titles: titles,
+                    onDrillTopic: (id) => _launchTopicDrill(context, ref, id),
+                  ),
+                  const SizedBox(height: GraterTokens.lg),
+                  TopRoiSection(
+                    topRoi: dash.topRoi,
+                    titles: titles,
+                    onDrillTopic: (id) => _launchTopicDrill(context, ref, id),
+                  ),
+                  const SizedBox(height: GraterTokens.lg),
+                ],
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _QuadrantsChart extends StatelessWidget {
-  final List<rust_api.QuadrantRowDto> quadrants;
-  final Map<String, String> titles;
-  final ColorScheme cs;
-  final bool dark;
-
-  const _QuadrantsChart({
-    required this.quadrants,
-    required this.titles,
-    required this.cs,
-    required this.dark,
-  });
-
-  Color _dotColor(String quadrant) => switch (quadrant) {
-    'FAST_RIGHT' => GraterTokens.success(dark),
-    'SLOW_RIGHT' => GraterTokens.warning(dark),
-    'FAST_WRONG' => GraterTokens.fastWrong,
-    _ => cs.error,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final maxObserved = quadrants
-        .map((q) => q.speedRatio)
-        .fold<double>(0.0, math.max);
-    final maxX = math.max(2.2, (maxObserved * 1.1 * 2).ceilToDouble() / 2);
-    final thresholdLine = FlLine(
-      color: cs.primary.withValues(alpha: 0.7),
-      strokeWidth: 1.4,
-      dashArray: const [6, 4],
-    );
-    final gridLine = FlLine(
-      color: cs.outlineVariant.withValues(alpha: 0.35),
-      strokeWidth: 0.6,
-    );
-    final spots = [
-      for (final q in quadrants)
-        _QuadrantSpot(
-          q.speedRatio.clamp(0.05, maxX - 0.05),
-          q.accuracyPct.clamp(0, 100),
-          row: q,
-          dotPainter: FlDotCirclePainter(
-            radius: 7,
-            color: _dotColor(q.quadrant),
-          ),
-        ),
-    ];
-    return RepaintBoundary(
-      child: ScatterChart(
-        duration: Duration.zero,
-        ScatterChartData(
-          minX: 0,
-          maxX: maxX,
-          minY: 0,
-          maxY: 100,
-          gridData: FlGridData(
-            show: true,
-            verticalInterval: 0.1,
-            horizontalInterval: 10,
-            checkToShowVerticalLine: (v) =>
-                (v - 1.10).abs() < 0.01 ||
-                (v * 2 - (v * 2).round()).abs() < 0.01,
-            getDrawingVerticalLine: (v) =>
-                (v - 1.10).abs() < 0.01 ? thresholdLine : gridLine,
-            checkToShowHorizontalLine: (v) =>
-                (v - 70).abs() < 0.01 || (v % 25).abs() < 0.01,
-            getDrawingHorizontalLine: (v) =>
-                (v - 70).abs() < 0.01 ? thresholdLine : gridLine,
-          ),
-          scatterTouchData: ScatterTouchData(
-            touchTooltipData: ScatterTouchTooltipData(
-              getTooltipColor: (_) => cs.inverseSurface,
-              getTooltipItems: (spot) {
-                if (spot is! _QuadrantSpot) return null;
-                final q = spot.row;
-                final label = titles[q.topicId] ?? q.topicId;
-                return ScatterTooltipItem(
-                  '$label\nn=${q.attemptsN} · '
-                  '${q.accuracyPct.toStringAsFixed(0)}% · '
-                  '${q.speedRatio.toStringAsFixed(2)}x',
-                  textStyle: TextStyle(
-                    color: cs.onInverseSurface,
-                    fontSize: 12,
-                  ),
-                );
-              },
-            ),
-          ),
-          titlesData: const FlTitlesData(
-            topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            bottomTitles: AxisTitles(
-              axisNameWidget: Text('Speed ratio (actual / expected)'),
-              sideTitles: SideTitles(showTitles: true, reservedSize: 24),
-            ),
-            leftTitles: AxisTitles(
-              axisNameWidget: Text('Accuracy %'),
-              sideTitles: SideTitles(showTitles: true, reservedSize: 36),
-            ),
-          ),
-          scatterSpots: spots,
+          ],
         ),
       ),
     );

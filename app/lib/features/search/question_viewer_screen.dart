@@ -3,12 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
-import '../../render/ast_renderer.dart';
+import '../../core/formatters.dart';
+import '../../render/ast_model.dart';
 import '../../state/providers.dart';
-import '../../state/sprint_launcher.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
+import '../../widgets/sprint_dialogs.dart';
 
 /// Standalone, read-only reference viewer pushed from SearchScreen or
 /// MistakesHistoryScreen.
@@ -122,7 +123,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
     if (_launchingDrill) return;
     setState(() => _launchingDrill = true);
     try {
-      final launched = await launchTopicDrill(
+      final launched = await launchTopicDrillWithFeedback(
         context,
         ref,
         topicId: widget.topicId,
@@ -207,6 +208,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
           : ResponsiveColumn(
               maxWidth: GraterTokens.sprintMaxWidth,
               child: ListView(
+                padding: const EdgeInsets.all(GraterTokens.pageMargin),
                 children: [
                   Text(
                     [

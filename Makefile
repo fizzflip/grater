@@ -1,5 +1,5 @@
 # grater - single entry point for all commands.
-# Delegates to tools/grater.py so commands also work without GNU make.
+# Delegates core commands to tools/grater.py (also runnable without GNU make).
 .DEFAULT_GOAL := help
 
 .PHONY: help check content test test-py nextest sim sim-exam lint fmt clippy audit deny check-content cache-stats clean-cache clean-out clean run-desktop apk verify docs-check
@@ -23,10 +23,10 @@ nextest:
 	@cargo nextest run --workspace
 
 sim:
-	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_storage --test t1_simulations --test t2_quality_gate -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_pack --test gate_pack_tests -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_scheduler --test t4_simulations -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_analytics --test t5_simulations -- --nocapture && TMPDIR="$$PWD/target/test-tmp" cargo test -p gate_ffi --test t6_simulations -- --nocapture
+	@tmp="$${TMPDIR:-$$PWD/target/test-tmp}"; mkdir -p "$$tmp" && TMPDIR="$$tmp" cargo test -p gate_storage --test t1_simulations --test t2_quality_gate -- --nocapture && TMPDIR="$$tmp" cargo test -p gate_pack --test gate_pack_tests -- --nocapture && TMPDIR="$$tmp" cargo test -p gate_scheduler --test t4_simulations -- --nocapture && TMPDIR="$$tmp" cargo test -p gate_analytics --test t5_simulations -- --nocapture && TMPDIR="$$tmp" cargo test -p gate_ffi --test t6_simulations -- --nocapture
 
 sim-exam:
-	@mkdir -p "$$PWD/target/test-tmp" && TMPDIR="$$PWD/target/test-tmp" cargo test --release -p gate_ffi --test exam_prep_sim exam_prep_exhaustive_monte_carlo_sweep -- --ignored --nocapture
+	@tmp="$${TMPDIR:-$$PWD/target/test-tmp}"; mkdir -p "$$tmp" && TMPDIR="$$tmp" cargo test --release -p gate_ffi --test exam_prep_sim exam_prep_exhaustive_monte_carlo_sweep -- --ignored --nocapture
 
 audit:
 	@cargo audit
@@ -39,7 +39,7 @@ check-content:
 
 cache-stats:
 	@du -sh target .sccache 2>/dev/null || true
-	@SCCACHE_DIR="$$PWD/.sccache" sccache --show-stats
+	@if command -v sccache >/dev/null 2>&1; then SCCACHE_DIR="$$PWD/.sccache" sccache --show-stats; else echo "sccache: not installed"; fi
 
 # Disk hygiene: never touches gate-pyq/ (read-only fixture) or content_repo/.
 clean-cache:

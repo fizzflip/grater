@@ -12,97 +12,12 @@ use gate_domain::{
     parse_official_answer, split_question_md,
 };
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, repo_root};
+use gate_test_support::{TempDirGuard, parse_syllabus_yaml, repo_root};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
-
-struct SyllabusNode {
-    id: String,
-    domain: String,
-    title: String,
-    weight: f64,
-    mins: i64,
-    prereqs: Vec<String>,
-    deprecated: bool,
-}
-
-fn parse_syllabus_yaml(path: &Path) -> Vec<SyllabusNode> {
-    let text = std::fs::read_to_string(path).unwrap();
-    let mut nodes = Vec::new();
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("- {") else {
-            continue;
-        };
-        let inner = rest.trim_end().trim_end_matches('}');
-        let (mut id, mut domain, mut title, mut weight, mut mins, mut deprecated) = (
-            String::new(),
-            String::new(),
-            String::new(),
-            0.0f64,
-            45i64,
-            false,
-        );
-        let mut prereqs = Vec::new();
-        let mut idx = 0usize;
-        while idx < inner.len() {
-            let chunk = inner[idx..].trim_start();
-            let Some(colon) = chunk.find(':') else {
-                break;
-            };
-            let key = chunk[..colon].trim();
-            let after = chunk[colon + 1..].trim_start();
-            let (val, consumed) = if after.starts_with('[') {
-                let end = after.find(']').unwrap();
-                (&after[1..end], chunk.len() - after.len() + end + 1)
-            } else if let Some(unquoted) = after.strip_prefix('"') {
-                let end = unquoted.find('"').unwrap();
-                (&unquoted[..end], chunk.len() - after.len() + end + 2)
-            } else if let Some(comma) = after.find(',') {
-                (after[..comma].trim(), chunk.len() - after.len() + comma + 1)
-            } else {
-                (after.trim(), chunk.len())
-            };
-            match key {
-                "id" => id = val.to_string(),
-                "domain" => domain = val.to_string(),
-                "title" => title = val.to_string(),
-                "weight" => weight = val.parse().unwrap(),
-                "mins" => mins = val.parse().unwrap(),
-                "prereqs" => {
-                    prereqs = val
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(String::from)
-                        .collect();
-                }
-                "deprecated_2027" => deprecated = val == "true",
-                _ => {}
-            }
-            idx += chunk.len() - chunk.trim_start().len() + consumed;
-            if let Some(comma_off) = inner[idx..].find(',')
-                && inner[idx..idx + comma_off].trim().is_empty()
-            {
-                idx += comma_off + 1;
-            }
-        }
-        if !id.is_empty() {
-            nodes.push(SyllabusNode {
-                id,
-                domain,
-                title,
-                weight,
-                mins,
-                prereqs,
-                deprecated,
-            });
-        }
-    }
-    nodes
-}
 
 fn load_manifest() -> (PathBuf, Value) {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
@@ -211,10 +126,10 @@ fn t2_full_corpus_content_db_and_sprint_simulation() {
                 params![
                     n.id,
                     n.domain,
-                    n.title,
+                    n.title.as_deref().unwrap_or(&n.id),
                     n.weight,
-                    n.mins,
-                    i64::from(n.deprecated)
+                    i64::from(n.mins),
+                    i64::from(n.deprecated_2027)
                 ],
             )
             .unwrap();

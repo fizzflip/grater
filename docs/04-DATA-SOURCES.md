@@ -7,7 +7,7 @@
 - Coverage: 3,406 GATE CS questions, 1991–2026, 46 papers, 13 subjects.
 - Official keys: 1,690 records with `official_answer` (all 2011–2026); 1,580 `official_key_matched`.
 - Solutions: all 3,406 records; independently derived, not yet formally `reviewed` (upstream README: all papers remain pending).
-- Discrepancies: 490 records catalogued in `DISCREPANCIES.md`; never graded by default.
+- Discrepancies: 490 records catalogued in `DISCREPANCIES.md` (23 overlap `EXCLUDED`, leaving **467** in the `DISCREPANCY` tier); never graded by default.
 - 2027 syllabus flags: `data/syllabus.json` holds the real exclusions — topic-level `not_listed` (114 Qs), per-question `questions.not_listed` (52 Qs), `borderline` (8 Qs), and `listed` override (`CS-2025-S1-Q13`), yielding **165 excluded questions**. Note: `subject: excluded` (238 Qs) is identical to `13-other-topics` and includes **176 in-syllabus Engineering Math questions** (`linear-algebra`, `calculus`, `probability-statistics`, `other`).
 
 ## Licensing

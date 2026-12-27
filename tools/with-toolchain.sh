@@ -9,16 +9,12 @@
 # interactive picker; non-interactive shells should use this script instead.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
-export SCCACHE_DIR="${SCCACHE_DIR:-$ROOT/.sccache}"
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
-export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$ROOT}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/_env.sh
+source "$SCRIPT_DIR/_env.sh"
+# sccache is provided by PKGS inside the nix-shell even if absent on host PATH.
 export RUSTC_WRAPPER="${RUSTC_WRAPPER:-sccache}"
-mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR"
-
-# Pinned to the same NixOS/nixpkgs revision as devenv.lock for reproducibility.
-NIXPKGS_URL="https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz"
+mkdir -p "$CARGO_TARGET_DIR" "$SCCACHE_DIR" "$TMPDIR"
 
 PKGS=(
   rustc
@@ -44,4 +40,9 @@ if [ "$#" -eq 0 ]; then
   exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -p "${PKGS[@]}"
 fi
 
-exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -p "${PKGS[@]}" --run "$*"
+CMD_Q=""
+for arg in "$@"; do
+  CMD_Q+=" $(printf '%q' "$arg")"
+done
+
+exec nix-shell -I "nixpkgs=$NIXPKGS_URL" -p "${PKGS[@]}" --run "$CMD_Q"

@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import '../../theme/app_icons.dart';
 
 import '../../bridge/api.dart' as rust_api;
-import '../../core/app_constants.dart';
+import '../../core/formatters.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/question_widgets.dart';
 
 class SprintReview {
   final String topicTitle;
@@ -23,8 +24,9 @@ class SprintReview {
 }
 
 /// Sprint Summary matching the Stitch HTML spec: open hero outcome, 3-column
-/// semantic KPI grid, colored FSRS interval pills, compact confidence row,
-/// and stacked pill actions.
+/// semantic KPI grid (always showing Wrong, plus a dedicated False Mastery
+/// strip when > 0), colored FSRS interval pills, compact confidence row, and
+/// stacked pill actions.
 class SprintSummarySheet extends StatelessWidget {
   final List<rust_api.AttemptVerdictDto> verdicts;
   final List<SprintReview> reviews;
@@ -35,8 +37,6 @@ class SprintSummarySheet extends StatelessWidget {
   final VoidCallback onViewProgress;
   final VoidCallback? onReviewAnswers;
   final ValueChanged<int>? onReviewIndex;
-  final ColorScheme cs;
-  final TextTheme tt;
 
   const SprintSummarySheet({
     super.key,
@@ -49,12 +49,12 @@ class SprintSummarySheet extends StatelessWidget {
     required this.onViewProgress,
     this.onReviewAnswers,
     this.onReviewIndex,
-    required this.cs,
-    required this.tt,
   });
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final correct = verdicts.where((v) => v.isCorrect).length;
     final skipped = verdicts.where((v) => v.isSkipped).length;
@@ -153,11 +153,12 @@ class SprintSummarySheet extends StatelessWidget {
                         style: tt.bodySmall,
                       ),
                       const SizedBox(height: GraterTokens.lg),
-                      // 3-column semantic KPI grid
+                      // 3-column semantic KPI grid (Wrong is never hidden)
                       Row(
                         children: [
                           Expanded(
                             child: _kpiTile(
+                              tt: tt,
                               label: 'Correct',
                               value: '$correct',
                               bg: GraterTokens.successContainer(dark),
@@ -167,6 +168,7 @@ class SprintSummarySheet extends StatelessWidget {
                           const SizedBox(width: GraterTokens.sm),
                           Expanded(
                             child: _kpiTile(
+                              tt: tt,
                               label: 'Skipped',
                               value: '$skipped',
                               bg: GraterTokens.warningContainer(dark),
@@ -176,18 +178,61 @@ class SprintSummarySheet extends StatelessWidget {
                           const SizedBox(width: GraterTokens.sm),
                           Expanded(
                             child: _kpiTile(
-                              label: falseMastery > 0
-                                  ? 'False mastery'
-                                  : 'Wrong',
-                              value: falseMastery > 0
-                                  ? '$falseMastery'
-                                  : '$wrongCount',
+                              tt: tt,
+                              label: 'Wrong',
+                              value: '$wrongCount',
                               bg: cs.errorContainer,
                               fg: cs.onErrorContainer,
                             ),
                           ),
                         ],
                       ),
+                      if (falseMastery > 0) ...[
+                        const SizedBox(height: GraterTokens.sm),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GraterTokens.md,
+                            vertical: GraterTokens.sm,
+                          ),
+                          decoration: BoxDecoration(
+                            color: GraterTokens.warningContainer(dark),
+                            borderRadius: BorderRadius.circular(
+                              GraterTokens.radiusMd,
+                            ),
+                            border: Border.all(
+                              color: GraterTokens.warning(
+                                dark,
+                              ).withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              PhosphorIcon(
+                                PhosphorIconsFill.warningCircle,
+                                size: 18,
+                                color: GraterTokens.onWarningContainer(dark),
+                              ),
+                              const SizedBox(width: GraterTokens.sm),
+                              Expanded(
+                                child: Text(
+                                  'False mastery',
+                                  style: tt.labelLarge?.copyWith(
+                                    color: GraterTokens.onWarningContainer(
+                                      dark,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '$falseMastery reset',
+                                style: GraterTokens.captionMono.copyWith(
+                                  color: GraterTokens.onWarningContainer(dark),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: GraterTokens.xl),
                       Text('FSRS schedule updates', style: tt.titleMedium),
                       const SizedBox(height: GraterTokens.sm),
@@ -221,6 +266,7 @@ class SprintSummarySheet extends StatelessWidget {
                             : Radius.zero,
                       );
                       final verdict = verdicts[i];
+                      final style = verdictStyle(verdict, cs, dark);
                       final review = reviews.isNotEmpty && i < reviews.length
                           ? reviews[i]
                           : null;
@@ -282,16 +328,8 @@ class SprintSummarySheet extends StatelessWidget {
                                     label: verdict.falseMastery
                                         ? 'Reset: ${verdict.nextIntervalDays.toStringAsFixed(1)}d'
                                         : 'Next: ${verdict.nextIntervalDays.toStringAsFixed(1)}d',
-                                    background: verdict.isCorrect
-                                        ? GraterTokens.successContainer(dark)
-                                        : verdict.isSkipped
-                                        ? GraterTokens.warningContainer(dark)
-                                        : cs.errorContainer,
-                                    foreground: verdict.isCorrect
-                                        ? GraterTokens.onSuccessContainer(dark)
-                                        : verdict.isSkipped
-                                        ? GraterTokens.onWarningContainer(dark)
-                                        : cs.onErrorContainer,
+                                    background: style.background,
+                                    foreground: style.foreground,
                                   ),
                                   if (onReviewIndex != null) ...[
                                     const SizedBox(width: GraterTokens.xs),
@@ -446,6 +484,7 @@ class SprintSummarySheet extends StatelessWidget {
   }
 
   Widget _kpiTile({
+    required TextTheme tt,
     required String label,
     required String value,
     required Color bg,
