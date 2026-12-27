@@ -4,7 +4,7 @@
 use gate_domain::{ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload};
 use gate_pack::build_pack_with_gate_pyq;
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, repo_root};
+use gate_test_support::{TempDirGuard, compiled_content_db, repo_root};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -485,11 +485,10 @@ fn rejects_invalid_inputs_and_leaves_no_tmp_files() {
 #[test]
 fn full_corpus_out_db_simulation() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let out_db = root.join("out/content.db");
-    if !out_db.is_file() {
-        println!("[full_corpus_out_db_simulation] skipped (out/content.db absent)");
+    let Some(out_db) = compiled_content_db(&root) else {
+        println!("[full_corpus_out_db_simulation] skipped (compiled pack absent)");
         return;
-    }
+    };
 
     let dir = TempDirGuard::new("out_sim");
     let user_db = dir.path().join("user_state.db");

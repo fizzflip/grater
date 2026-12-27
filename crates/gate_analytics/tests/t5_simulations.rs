@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use gate_domain::MS_PER_DAY_MS;
 
-use gate_test_support::{TempDirGuard, repo_root};
+use gate_test_support::{TempDirGuard, compiled_content_db, repo_root};
 
 #[derive(Clone)]
 struct QRow {
@@ -489,10 +489,9 @@ struct LoggedAttempt {
 #[test]
 fn sim_47_day_diagnostics_and_replay_equivalence() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let real_content = root.join("out/content.db");
     let dir = TempDirGuard::new("47d");
-    let (content_path, source_label) = if real_content.is_file() {
-        (real_content, "out/content.db")
+    let (content_path, source_label) = if let Some(real_content) = compiled_content_db(&root) {
+        (real_content, "compiled content pack")
     } else {
         let p = dir.path().join("content.db");
         build_synthetic_content_db(&p);

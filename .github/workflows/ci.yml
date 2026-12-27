@@ -18,6 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, llvm-tools-preview
+      - uses: taiki-e/install-action@mold
       - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: extractions/setup-crate@v2
         with:
@@ -48,6 +49,7 @@ jobs:
       - run: markdownlint-cli2
       - run: shellcheck scripts/*.sh tools/*.sh
       - run: python3 tools/grater.py check --allow-missing-corpus && python3 tools/grater.py docs-check
+      - run: python3 tools/check_content.py --db app/assets/content.db --repo content_repo
       - run: python3 -m unittest discover -s tools -p 'test_*.py' -v
       - run: |
           if [ -f gate-pyq/data/questions.json ]; then

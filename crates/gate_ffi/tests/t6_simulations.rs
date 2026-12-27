@@ -8,7 +8,7 @@ use gate_ffi::api::{
 };
 use gate_scheduler::UserResponse;
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, repo_root};
+use gate_test_support::{TempDirGuard, compiled_assets_bin, compiled_content_db, repo_root};
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::time::Instant;
@@ -120,10 +120,11 @@ fn snake_to_pascal(s: &str) -> String {
 async fn sim_ffi_sprint_restart_and_persistence() {
     let _guard = RUNTIME_TEST_LOCK.lock().await;
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let real_content = root.join("out/content.db");
     let dir = TempDirGuard::new("ffi_sim");
-    let (content_path, assets_path, source_label) = if real_content.is_file() {
-        (real_content, root.join("out/assets.bin"), "out/content.db")
+    let (content_path, assets_path, source_label) = if let (Some(content), Some(assets)) =
+        (compiled_content_db(&root), compiled_assets_bin(&root))
+    {
+        (content, assets, "compiled content pack")
     } else {
         let p = dir.path().join("content.db");
         build_synthetic_content_db(&p);

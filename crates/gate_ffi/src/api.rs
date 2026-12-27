@@ -20,7 +20,6 @@ use gate_storage::StorageEngine;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -28,6 +27,34 @@ struct RwEngine {
     storage: StorageEngine,
     fsrs: FSRS,
     exam_ms: i64,
+}
+
+#[cfg(unix)]
+fn read_at_once(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.read_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn read_at_once(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_read(buf, offset)
+}
+
+/// Cross-platform lock-free positional exact read, looping over short reads.
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        let n = read_at_once(file, buf, offset)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "unexpected end of assets pack",
+            ));
+        }
+        buf = &mut buf[n..];
+        offset += n as u64;
+    }
+    Ok(())
 }
 
 struct AssetStore {
@@ -86,8 +113,7 @@ impl AssetStore {
             .context("asset absolute offset overflow")?;
         let cap = usize::try_from(len).context("asset length exceeds usize")?;
         let mut buf = vec![0u8; cap];
-        self.file
-            .read_exact_at(&mut buf, abs_off)
+        read_exact_at(&self.file, &mut buf, abs_off)
             .with_context(|| format!("pread asset at {abs_off} ({len} bytes)"))?;
         Ok(buf)
     }

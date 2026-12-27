@@ -1,0 +1,64 @@
+version: 1
+
+# Builds a coherent GTK 3 AppImage on Ubuntu 22.04 (glibc 2.35 baseline).
+# The Flutter Linux bundle is placed under usr/lib/grater so its CMake
+# $ORIGIN/lib RPATH resolves libflutter_linux_gtk.so and libgate_ffi.so
+# without exporting a global LD_LIBRARY_PATH from AppRun.
+script: |
+  set -eu
+  rm -rf "$TARGET_APPDIR"
+  mkdir -p "$TARGET_APPDIR/usr/lib/grater" \
+           "$TARGET_APPDIR/usr/share/doc/grater" \
+           "$TARGET_APPDIR/usr/share/icons/hicolor/256x256/apps"
+  cp -a "$SOURCE_DIR/app/build/linux/x64/release/bundle/." "$TARGET_APPDIR/usr/lib/grater/"
+  cp "$SOURCE_DIR/tools/appimage/grater.png" "$TARGET_APPDIR/usr/share/icons/hicolor/256x256/apps/grater.png"
+  cp "$SOURCE_DIR/ATTRIBUTION.md" "$TARGET_APPDIR/usr/share/doc/grater/ATTRIBUTION.md"
+
+AppDir:
+  path: ./AppDir
+  app_info:
+    id: com.grater.grater
+    name: grater
+    icon: grater
+    version: 0.1.0
+    exec: usr/lib/grater/grater
+    exec_args: $@
+  apt:
+    arch: amd64
+    sources:
+      - sourceline: 'deb [arch=amd64] http://archive.ubuntu.com/ubuntu/ jammy main restricted universe multiverse'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: 'deb [arch=amd64] http://archive.ubuntu.com/ubuntu/ jammy-updates main restricted universe multiverse'
+      - sourceline: 'deb [arch=amd64] http://security.ubuntu.com/ubuntu/ jammy-security main restricted universe multiverse'
+    include:
+      - libgtk-3-0
+      - libgdk-pixbuf2.0-0
+      - librsvg2-common
+      - shared-mime-info
+      - hicolor-icon-theme
+      - libsqlite3-0
+      - libsodium23
+      - libsecret-1-0
+    exclude:
+      - libc6
+      - libstdc++6
+      - gcc-12-base
+      - libgcc-s1
+      - zlib1g
+  files:
+    exclude:
+      # Use the host's graphics/Wayland stack; bundling a partial copy
+      # breaks libepoxy/GL/EGL initialization and driver ABI compatibility.
+      - usr/lib/x86_64-linux-gnu/libGL*
+      - usr/lib/x86_64-linux-gnu/libEGL*
+      - usr/lib/x86_64-linux-gnu/libGLES*
+      - usr/lib/x86_64-linux-gnu/libgbm*
+      - usr/lib/x86_64-linux-gnu/libdrm*
+      - usr/lib/x86_64-linux-gnu/libwayland-*
+  runtime:
+    env:
+      # Bundle-first for libraries and gdk-pixbuf loaders, host-first for data/themes.
+      LD_LIBRARY_PATH: $APPDIR/usr/lib/grater/lib:$APPDIR/usr/lib:$APPDIR/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
+      XDG_DATA_DIRS: /usr/local/share:/usr/share:$XDG_DATA_DIRS:$APPDIR/usr/share
+      # Filter session-injected GTK modules that cannot load from a bundled GTK.
+      GTK_MODULES: ""

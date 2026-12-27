@@ -31,17 +31,22 @@ app/android/app/src/main/jniLibs/
 
 # Generated content pack (rebuilt via `make content`)
 /out/
-app/assets/content.db
-app/assets/assets.bin
-app/assets/pack_manifest.json
+# Compiled pack is committed under app/assets/ so clones and CI are self-contained;
+# regenerable locally with `python3 tools/grater.py content` when gate-pyq/ is present.
 
 # Read-only upstream fixture copied into this folder (not part of grater's git history)
 /gate-pyq/
+
+# Local AppImage build artifacts
+AppDir/
+appimage-builder-cache/
+*.AppImage
 
 # Local data / credentials
 *.db
 *.db-shm
 *.db-wal
+!app/assets/content.db
 .env
 user_state.db
 

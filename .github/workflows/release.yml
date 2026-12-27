@@ -1,0 +1,228 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    env:
+      ARCH: x86_64
+      # Pinned, SHA-verified reproducible AppImage toolchain snapshots.
+      APPIMAGE_BUILDER_URL: https://github.com/AppImageCrafters/appimage-builder/releases/download/v1.1.0/appimage-builder-1.1.0-x86_64.AppImage
+      APPIMAGE_BUILDER_HASH: 4b4f99cae9291d78ba12dbdabca7c0a67c72aa61eb2e5d424089171a9485e96f
+      APPIMAGETOOL_URL: https://github.com/PopTracker/appimagetool/releases/download/r-2025-11-18/appimagetool-x86_64.AppImage
+      APPIMAGETOOL_HASH: 4577a452b30af2337123fbb383aea154b618e51ad5448c3b62085cbbbfbfd9a2
+      APPIMAGE_RUNTIME_URL: https://github.com/PopTracker/type2-runtime/releases/download/r-2025-11-07/runtime-x86_64
+      APPIMAGE_RUNTIME_HASH: 27ddd3f78e483fc5f7856e413d7c17092917f8c35bfe3318a0d378aa9435ad17
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@mold
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+      - name: Install Linux build and AppImage packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev liblzma-dev ninja-build clang cmake pkg-config \
+            libfuse2 squashfs-tools xvfb
+      - run: bash tools/build_rust_ffi.sh release linux
+      - run: flutter build linux --release
+        working-directory: app
+      - name: Fetch pinned AppImage toolchain
+        run: |
+          curl -fsSL "$APPIMAGE_BUILDER_URL" -o appimage-builder
+          echo "$APPIMAGE_BUILDER_HASH appimage-builder" | sha256sum -c
+          chmod +x appimage-builder
+          curl -fsSL "$APPIMAGETOOL_URL" -o appimagetool
+          echo "$APPIMAGETOOL_HASH appimagetool" | sha256sum -c
+          chmod +x appimagetool
+          mkdir -p appimage-runtime
+          curl -fsSL "$APPIMAGE_RUNTIME_URL" -o appimage-runtime/runtime-x86_64
+          echo "$APPIMAGE_RUNTIME_HASH appimage-runtime/runtime-x86_64" | sha256sum -c
+      - name: Stamp AppImage version from tag
+        run: |
+          sed -i "s/^    version: .*/    version: ${TAG#v}/" AppImageBuilder.yml
+      - name: Assemble AppDir (coherent GTK userspace, host graphics stack)
+        run: ./appimage-builder --appimage-extract-and-run --skip-appimage --recipe AppImageBuilder.yml
+      - name: Verify AppDir ships Rust FFI library and compiled pack
+        run: |
+          test -f AppDir/usr/lib/grater/lib/libgate_ffi.so
+          for f in content.db assets.bin pack_manifest.json; do
+            cmp -s "app/assets/$f" "AppDir/usr/lib/grater/data/flutter_assets/assets/$f"
+          done
+      - name: Pack AppImage with static runtime
+        run: |
+          VERSION="${TAG#v}"
+          ./appimagetool --appimage-extract-and-run \
+            -g --runtime-file appimage-runtime/runtime-x86_64 \
+            AppDir "grater-${VERSION}-x86_64.AppImage"
+      - name: Smoke test AppImage under Xvfb
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a bash -c '
+            setsid ./grater-*-x86_64.AppImage > /tmp/grater_appimage.log 2>&1 &
+            pid=$!
+            ready=0
+            for _ in $(seq 1 30); do
+              if ! kill -0 "$pid" 2>/dev/null; then
+                cat /tmp/grater_appimage.log
+                exit 1
+              fi
+              if grep -q "Using the Impeller rendering backend" /tmp/grater_appimage.log; then
+                ready=1
+                sleep 2
+                break
+              fi
+              sleep 1
+            done
+            cat /tmp/grater_appimage.log
+            if [ "$ready" -ne 1 ] || ! kill -0 "$pid" 2>/dev/null; then
+              echo "FAIL: AppImage did not finish starting cleanly" >&2
+              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+              exit 1
+            fi
+            if grep -qiE "error while loading shared libraries|ERR_CORPUS_INIT|Fatal|Segmentation fault|core dumped|Failed to load" /tmp/grater_appimage.log; then
+              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+              exit 1
+            fi
+            kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: grater-*-x86_64.AppImage
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+      - name: Build Rust FFI DLL
+        run: cargo build --release -p gate_ffi
+      - name: Build Flutter Windows release
+        run: flutter build windows --release
+        working-directory: app
+      - name: Package portable EXE bundle
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $release = "app/build/windows/x64/runner/Release"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -products * -latest -property installationPath
+          if (-not $vsPath) { throw "Visual Studio installation not found" }
+          $redistRoot = Join-Path $vsPath "VC\Redist\MSVC"
+          $crt = Get-ChildItem $redistRoot -Directory |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "x64\Microsoft.VC143.CRT" } |
+            Where-Object { Test-Path (Join-Path $_ "vcruntime140.dll") } |
+            Select-Object -First 1
+          if (-not $crt) { throw "Microsoft.VC143.CRT x64 not found under $redistRoot" }
+          if (-not (Test-Path (Join-Path $release "gate_ffi.dll"))) {
+            throw "gate_ffi.dll missing from Windows release bundle"
+          }
+          foreach ($dll in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            Copy-Item (Join-Path $crt $dll) $release -Force
+          }
+          Copy-Item ATTRIBUTION.md $release -Force
+          Compress-Archive -Path "$release\*" -DestinationPath "grater-$version-windows-x64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: grater-*-windows-x64.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"
+          { yes || true; } | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: bash tools/build_rust_ffi.sh release android
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+      - run: flutter build apk --release --target-platform android-arm64
+        working-directory: app
+      - name: Verify APK contents and copy release artifact
+        run: |
+          python3 tools/check_apk.py \
+            --apk app/build/app/outputs/flutter-apk/app-release.apk \
+            --expected-db app/assets/content.db \
+            --expected-assets-bin app/assets/assets.bin
+          VERSION="${TAG#v}"
+          cp app/build/app/outputs/flutter-apk/app-release.apk "grater-${VERSION}-arm64-v8a.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: grater-*-arm64-v8a.apk
+
+  publish:
+    needs: [appimage, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums
+        run: cd dist && sha256sum grater-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: grater ${{ github.ref_name }}
+          body: |
+            Offline GATE 2027 CS revision app — personal, non-commercial release.
+
+            **Assets**
+            - `grater-*.AppImage` — Linux x86_64 portable AppImage
+            - `grater-*-windows-x64.zip` — Windows portable EXE bundle (extract and run `grater.exe`)
+            - `grater-*-arm64-v8a.apk` — Android arm64-v8a APK
+            - `SHA256SUMS.txt` — checksums for all artifacts
+
+            **Attribution and licensing**
+            Adapted question data, solutions and explanations derive from
+            [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under
+            **CC BY-NC-SA 4.0** (non-commercial, attribution, share-alike); changes
+            were made to compile and compress the offline corpus. Cropped GATE
+            question images come from the original question papers of the IITs/IISc
+            that organise GATE and are reproduced with source and year cited for
+            study; no rights are claimed in them. See `ATTRIBUTION.md` for full
+            details.
+          files: |
+            dist/grater-*
+            dist/SHA256SUMS.txt

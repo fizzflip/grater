@@ -22,8 +22,15 @@ void _tryDelete(File? file) {
   }
 }
 
+String? _desktopFlutterAssetsDir() {
+  if (!Platform.isLinux && !Platform.isWindows) return null;
+  final sep = Platform.pathSeparator;
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  return '$exeDir${sep}data${sep}flutter_assets${sep}assets';
+}
+
 /// Streams the bundled asset to `<contentDb>.tmp` via Android's AssetManager
-/// or Linux desktop's on-disk flutter_assets copy (constant RAM); falls back
+/// or desktop's on-disk flutter_assets copy (constant RAM); falls back
 /// to rootBundle.load when neither is available (e.g. tests or Android debug).
 Future<(File, int)> _stageContentDb(
   File contentDb, {
@@ -97,12 +104,11 @@ Future<void> ensureContentDbExtracted(
 
   await contentDb.parent.create(recursive: true);
   final tmpFile = File('${contentDb.path}.tmp');
+  final desktopAssetsDir = _desktopFlutterAssetsDir();
   final desktopAsset =
       bundledAssetFile ??
-      (Platform.isLinux
-          ? File(
-              '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/content.db',
-            )
+      (desktopAssetsDir != null
+          ? File('$desktopAssetsDir${Platform.pathSeparator}content.db')
           : null);
   File? stagedFile;
   var renamed = false;
@@ -150,9 +156,9 @@ class _IoContentAssetExtractor implements ContentAssetExtractor {
   @override
   Future<(String path, int offset, int length)?>
   resolveAssetsPackLocation() async {
-    if (Platform.isLinux) {
-      final path =
-          '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets/assets.bin';
+    final desktopAssetsDir = _desktopFlutterAssetsDir();
+    if (desktopAssetsDir != null) {
+      final path = '$desktopAssetsDir${Platform.pathSeparator}assets.bin';
       if (File(path).existsSync()) return (path, 0, -1);
       return null;
     }
@@ -225,14 +231,14 @@ class _IoBackupStorage implements BackupStorage {
 Future<AppDbPaths> _resolveIoDbPaths() async {
   final supportDir = await getApplicationSupportDirectory();
   await supportDir.create(recursive: true);
-  if (Platform.isLinux) {
-    final flutterAssetsDir =
-        '${File(Platform.resolvedExecutable).parent.path}/data/flutter_assets/assets';
-    final bundledDb = File('$flutterAssetsDir/content.db');
-    final bundledAssets = File('$flutterAssetsDir/assets.bin');
+  final flutterAssetsDir = _desktopFlutterAssetsDir();
+  if (flutterAssetsDir != null) {
+    final sep = Platform.pathSeparator;
+    final bundledDb = File('$flutterAssetsDir${sep}content.db');
+    final bundledAssets = File('$flutterAssetsDir${sep}assets.bin');
     if (bundledDb.existsSync() && bundledAssets.existsSync()) {
       return AppDbPaths(
-        userDbPath: '${supportDir.path}/user_state.db',
+        userDbPath: '${supportDir.path}${sep}user_state.db',
         contentDbPath: bundledDb.path,
         assetsPackPath: bundledAssets.path,
         assetsPackOffset: 0,

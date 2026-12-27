@@ -11,6 +11,7 @@
     "gate-pyq/**",
     "content_repo/questions/**",
     "app/linux/flutter/ephemeral/**",
+    "app/windows/flutter/ephemeral/**",
     "app/android/**/ephemeral/**",
     "docs/reference/design-blueprint.md",
     ".fvm/**",

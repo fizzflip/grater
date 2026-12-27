@@ -40,7 +40,9 @@ use gate_scheduler::{
     topic_delta_r_at_exam,
 };
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, XorShift64, repo_root};
+use gate_test_support::{
+    TempDirGuard, XorShift64, compiled_assets_bin, compiled_content_db, repo_root,
+};
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -371,10 +373,10 @@ fn load_gradeable_questions(
 /// Excludes held-out IDs from a temporary `train_content.db` copy.
 fn prepare_corpus_split(split_seed: u64) -> CorpusSplit {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let real_db = root.join("out/content.db");
     let dir = TempDirGuard::new("exam_prep_sim");
-    let (src_path, source_label, is_real_corpus) = if real_db.is_file() {
-        (real_db, "out/content.db", true)
+    let (src_path, source_label, is_real_corpus) = if let Some(real_db) = compiled_content_db(&root)
+    {
+        (real_db, "compiled content pack", true)
     } else {
         let fx = dir.path().join("source_fixture.db");
         build_synthetic_source_db(&fx);
@@ -2445,10 +2447,10 @@ static RUNTIME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn sim_ffi_promised_user_journey() {
     let _guard = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let real_content = root.join("out/content.db");
-    let real_assets = root.join("out/assets.bin");
     let dir = TempDirGuard::new("ffi_journey");
-    let (content, assets) = if real_content.is_file() && real_assets.is_file() {
+    let (content, assets) = if let (Some(real_content), Some(real_assets)) =
+        (compiled_content_db(&root), compiled_assets_bin(&root))
+    {
         (real_content, real_assets)
     } else {
         let fx = dir.path().join("content.db");

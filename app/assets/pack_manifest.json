@@ -1,0 +1,18 @@
+{
+  "pack_id": "gate_cs_2027",
+  "schema_ver": 2,
+  "content_ver": "06698fe9714f",
+  "built_at_ms": 1798372557460,
+  "db_bytes": 13955072,
+  "db_sha256": "880fda14c8e7f8b7773843134292fcc46081673c73a88d12f7f3542722f3b42d",
+  "assets_bin_bytes": 47046056,
+  "assets_bin_sha256": "0d6854dfd22f646979d1efa617f733a3509a747f2fafa664b8d68e589e1be41a",
+  "asset_profile": "hybrid_gray_l15_86_p6_vp8l",
+  "topics": 56,
+  "topic_prereqs": 67,
+  "questions": 3406,
+  "gradeable": 1505,
+  "deprecated_2027": 165,
+  "assets": 3871,
+  "fts_rows": 3406
+}

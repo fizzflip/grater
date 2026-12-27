@@ -11,7 +11,7 @@ use gate_scheduler::{
     target_retention,
 };
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, XorShift64, repo_root};
+use gate_test_support::{TempDirGuard, XorShift64, compiled_content_db, repo_root};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -485,9 +485,8 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
 #[test]
 fn sim_47_day_exam_countdown() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let real_content = root.join("out/content.db");
     let dir = TempDirGuard::new("47day");
-    let content_path = if real_content.is_file() {
+    let content_path = if let Some(real_content) = compiled_content_db(&root) {
         real_content
     } else {
         let fx = dir.path().join("content.db");

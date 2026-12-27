@@ -371,6 +371,11 @@ def main() -> int:
         action="store_true",
         help="build optimized release libgate_ffi.so for `run-desktop`",
     )
+    ap.add_argument(
+        "--skip-import",
+        action="store_true",
+        help="skip import_nlplug.py in `content` (CI uses tracked content_repo/)",
+    )
     args = ap.parse_args()
 
     if args.command == "help":
@@ -402,18 +407,19 @@ def main() -> int:
     if args.command == "docs-check":
         return docs_check()
     if args.command == "content":
-        rc = run(
-            [
-                sys.executable,
-                "tools/import_nlplug.py",
-                "--gate-pyq",
-                "gate-pyq",
-                "--out",
-                "content_repo",
-            ]
-        )
-        if rc != 0:
-            return rc
+        if not args.skip_import:
+            rc = run(
+                [
+                    sys.executable,
+                    "tools/import_nlplug.py",
+                    "--gate-pyq",
+                    "gate-pyq",
+                    "--out",
+                    "content_repo",
+                ]
+            )
+            if rc != 0:
+                return rc
         rc = run(
             [
                 "cargo",

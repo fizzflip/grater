@@ -62,3 +62,26 @@ pub fn repo_root(manifest_dir: &str) -> PathBuf {
         .expect("crate lives under <root>/crates/<name>")
         .to_path_buf()
 }
+
+/// Resolves the compiled content pack: `out/` when built locally, committed
+/// `app/assets/` in fresh clones and CI.
+#[must_use]
+pub fn compiled_content_db(root: &Path) -> Option<PathBuf> {
+    [
+        root.join("out/content.db"),
+        root.join("app/assets/content.db"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
+}
+
+/// Resolves the compiled WebP asset pack: `out/` locally, committed `app/assets/` in CI.
+#[must_use]
+pub fn compiled_assets_bin(root: &Path) -> Option<PathBuf> {
+    [
+        root.join("out/assets.bin"),
+        root.join("app/assets/assets.bin"),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
+}

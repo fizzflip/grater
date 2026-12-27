@@ -8,7 +8,7 @@ use gate_ffi::api::{
     tag_attempt_error,
 };
 use gate_storage::StorageEngine;
-use gate_test_support::{TempDirGuard, repo_root};
+use gate_test_support::{TempDirGuard, compiled_assets_bin, compiled_content_db, repo_root};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
@@ -73,12 +73,11 @@ fn seed_edge_content_db(path: &Path) -> String {
 fn full_corpus_ffi_roundtrip() {
     let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let content = root.join("out/content.db");
-    let assets = root.join("out/assets.bin");
-    if !content.is_file() || !assets.is_file() {
-        println!("[full_corpus_ffi_roundtrip] skipped (out/content.db absent)");
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
+        println!("[full_corpus_ffi_roundtrip] skipped (compiled pack absent)");
         return;
-    }
+    };
     let dir = TempDirGuard::new("ffi_full");
     assert_eq!(
         init_engine(
@@ -396,14 +395,13 @@ fn error_paths_and_guardrails() {
 fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
     let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let content = root.join("out/content.db");
-    let assets = root.join("out/assets.bin");
-    if !content.is_file() || !assets.is_file() {
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
         println!(
-            "[full_corpus_all_3406_questions_and_utf8_search_sweep] skipped (out/content.db absent)"
+            "[full_corpus_all_3406_questions_and_utf8_search_sweep] skipped (compiled pack absent)"
         );
         return;
-    }
+    };
     let dir = TempDirGuard::new("ffi_sweep");
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
@@ -481,11 +479,10 @@ fn full_corpus_all_3406_questions_and_utf8_search_sweep() {
 fn dynamic_exam_date_persists_across_reinit() {
     let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let content = root.join("out/content.db");
-    let assets = root.join("out/assets.bin");
-    if !content.is_file() || !assets.is_file() {
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
         return;
-    }
+    };
     let dir = TempDirGuard::new("ffi_exam_date");
     let user = dir.path().join("user.db").to_string_lossy().into_owned();
     let content_s = content.to_string_lossy().into_owned();
@@ -547,11 +544,10 @@ fn dynamic_exam_date_persists_across_reinit() {
 fn topic_titles_are_human_readable() {
     let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let content = root.join("out/content.db");
-    let assets = root.join("out/assets.bin");
-    if !content.is_file() || !assets.is_file() {
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
         return;
-    }
+    };
     let dir = TempDirGuard::new("ffi_topic_titles");
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
@@ -607,11 +603,10 @@ fn search_offline_orders_by_bm25_rank() {
 fn design_support_commands_round_trip() {
     let _guard = lock_runtime();
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
-    let content = root.join("out/content.db");
-    let assets = root.join("out/assets.bin");
-    if !content.is_file() || !assets.is_file() {
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
         return;
-    }
+    };
     let dir = TempDirGuard::new("ffi_design_support");
     init_engine(
         dir.path().join("user.db").to_string_lossy().into_owned(),
