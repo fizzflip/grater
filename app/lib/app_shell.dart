@@ -70,12 +70,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   void _refreshIfDirty(int tab) {
     final notifier = ref.read(dirtyTabsProvider.notifier);
-    if (tab == 0 && notifier.consume(0)) {
-      ref.invalidate(dailyPlanProvider);
-    } else if (tab == 3 && notifier.consume(3)) {
-      ref.invalidate(diagnosticsProvider);
-      ref.invalidate(allMistakesProvider);
-      ref.invalidate(sprintHistoryProvider);
+    if ((tab == 0 || tab == 3) && notifier.consume(tab)) {
+      invalidateTabData(ref, tab);
     }
   }
 

@@ -6,6 +6,7 @@
 //! are read, never modified.
 
 mod assets;
+mod cards;
 mod compiler;
 mod dag;
 mod manifest;

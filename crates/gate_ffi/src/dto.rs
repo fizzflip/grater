@@ -16,10 +16,11 @@ pub struct QuestionDetailDto {
     pub neg_marks: f64,
     pub expected_secs: i64,
     pub source_label: String,
-    pub year: i64,
+    pub year: Option<i64>,
     pub answer_source: String,
     pub gradeable: bool,
     pub deprecated_2027: bool,
+    pub repeat_of: Option<String>,
     pub prompt_ast: String,
     pub options_json: Option<String>,
     pub solution_ast: String,
@@ -293,4 +294,109 @@ impl From<DiagnosticDashboard> for DiagnosticDashboardDto {
             sprints_count: d.sprints_count,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubjectMasteryDto {
+    pub domain: String,
+    pub mastered: u32,
+    pub seen: u32,
+    pub total: u32,
+    pub avg_recall_pct: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiagnosticCheckpointDto {
+    pub checkpoint_id: String,
+    pub label: String,
+    pub is_baseline: bool,
+    pub created_at_ms: i64,
+    pub attempts_n: u32,
+    pub total_bleed: f64,
+    pub accuracy_pct: f64,
+    pub false_mastery_hits: u32,
+    pub mean_recall_pct: f64,
+    pub topics_mastered: u32,
+    pub topics_total: u32,
+    pub recommended_detox: DetoxPrescriptionDto,
+    pub subjects: Vec<SubjectMasteryDto>,
+}
+
+/// Persisted JSON payload stored inside `diagnostic_checkpoints.snapshot_json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointSnapshot {
+    pub total_bleed: f64,
+    pub accuracy_pct: f64,
+    pub false_mastery_hits: u32,
+    pub mean_recall_pct: f64,
+    pub topics_mastered: u32,
+    pub topics_total: u32,
+    pub recommended_detox: DetoxPrescriptionDto,
+    pub subjects: Vec<SubjectMasteryDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopicProgressDto {
+    pub id: String,
+    pub domain: String,
+    pub title: String,
+    pub cs_weight: f64,
+    pub deprecated_2027: bool,
+    pub recall_pct: f64,
+    pub mastered: bool,
+    pub seen_n: u32,
+    pub total_n: u32,
+    pub gradeable_n: u32,
+    pub due_n: u32,
+    pub prereq_ids: Vec<String>,
+    pub unlock_ids: Vec<String>,
+    pub weak_prereq_ids: Vec<String>,
+    pub card_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopicQuestionRowDto {
+    pub id: String,
+    pub q_type: String,
+    pub marks: Option<i64>,
+    pub year: Option<i64>,
+    pub source_label: String,
+    pub search_title: String,
+    pub gradeable: bool,
+    pub deprecated_2027: bool,
+    pub repeat_of: Option<String>,
+    pub attempted: bool,
+    pub last_correct: Option<bool>,
+    pub is_due: bool,
+    pub is_bookmarked: bool,
+    pub has_note: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionAnnotationDto {
+    pub item_id: String,
+    pub is_bookmarked: bool,
+    pub note_text: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedQuestionRowDto {
+    pub item_id: String,
+    pub topic_id: String,
+    pub topic_title: String,
+    pub source_label: String,
+    pub q_type: String,
+    pub is_bookmarked: bool,
+    pub note_text: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConceptCardDto {
+    pub id: String,
+    pub topic_id: String,
+    pub card_category: String,
+    pub title: String,
+    pub ast_json: String,
 }

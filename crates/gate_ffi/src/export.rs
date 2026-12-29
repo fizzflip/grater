@@ -5,6 +5,8 @@ use gate_domain::now_ms;
 use rusqlite::Connection;
 use serde::Serialize;
 
+use crate::dto::CheckpointSnapshot;
+
 #[derive(Serialize)]
 struct ExportFsrsRow {
     item_id: String,
@@ -49,6 +51,25 @@ struct ExportSessionRow {
 }
 
 #[derive(Serialize)]
+struct ExportBookmarkRow {
+    item_id: String,
+    is_bookmarked: i64,
+    bookmark_updated_at_ms: i64,
+    note_text: String,
+    note_updated_at_ms: i64,
+}
+
+#[derive(Serialize)]
+struct ExportCheckpointRow {
+    checkpoint_id: String,
+    label: String,
+    is_baseline: i64,
+    created_at_ms: i64,
+    attempts_n: i64,
+    snapshot: CheckpointSnapshot,
+}
+
+#[derive(Serialize)]
 struct ExportSnapshot {
     version: u32,
     exported_at_ms: i64,
@@ -56,10 +77,14 @@ struct ExportSnapshot {
     fsrs_states: Vec<ExportFsrsRow>,
     attempts: Vec<ExportAttemptRow>,
     sessions: Vec<ExportSessionRow>,
+    bookmarks: Vec<ExportBookmarkRow>,
+    checkpoints: Vec<ExportCheckpointRow>,
 }
 
-pub(crate) fn build_export_json(conn: &mut Connection) -> Result<String> {
-    let tx = conn.transaction()?;
+pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
+    // Mutex<Connection> ensures exclusive access on the read-only WAL handle;
+    // a deferred transaction gives a consistent MVCC snapshot across all tables.
+    let tx = conn.unchecked_transaction()?;
     let prefs: Vec<(String, String)> = {
         let mut stmt =
             tx.prepare_cached("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
@@ -133,13 +158,65 @@ pub(crate) fn build_export_json(conn: &mut Connection) -> Result<String> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
+    let bookmarks: Vec<ExportBookmarkRow> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT item_id, is_bookmarked, bookmark_updated_at_ms, note_text, note_updated_at_ms
+             FROM question_bookmarks
+             WHERE bookmark_updated_at_ms > 0 OR note_updated_at_ms > 0
+             ORDER BY item_id ASC",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(ExportBookmarkRow {
+                item_id: r.get(0)?,
+                is_bookmarked: r.get(1)?,
+                bookmark_updated_at_ms: r.get(2)?,
+                note_text: r.get(3)?,
+                note_updated_at_ms: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let checkpoints: Vec<ExportCheckpointRow> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT checkpoint_id, label, is_baseline, created_at_ms, attempts_n, snapshot_json
+             FROM diagnostic_checkpoints
+             ORDER BY created_at_ms ASC, checkpoint_id ASC",
+        )?;
+        let raw_rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::with_capacity(raw_rows.len());
+        for (checkpoint_id, label, is_baseline, created_at_ms, attempts_n, snap_json) in raw_rows {
+            let snapshot: CheckpointSnapshot = serde_json::from_str(&snap_json)?;
+            out.push(ExportCheckpointRow {
+                checkpoint_id,
+                label,
+                is_baseline,
+                created_at_ms,
+                attempts_n,
+                snapshot,
+            });
+        }
+        out
+    };
     drop(tx);
     Ok(serde_json::to_string_pretty(&ExportSnapshot {
-        version: 1,
+        version: 3,
         exported_at_ms: now_ms(),
         prefs,
         fsrs_states,
         attempts,
         sessions,
+        bookmarks,
+        checkpoints,
     })?)
 }

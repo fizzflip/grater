@@ -53,3 +53,35 @@ pub(crate) fn parse_exam_date_ms(exam_date_iso: &str) -> Result<i64> {
     // 09:30 IST = 04:00 UTC
     Ok(days_from_civil(year, month, day) * MS_PER_DAY_MS + EXAM_START_UTC_OFFSET_MS)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_exam_date_is_strict_and_ist_morning() {
+        // 2027-02-07 04:00:00 UTC == 09:30:00 IST == 1_801_972_800_000 ms since Unix epoch.
+        let ms = parse_exam_date_ms("2027-02-07").unwrap();
+        assert_eq!(ms, 1_801_972_800_000);
+        assert!(parse_exam_date_ms("2024-02-29").is_ok());
+        assert!(parse_exam_date_ms("2000-02-29").is_ok());
+        for bad in [
+            "",
+            "2027-2-7",
+            " 2027-02-07",
+            "2027-02-07 ",
+            "2027/02/07",
+            "2027-00-10",
+            "2027-13-01",
+            "2027-02-00",
+            "2027-02-30",
+            "2025-02-29",
+            "2100-02-29",
+        ] {
+            assert!(
+                parse_exam_date_ms(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+}

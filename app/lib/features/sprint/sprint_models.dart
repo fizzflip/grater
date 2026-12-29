@@ -1,4 +1,4 @@
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 
 /// Recorded in-memory attempt snapshot inside an active Sprint queue.
 class SavedAttempt {

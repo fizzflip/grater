@@ -9,6 +9,7 @@
 import 'api.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dto.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
@@ -36,16 +37,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
   CalibrationRowDto dco_decode_calibration_row_dto(dynamic raw);
 
   @protected
+  ConceptCardDto dco_decode_concept_card_dto(dynamic raw);
+
+  @protected
   DailyPlanDto dco_decode_daily_plan_dto(dynamic raw);
 
   @protected
   DetoxPrescriptionDto dco_decode_detox_prescription_dto(dynamic raw);
+
+  @protected
+  DiagnosticCheckpointDto dco_decode_diagnostic_checkpoint_dto(dynamic raw);
 
   @protected
   DiagnosticDashboardDto dco_decode_diagnostic_dashboard_dto(dynamic raw);
@@ -72,6 +82,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalibrationRowDto> dco_decode_list_calibration_row_dto(dynamic raw);
 
   @protected
+  List<ConceptCardDto> dco_decode_list_concept_card_dto(dynamic raw);
+
+  @protected
+  List<DiagnosticCheckpointDto> dco_decode_list_diagnostic_checkpoint_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<MistakeRowDto> dco_decode_list_mistake_row_dto(dynamic raw);
 
   @protected
@@ -87,10 +105,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RoiRowDto> dco_decode_list_roi_row_dto(dynamic raw);
 
   @protected
+  List<SavedQuestionRowDto> dco_decode_list_saved_question_row_dto(dynamic raw);
+
+  @protected
   List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
 
   @protected
   List<SprintHistoryRowDto> dco_decode_list_sprint_history_row_dto(dynamic raw);
+
+  @protected
+  List<SubjectMasteryDto> dco_decode_list_subject_mastery_dto(dynamic raw);
+
+  @protected
+  List<TopicProgressDto> dco_decode_list_topic_progress_dto(dynamic raw);
+
+  @protected
+  List<TopicQuestionRowDto> dco_decode_list_topic_question_row_dto(dynamic raw);
 
   @protected
   List<TopicTitleDto> dco_decode_list_topic_title_dto(dynamic raw);
@@ -105,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -117,16 +150,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuadrantRowDto dco_decode_quadrant_row_dto(dynamic raw);
 
   @protected
+  QuestionAnnotationDto dco_decode_question_annotation_dto(dynamic raw);
+
+  @protected
   QuestionDetailDto dco_decode_question_detail_dto(dynamic raw);
 
   @protected
   RoiRowDto dco_decode_roi_row_dto(dynamic raw);
 
   @protected
+  SavedQuestionRowDto dco_decode_saved_question_row_dto(dynamic raw);
+
+  @protected
   SearchHitDto dco_decode_search_hit_dto(dynamic raw);
 
   @protected
   SprintHistoryRowDto dco_decode_sprint_history_row_dto(dynamic raw);
+
+  @protected
+  SubjectMasteryDto dco_decode_subject_mastery_dto(dynamic raw);
+
+  @protected
+  TopicProgressDto dco_decode_topic_progress_dto(dynamic raw);
+
+  @protected
+  TopicQuestionRowDto dco_decode_topic_question_row_dto(dynamic raw);
 
   @protected
   TopicTitleDto dco_decode_topic_title_dto(dynamic raw);
@@ -164,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -172,10 +223,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ConceptCardDto sse_decode_concept_card_dto(SseDeserializer deserializer);
+
+  @protected
   DailyPlanDto sse_decode_daily_plan_dto(SseDeserializer deserializer);
 
   @protected
   DetoxPrescriptionDto sse_decode_detox_prescription_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DiagnosticCheckpointDto sse_decode_diagnostic_checkpoint_dto(
     SseDeserializer deserializer,
   );
 
@@ -208,6 +267,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ConceptCardDto> sse_decode_list_concept_card_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DiagnosticCheckpointDto> sse_decode_list_diagnostic_checkpoint_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MistakeRowDto> sse_decode_list_mistake_row_dto(
     SseDeserializer deserializer,
   );
@@ -229,12 +298,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RoiRowDto> sse_decode_list_roi_row_dto(SseDeserializer deserializer);
 
   @protected
+  List<SavedQuestionRowDto> sse_decode_list_saved_question_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SearchHitDto> sse_decode_list_search_hit_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   List<SprintHistoryRowDto> sse_decode_list_sprint_history_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SubjectMasteryDto> sse_decode_list_subject_mastery_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TopicProgressDto> sse_decode_list_topic_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TopicQuestionRowDto> sse_decode_list_topic_question_row_dto(
     SseDeserializer deserializer,
   );
 
@@ -253,6 +342,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -265,6 +357,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuadrantRowDto sse_decode_quadrant_row_dto(SseDeserializer deserializer);
 
   @protected
+  QuestionAnnotationDto sse_decode_question_annotation_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   QuestionDetailDto sse_decode_question_detail_dto(
     SseDeserializer deserializer,
   );
@@ -273,10 +370,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoiRowDto sse_decode_roi_row_dto(SseDeserializer deserializer);
 
   @protected
+  SavedQuestionRowDto sse_decode_saved_question_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
 
   @protected
   SprintHistoryRowDto sse_decode_sprint_history_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SubjectMasteryDto sse_decode_subject_mastery_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TopicProgressDto sse_decode_topic_progress_dto(SseDeserializer deserializer);
+
+  @protected
+  TopicQuestionRowDto sse_decode_topic_question_row_dto(
     SseDeserializer deserializer,
   );
 
@@ -320,6 +435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -332,11 +450,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_concept_card_dto(
+    ConceptCardDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_daily_plan_dto(DailyPlanDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_detox_prescription_dto(
     DetoxPrescriptionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_diagnostic_checkpoint_dto(
+    DiagnosticCheckpointDto self,
     SseSerializer serializer,
   );
 
@@ -374,6 +504,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_concept_card_dto(
+    List<ConceptCardDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_diagnostic_checkpoint_dto(
+    List<DiagnosticCheckpointDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mistake_row_dto(
     List<MistakeRowDto> self,
     SseSerializer serializer,
@@ -404,6 +546,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_saved_question_row_dto(
+    List<SavedQuestionRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_search_hit_dto(
     List<SearchHitDto> self,
     SseSerializer serializer,
@@ -412,6 +560,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_sprint_history_row_dto(
     List<SprintHistoryRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_subject_mastery_dto(
+    List<SubjectMasteryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_topic_progress_dto(
+    List<TopicProgressDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_topic_question_row_dto(
+    List<TopicQuestionRowDto> self,
     SseSerializer serializer,
   );
 
@@ -432,6 +598,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(
@@ -455,6 +624,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_question_annotation_dto(
+    QuestionAnnotationDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_question_detail_dto(
     QuestionDetailDto self,
     SseSerializer serializer,
@@ -464,11 +639,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_roi_row_dto(RoiRowDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_saved_question_row_dto(
+    SavedQuestionRowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_sprint_history_row_dto(
     SprintHistoryRowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_subject_mastery_dto(
+    SubjectMasteryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_topic_progress_dto(
+    TopicProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_topic_question_row_dto(
+    TopicQuestionRowDto self,
     SseSerializer serializer,
   );
 

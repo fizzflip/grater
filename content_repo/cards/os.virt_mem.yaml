@@ -1,0 +1,61 @@
+topic_id: os.virt_mem
+cards:
+  - id: card_os_virt_mem_paging
+    category: FORMULA_CLOZE
+    title: "How do I compute page-table size and multi-level paging levels?"
+    recognition_cue: "Virtual address space, page size P, PTE size e, physical address space, multilevel paging."
+    formula: '\text{PTEs per frame} = \left\lfloor \frac{P}{e} \right\rfloor, \quad \text{PT size (1-level)} = \frac{\text{VAS}}{P} \cdot e'
+    when_to_use: "Remember page table entries hold PFN (from physical address space), not VPN (from virtual address space)."
+    trap: "Never assume P / e is a power of 2; always take floor(P / e) when computing how many PTEs fit in one frame."
+    students_think: "Larger physical RAM always increases the number of entries in a process's page table."
+    actually: "Virtual address space / page size sets entry count; physical address space only sets frame bits inside each PTE."
+    compare:
+      - label: "Conventional page table"
+        detail: "Sized by virtual address space (per process)."
+      - label: "Inverted page table"
+        detail: "Sized by physical frames (one global table for the whole OS)."
+    mini_example: "32-bit VA, 4 KB page (12 offset), 4 B PTE -> 1024 PTEs/page (10 bits/level) -> 2-level table (10+10+12)."
+    exam_checklist:
+      - "Round PTE bit width up to whole bytes only if the prompt states byte-aligned entries."
+      - "Add extra page table access per level on a TLB miss."
+      - "Check whether the outer (root) page table must fit inside a single frame."
+
+  - id: card_os_virt_mem_tlb_emat
+    category: FORMULA_CLOZE
+    title: "How do I calculate Effective Memory Access Time (EMAT) with a TLB?"
+    recognition_cue: "TLB hit ratio h, TLB lookup time t_TLB, RAM access time t_m, optional page-fault rate p."
+    formula: '\text{EMAT} = h(t_{\text{TLB}} + t_m) + (1 - h)(t_{\text{TLB}} + (L + 1)t_m)'
+    when_to_use: "Plug in L = number of page-table levels (L = 1 for single-level paging -> 2*t_m on TLB miss)."
+    trap: "On a TLB miss in a 1-level page table, you pay 1 TLB lookup + 1 page-table RAM read + 1 data RAM read (not just 2*t_m)."
+    students_think: "TLB miss penalty replaces the TLB lookup time rather than adding to it."
+    actually: "You only know it missed after completing t_TLB (unless parallel lookup is specified)."
+    compare:
+      - label: "Sequential TLB + page table"
+        detail: "Hit pays t_TLB + t_m; miss pays t_TLB + (L+1)t_m."
+      - label: "Page fault rate p"
+        detail: "Dominates EMAT because disk service time (~ms) is ~10^5x RAM access time (~ns)."
+    mini_example: "h=0.9, t_TLB=10 ns, t_m=100 ns, 1-level: 0.9*(110) + 0.1*(210) = 120 ns."
+    exam_checklist:
+      - "Count L carefully: 2-level paging misses cost 3 RAM reads (L1 + L2 + data)."
+      - "Include TLB update time only if explicitly mentioned."
+      - "Convert ms and ns into a common unit before combining page-fault penalty."
+
+  - id: card_os_virt_mem_replace
+    category: TRAP
+    title: "How do I avoid off-by-one page faults in FIFO, LRU, and Optimal traces?"
+    recognition_cue: "Short reference string with f frames asking for page faults, hits, or Belady's anomaly."
+    formula: '\text{Page faults} = \text{compulsory misses} + \text{capacity/replacement misses}'
+    when_to_use: "Draw a clean f-row grid across the entire string and mark every column as H (hit) or F (fault)."
+    trap: "Only FIFO (and non-stack algorithms) can suffer Belady's anomaly; LRU and Optimal are stack algorithms and never get worse with more frames."
+    students_think: "Any reference string that triggers more faults with 4 frames than 3 frames breaks LRU."
+    actually: "LRU and Optimal satisfy the inclusion property: content(f) is always a subset of content(f + 1)."
+    compare:
+      - label: "FIFO"
+        detail: "Evicts oldest loaded page (hits do NOT refresh its queue age); prone to Belady's anomaly."
+      - label: "LRU / Optimal"
+        detail: "Stack algorithms; hits refresh recency (LRU); strictly non-increasing faults as f grows."
+    mini_example: "Classic Belady trigger for FIFO: 1,2,3,4,1,2,5,1,2,3,4,5 gives 9 faults at f=3 vs 10 faults at f=4."
+    exam_checklist:
+      - "Check whether the question asks for total page faults (including initial cold fills) or only replacements."
+      - "On LRU hits, immediately move the accessed page to most-recently-used position."
+      - "Re-verify ties in Optimal carefully (evict any page never used again first)."

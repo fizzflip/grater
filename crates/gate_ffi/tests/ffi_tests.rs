@@ -1,11 +1,13 @@
 //! Integration tests for the coarse `gate_ffi` API against local SQLite.
 
 use gate_ffi::api::{
-    export_user_data, finish_sprint_session, get_asset_bytes, get_daily_plan, get_diagnostics,
-    get_exam_date, get_mistakes, get_question_answer, get_question_detail, get_sprint_history,
-    get_topic_question_ids, get_topic_titles, get_user_prefs, init_engine, reset_progress,
-    search_offline, set_exam_date, set_user_pref, start_sprint_session, submit_attempt,
-    tag_attempt_error,
+    export_user_data, finish_sprint_session, get_asset_bytes, get_checkpoint_drill_ids,
+    get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date, get_mistakes,
+    get_question_annotation, get_question_answer, get_question_detail, get_saved_questions,
+    get_similar_questions, get_sprint_history, get_syllabus_progress, get_topic_cards,
+    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs, init_engine,
+    reset_progress, save_checkpoint, search_offline, set_exam_date, set_question_bookmark,
+    set_question_note, set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{
@@ -119,13 +121,18 @@ fn full_corpus_ffi_roundtrip() {
     let verdict = submit_attempt(
         None,
         "CS-2026-S1-Q1".into(),
-        r#"{"mode":"skipped"}"#.into(),
+        match q.q_type.as_str() {
+            "MCQ" => r#"{"mode":"mcq","idx":9}"#,
+            "MSQ" => r#"{"mode":"msq","mask":0}"#,
+            _ => r#"{"mode":"nat","value":9999999.0}"#,
+        }
+        .into(),
         "SURE".into(),
         0,
     )
     .unwrap();
     assert_eq!(verdict.fsrs_rating, 1);
-    assert!(!verdict.false_mastery);
+    assert!(verdict.false_mastery);
     assert!(!verdict.correct_answer_display.is_empty());
     tag_attempt_error(verdict.attempt_id, "CONCEPT_GAP".into()).unwrap();
 
@@ -371,12 +378,13 @@ fn error_paths_and_guardrails() {
     let bad_enc_bin = dir.path().join("bad_enc.bin");
     std::fs::write(&bad_enc_bin, b"\x01\x02\x03\x04").unwrap();
     let bc = Connection::open(&bad_enc_db).unwrap();
-    bc.execute_batch(
+    bc.execute_batch(&format!(
         "CREATE TABLE pack_meta (pack_id TEXT PRIMARY KEY, schema_ver INTEGER NOT NULL, content_ver TEXT NOT NULL, built_at_ms INTEGER NOT NULL);
-         INSERT INTO pack_meta VALUES ('bad_enc', 2, 'test', 0);
+         INSERT INTO pack_meta VALUES ('bad_enc', {}, 'test', 0);
          CREATE TABLE assets (asset_id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, encoding TEXT NOT NULL, byte_offset INTEGER NOT NULL, byte_len INTEGER NOT NULL);
          INSERT INTO assets VALUES ('a_bad_enc', 'image/webp', 'brotli', 0, 4);",
-    )
+        gate_storage::CONTENT_SCHEMA_VERSION
+    ))
     .unwrap();
     drop(bc);
     init_engine(
@@ -624,10 +632,16 @@ fn design_support_commands_round_trip() {
     let ids = get_topic_question_ids("coa.cache_mem".into(), 3).unwrap();
     let sid = start_sprint_session("DAILY_SPRINT".into()).unwrap();
     assert!(start_sprint_session("BOGUS".into()).is_err());
+    let q0 = get_question_detail(ids[0].clone()).unwrap();
+    let wrong0 = match q0.q_type.as_str() {
+        "MCQ" => r#"{"mode":"mcq","idx":9}"#,
+        "MSQ" => r#"{"mode":"msq","mask":0}"#,
+        _ => r#"{"mode":"nat","value":9999999.0}"#,
+    };
     let verdict = submit_attempt(
         Some(sid.clone()),
         ids[0].clone(),
-        r#"{"mode":"skipped"}"#.into(),
+        wrong0.into(),
         "SURE".into(),
         1000,
     )
@@ -639,17 +653,17 @@ fn design_support_commands_round_trip() {
     assert_eq!(history[0].session_id, sid);
     assert_eq!(history[0].mode, "DAILY_SPRINT");
     assert_eq!(history[0].total_questions, 1);
-    assert_eq!(history[0].skipped, 1);
+    assert_eq!(history[0].wrong, 1);
 
     tag_attempt_error(verdict.attempt_id.clone(), "CONCEPT_GAP".into()).unwrap();
-    assert!(!get_mistakes(30, None, 20).unwrap().is_empty());
+    assert!(!get_mistakes(30, None, false, None, 20).unwrap().is_empty());
     assert_eq!(
-        get_mistakes(30, Some("CONCEPT_GAP".into()), 20)
+        get_mistakes(30, Some("CONCEPT_GAP".into()), false, None, 20)
             .unwrap()
             .len(),
         1
     );
-    assert!(get_mistakes(30, Some("BAD_TAG".into()), 20).is_err());
+    assert!(get_mistakes(30, Some("BAD_TAG".into()), false, None, 20).is_err());
 
     let dash = get_diagnostics(30).unwrap();
     assert_eq!(dash.sprints_count, 1);
@@ -661,7 +675,7 @@ fn design_support_commands_round_trip() {
     assert!(export.contains(&sid));
 
     reset_progress().unwrap();
-    assert!(get_mistakes(30, None, 20).unwrap().is_empty());
+    assert!(get_mistakes(30, None, false, None, 20).unwrap().is_empty());
     assert!(get_sprint_history(10).unwrap().is_empty());
     let prefs_after = get_user_prefs().unwrap();
     assert!(prefs_after.iter().all(|p| p.key != "focus_subjects"));
@@ -724,4 +738,211 @@ fn orphaned_sessions_finalize_on_reinit() {
     assert!(history[0].finished_at_ms.is_some());
     assert!((history[0].total_score - (-2.0 / 3.0)).abs() < 1e-4);
     assert!((history[0].neg_bleed - (2.0 / 3.0)).abs() < 1e-4);
+}
+
+#[test]
+fn phase1_and_phase2_commands_end_to_end() {
+    let _guard = lock_runtime();
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    let (Some(content), Some(assets)) = (compiled_content_db(&root), compiled_assets_bin(&root))
+    else {
+        return;
+    };
+    let dir = TempDirGuard::new("ffi_p12");
+    init_engine(
+        dir.path().join("user.db").to_string_lossy().into_owned(),
+        content.to_string_lossy().into_owned(),
+        assets.to_string_lossy().into_owned(),
+        0,
+        -1,
+        "dev_p12".into(),
+        "2027-02-07".into(),
+    )
+    .unwrap();
+
+    // Similar questions in coa.cache_mem (BM25 keyword overlap).
+    let sim = get_similar_questions("CS-2026-S1-Q38".into(), 3).unwrap();
+    assert!(!sim.is_empty());
+    assert!(sim.iter().all(|h| h.entity_id != "CS-2026-S1-Q38"));
+    assert!(sim.iter().all(|h| h.topic_id == "coa.cache_mem"));
+
+    // Authored concept cards compiled with callout & table blocks.
+    let cards = get_topic_cards("coa.cache_mem".into()).unwrap();
+    assert!(!cards.is_empty());
+    assert!(
+        cards
+            .iter()
+            .any(|c| c.ast_json.contains("\"t\":\"callout\""))
+    );
+    assert!(cards.iter().any(|c| c.ast_json.contains("\"t\":\"table\"")));
+
+    // FTS search surfaces CARD entries.
+    let card_hits = search_offline("associativity tag".into(), 20).unwrap();
+    assert!(card_hits.iter().any(|h| h.entity_type == "CARD"));
+
+    // Syllabus progress covers 56 topics (54 active + 2 deprecated).
+    let syllabus = get_syllabus_progress().unwrap();
+    assert_eq!(syllabus.len(), 56);
+    assert_eq!(syllabus.iter().filter(|t| !t.deprecated_2027).count(), 54);
+    assert_eq!(syllabus.iter().filter(|t| t.deprecated_2027).count(), 2);
+
+    // Topic PYQ sheet honors year filter + repeat_of schema v3.
+    let recent_cache =
+        get_topic_questions("coa.cache_mem".into(), Some(2020), Some(2026), true, 100).unwrap();
+    assert!(!recent_cache.is_empty());
+    assert!(
+        recent_cache
+            .iter()
+            .all(|q| q.gradeable && q.year.unwrap_or(0) >= 2020)
+    );
+    let repeated = get_question_detail("CS-1994-Q73".into()).unwrap();
+    assert_eq!(repeated.repeat_of.as_deref(), Some("CS-1992-Q28"));
+
+    // Bookmarks, 500-char note cap, export, and Saved list.
+    set_question_bookmark("CS-2026-S1-Q38".into(), true).unwrap();
+    set_question_note("CS-2026-S1-Q38".into(), "  Check index bits  ".into()).unwrap();
+    assert!(set_question_note("CS-2026-S1-Q38".into(), "x".repeat(501)).is_err());
+    let ann = get_question_annotation("CS-2026-S1-Q38".into()).unwrap();
+    assert!(ann.is_bookmarked);
+    assert_eq!(ann.note_text, "Check index bits");
+    let saved = get_saved_questions(None, 50).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].item_id, "CS-2026-S1-Q38");
+    assert_eq!(
+        get_saved_questions(Some("coa.cache_mem".into()), 50)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        get_saved_questions(Some("os.virt_mem".into()), 50)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Early manual save (< 10 attempts) must NOT lock out the real 10-attempt auto-Baseline.
+    let early = save_checkpoint("Day 1 note".into()).unwrap();
+    assert!(!early.is_baseline);
+
+    // 10 non-skipped attempts trigger automatic Baseline checkpoint; due_only uses fsrs_states.
+    let pool = get_topic_question_ids("coa.cache_mem".into(), 10).unwrap();
+    let pool_os = get_topic_question_ids("os.virt_mem".into(), 5).unwrap();
+    let mut all_ids = pool;
+    all_ids.extend(pool_os);
+    for qid in all_ids.iter().take(10) {
+        let q = get_question_detail(qid.clone()).unwrap();
+        let wrong = match q.q_type.as_str() {
+            "MCQ" => r#"{"mode":"mcq","idx":9}"#,
+            "MSQ" => r#"{"mode":"msq","mask":0}"#,
+            _ => r#"{"mode":"nat","value":9999999.0}"#,
+        };
+        submit_attempt(None, qid.clone(), wrong.into(), "SURE".into(), 30_000).unwrap();
+    }
+    let cps = get_checkpoints().unwrap();
+    assert!(cps.iter().any(|c| c.is_baseline && c.attempts_n >= 10));
+    let manual = save_checkpoint("Mid-check".into()).unwrap();
+    assert!(!manual.is_baseline);
+    assert_eq!(get_checkpoints().unwrap().len(), cps.len() + 1);
+
+    let drill = get_checkpoint_drill_ids(8).unwrap();
+    assert!(!drill.is_empty());
+
+    // Force one item due in user DB and verify due_only matches fsrs_states & topic_id filter.
+    {
+        let uconn = Connection::open(dir.path().join("user.db")).unwrap();
+        uconn
+            .execute(
+                "UPDATE fsrs_states SET due_at_ms = 1 WHERE item_id = ?1",
+                params![all_ids[0]],
+            )
+            .unwrap();
+    }
+    let due_mistakes = get_mistakes(1, None, true, None, 50).unwrap();
+    assert!(due_mistakes.iter().any(|m| m.item_id == all_ids[0]));
+    assert!(
+        get_mistakes(1, None, true, Some("coa.cache_mem".into()), 50)
+            .unwrap()
+            .iter()
+            .any(|m| m.item_id == all_ids[0])
+    );
+    assert!(
+        get_mistakes(1, None, true, Some("os.virt_mem".into()), 50)
+            .unwrap()
+            .iter()
+            .all(|m| m.item_id != all_ids[0])
+    );
+
+    // UTF-8 curly apostrophe regression: CS-1995-Q8 title is "Belady’s anomaly".
+    let belady = get_similar_questions("CS-1995-Q8".into(), 3).unwrap();
+    assert!(belady.iter().all(|h| h.entity_id != "CS-1995-Q8"));
+
+    // Skip must not pollute mistakes_count or get_mistakes.
+    let before_skips = get_mistakes(30, None, false, None, 200).unwrap().len();
+    submit_attempt(
+        None,
+        all_ids[10].clone(),
+        r#"{"mode":"skipped"}"#.into(),
+        "SURE".into(),
+        1_000,
+    )
+    .unwrap();
+    assert_eq!(
+        get_mistakes(30, None, false, None, 200).unwrap().len(),
+        before_skips
+    );
+
+    // set_user_pref("exam_date_iso", ...) must validate strictly and update exam_date.
+    assert!(set_user_pref("exam_date_iso".into(), "\"bad-date\"".into()).is_err());
+    set_user_pref("exam_date_iso".into(), "\"2027-02-14\"".into()).unwrap();
+    assert_eq!(get_exam_date().unwrap().as_deref(), Some("2027-02-14"));
+
+    // Structured export v3: checkpoint snapshot is an object, not double-encoded JSON string.
+    let exported = export_user_data().unwrap();
+    let exported_val: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(exported_val["version"], 3);
+    assert!(exported_val["checkpoints"][0]["snapshot"].is_object());
+    assert!(exported.contains("\"bookmarks\""));
+    assert!(exported.contains("Check index bits"));
+
+    // EXPLAIN QUERY PLAN: neither get_topic_questions nor get_similar_questions scans search_fts.
+    {
+        let uconn =
+            StorageEngine::open_user_readonly(&dir.path().join("user.db"), &content).unwrap();
+        let plan_topic: Vec<String> = uconn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT q.id, q.search_title FROM content.questions q
+                 WHERE q.topic_id = 'coa.cache_mem'
+                 ORDER BY q.year DESC, q.id ASC LIMIT 100",
+            )
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(
+            plan_topic.iter().any(|p| p.contains("idx_q_topic")),
+            "expected idx_q_topic in {plan_topic:?}"
+        );
+        let plan_sim: Vec<String> = uconn
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                 SELECT topic_id, search_title, prompt_ast, solution_ast
+                 FROM content.questions WHERE id = 'CS-1995-Q8' LIMIT 1",
+            )
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(
+            !plan_sim.iter().any(|p| p.contains("search_fts")),
+            "unexpected search_fts scan in {plan_sim:?}"
+        );
+    }
+
+    // Atomic reset clears bookmarks & checkpoints too.
+    reset_progress().unwrap();
+    assert!(get_saved_questions(None, 50).unwrap().is_empty());
+    assert!(get_checkpoints().unwrap().is_empty());
 }

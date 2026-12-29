@@ -2,11 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../theme/app_icons.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/exam_date_picker.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/shared_components.dart';
 import '../../widgets/sprint_dialogs.dart';
 import '../settings/settings_screen.dart';
 
@@ -45,7 +46,7 @@ class TodayScreen extends ConsumerWidget {
       cs.error,
     ),
     rust_api.PlanBucketDto.prereqRemediation => (
-      PhosphorIconsRegular.gitBranch,
+      PhosphorIconsRegular.treeStructure,
       cs.secondary,
     ),
   };
@@ -55,9 +56,17 @@ class TodayScreen extends ConsumerWidget {
     final budget = ref.watch(budgetMinsProvider);
     final planAsync = ref.watch(dailyPlanProvider);
     final examIso = ref.watch(examDateProvider.select((a) => a.value));
+    final checkpointsAsync = ref.watch(checkpointsProvider);
     final titles = ref.watch(
       topicTitlesProvider.select((a) => a.value ?? const <String, String>{}),
     );
+    final checkpoints = checkpointsAsync.value;
+    final phaseLine = checkpoints == null
+        ? null
+        : checkpoints.isEmpty
+        ? 'Baseline saves automatically after 10 graded attempts'
+        : '${checkpoints.first.topicsMastered}/${checkpoints.first.topicsTotal} active topics mastered · '
+              '${checkpoints.first.label}';
 
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
@@ -82,10 +91,13 @@ class TodayScreen extends ConsumerWidget {
       ),
       body: planAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error building plan: $e')),
+        error: (e, _) => AsyncErrorRetryView(
+          message: 'Error building plan: $e',
+          onRetry: () => ref.invalidate(dailyPlanProvider),
+        ),
         data: (plan) {
           final questionIds = plan.items.map((i) => i.itemId).toList();
-          // Use Rust's exam countdown so Today matches FSRS's retention ratchet.
+          // Use Rust's exam countdown so Today matches FSRS's target retention.
           final daysLeft = examIso == null ? null : plan.daysToExam;
           final bucketCounts = <rust_api.PlanBucketDto, int>{};
           for (final item in plan.items) {
@@ -93,7 +105,7 @@ class TodayScreen extends ConsumerWidget {
           }
 
           return ResponsiveColumn(
-            maxWidth: 768,
+            maxWidth: GraterTokens.readingMaxWidth,
             child: CustomScrollView(
               slivers: [
                 SliverPadding(
@@ -123,6 +135,18 @@ class TodayScreen extends ConsumerWidget {
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
+                        if (phaseLine != null) ...[
+                          const SizedBox(height: GraterTokens.xs),
+                          Text(
+                            phaseLine,
+                            style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (daysLeft == null) ...[
                           const SizedBox(height: GraterTokens.sm),
                           Align(
@@ -147,24 +171,49 @@ class TodayScreen extends ConsumerWidget {
                           runSpacing: GraterTokens.sm,
                           children: [
                             for (final entry in bucketCounts.entries)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: GraterTokens.md,
-                                  vertical: GraterTokens.xs,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: cs.surfaceContainer,
-                                  borderRadius: BorderRadius.circular(9999),
-                                ),
-                                child: Text(
-                                  '${_bucketLabel(entry.key)}: ${entry.value}',
-                                  style: tt.labelMedium?.copyWith(
-                                    color: cs.onSurface,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
+                              Builder(
+                                builder: (_) {
+                                  final (_, dotColor) = _bucketStyle(
+                                    entry.key,
+                                    cs,
+                                    dark,
+                                  );
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: GraterTokens.md,
+                                      vertical: GraterTokens.xs,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: cs.surfaceContainer,
+                                      borderRadius: BorderRadius.circular(
+                                        GraterTokens.radiusFull,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 8,
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: dotColor,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: GraterTokens.xs),
+                                        Text(
+                                          '${_bucketLabel(entry.key)}: ${entry.value}',
+                                          style: tt.labelMedium?.copyWith(
+                                            color: cs.onSurface,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -255,72 +304,121 @@ class TodayScreen extends ConsumerWidget {
                   ),
                 ),
                 // Open lazy divide-y queue list (no enclosing card).
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    GraterTokens.pageMargin,
-                    0,
-                    GraterTokens.pageMargin,
-                    GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  sliver: SliverList.separated(
-                    itemCount: plan.items.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (ctx, idx) {
-                      final item = plan.items[idx];
-                      final (icon, iconColor) = _bucketStyle(
-                        item.bucket,
-                        cs,
-                        dark,
-                      );
-                      return Semantics(
-                        hint: 'Starts a focused drill for this topic',
-                        child: InkWell(
-                          onTap: () => launchTopicDrillWithFeedback(
-                            ctx,
-                            ref,
-                            topicId: item.topicId,
-                            topicTitle: titles[item.topicId] ?? item.topicId,
-                            originTab: 0,
-                            leadItemId: item.itemId,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: GraterTokens.md,
-                            ),
-                            child: Row(
-                              children: [
-                                PhosphorIcon(icon, size: 20, color: iconColor),
-                                const SizedBox(width: GraterTokens.md),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${titles[item.topicId] ?? item.topicId}'
-                                        ' · ${_bucketLabel(item.bucket)}',
-                                        style: tt.titleSmall,
+                if (plan.items.isEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      GraterTokens.pageMargin,
+                      GraterTokens.lg,
+                      GraterTokens.pageMargin,
+                      GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    sliver: const SliverToBoxAdapter(
+                      child: EmptyStateView(
+                        icon: PhosphorIconsRegular.checkCircle,
+                        title: 'Nothing queued right now',
+                        subtitle:
+                            'Increase your daily budget in Settings or drill any topic from Progress → Syllabus.',
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      GraterTokens.pageMargin,
+                      0,
+                      GraterTokens.pageMargin,
+                      GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    sliver: SliverList.separated(
+                      itemCount: plan.items.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (ctx, idx) {
+                        final item = plan.items[idx];
+                        final (icon, iconColor) = _bucketStyle(
+                          item.bucket,
+                          cs,
+                          dark,
+                        );
+                        final title = titles[item.topicId] ?? item.topicId;
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Semantics(
+                                button: true,
+                                hint: 'Starts a focused drill for $title',
+                                child: InkWell(
+                                  onTap: () => launchTopicDrillWithFeedback(
+                                    ctx,
+                                    ref,
+                                    topicId: item.topicId,
+                                    topicTitle: title,
+                                    originTab: 0,
+                                    leadItemId: item.itemId,
+                                  ),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: 56,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: GraterTokens.md,
                                       ),
-                                      const SizedBox(height: GraterTokens.xs),
-                                      Text(item.rationale, style: tt.bodySmall),
-                                    ],
+                                      child: Row(
+                                        children: [
+                                          PhosphorIcon(
+                                            icon,
+                                            size: 20,
+                                            color: iconColor,
+                                          ),
+                                          const SizedBox(
+                                            width: GraterTokens.md,
+                                          ),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '$title · ${_bucketLabel(item.bucket)}',
+                                                  style: tt.titleSmall,
+                                                ),
+                                                const SizedBox(
+                                                  height: GraterTokens.xs,
+                                                ),
+                                                Text(
+                                                  item.rationale,
+                                                  style: tt.bodySmall,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(
+                                            width: GraterTokens.xs,
+                                          ),
+                                          Text(
+                                            '${(item.estSecs / 60).ceil()}m',
+                                            style: GraterTokens.captionMono
+                                                .copyWith(
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: GraterTokens.sm),
-                                Text(
-                                  '${(item.estSecs / 60).ceil()}m',
-                                  style: GraterTokens.captionMono.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
+                            TopicRevisionAction(
+                              topicId: item.topicId,
+                              topicTitle: title,
+                              compact: true,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                ),
               ],
             ),
           );

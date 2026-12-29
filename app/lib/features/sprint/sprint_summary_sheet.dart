@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
@@ -31,6 +31,7 @@ class SprintSummarySheet extends StatelessWidget {
   final List<rust_api.AttemptVerdictDto> verdicts;
   final List<SprintReview> reviews;
   final int elapsedMs;
+  final int? totalQuestions;
   final double targetRetention;
   final ScrollController? scrollController;
   final VoidCallback onClose;
@@ -43,6 +44,7 @@ class SprintSummarySheet extends StatelessWidget {
     required this.verdicts,
     this.reviews = const [],
     required this.elapsedMs,
+    this.totalQuestions,
     this.targetRetention = 0.90,
     this.scrollController,
     required this.onClose,
@@ -102,7 +104,7 @@ class SprintSummarySheet extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: GraterTokens.sm),
                 child: Text(
-                  '${verdicts.length} / ${verdicts.length}',
+                  '${verdicts.length} / ${totalQuestions ?? verdicts.length}',
                   style: GraterTokens.captionMono.copyWith(color: cs.primary),
                 ),
               ),
@@ -438,44 +440,24 @@ class SprintSummarySheet extends StatelessWidget {
           ),
         ),
         GraterBottomActionBar(
-          maxWidth: GraterTokens.sprintMaxWidth,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          maxWidth: GraterTokens.readingMaxWidth,
+          child: Row(
             children: [
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
+              Expanded(
+                child: OutlinedButton(
                   onPressed: onViewProgress,
                   child: const Text('View Progress'),
                 ),
               ),
-              const SizedBox(height: GraterTokens.sm),
-              if (onReviewAnswers != null)
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: onReviewAnswers,
-                        child: const Text('Review answers'),
-                      ),
-                    ),
-                    const SizedBox(width: GraterTokens.sm),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: onClose,
-                        child: const Text('Close summary'),
-                      ),
-                    ),
-                  ],
-                )
-              else
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: onClose,
-                    child: const Text('Close summary'),
+              if (onReviewAnswers != null) ...[
+                const SizedBox(width: GraterTokens.sm),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: onReviewAnswers,
+                    child: const Text('Review answers'),
                   ),
                 ),
+              ],
             ],
           ),
         ),

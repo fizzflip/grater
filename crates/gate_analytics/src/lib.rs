@@ -74,6 +74,18 @@ pub fn query_roi(conn: &Connection, now_ms: i64, limit: u32) -> Result<Vec<RoiRo
     }
     let fsrs = FSRS::default();
     let retrievability = topic_retrievabilities(conn, &fsrs, now_ms)?;
+    query_roi_with_recalls(conn, &retrievability, limit)
+}
+
+/// Computes ROI rows from precomputed live FSRS-7 topic retrievabilities (avoids redundant FSRS work).
+pub fn query_roi_with_recalls(
+    conn: &Connection,
+    retrievability: &HashMap<String, f64>,
+    limit: u32,
+) -> Result<Vec<RoiRow>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
     let mut scored: Vec<(f64, RoiRow)> = Vec::new();
     {
         let mut stmt = conn.prepare_cached(
@@ -165,6 +177,18 @@ pub fn build_dashboard(
     now_ms: i64,
     window_days: u32,
 ) -> Result<DiagnosticDashboard> {
+    let fsrs = FSRS::default();
+    let retrievability = topic_retrievabilities(conn, &fsrs, now_ms)?;
+    build_dashboard_with_recalls(conn, now_ms, window_days, &retrievability)
+}
+
+/// Same as [`build_dashboard`], reusing caller-computed live FSRS-7 topic retrievabilities.
+pub fn build_dashboard_with_recalls(
+    conn: &Connection,
+    now_ms: i64,
+    window_days: u32,
+    retrievability: &HashMap<String, f64>,
+) -> Result<DiagnosticDashboard> {
     let since_ms = now_ms.saturating_sub(i64::from(window_days).saturating_mul(MS_PER_DAY_MS));
     let since_7d_ms = now_ms.saturating_sub(7 * MS_PER_DAY_MS);
     let min_since = since_ms.min(since_7d_ms);
@@ -221,11 +245,11 @@ pub fn build_dashboard(
             let ts: i64 = r.get(9)?;
             let marks: f64 = r.get(10)?;
 
-            if ts >= since_ms && (is_correct == 0 || error_tag.is_some()) {
-                mistakes_count = mistakes_count.saturating_add(1);
-            }
             if is_skipped != 0 {
                 continue;
+            }
+            if ts >= since_ms && (is_correct == 0 || error_tag.is_some()) {
+                mistakes_count = mistakes_count.saturating_add(1);
             }
 
             if ts >= since_7d_ms {
@@ -338,7 +362,7 @@ pub fn build_dashboard(
         })
         .collect();
 
-    let top_roi = query_roi(conn, now_ms, 10)?;
+    let top_roi = query_roi_with_recalls(conn, retrievability, 10)?;
 
     let detox_metrics = DetoxMetrics {
         total_bleed,

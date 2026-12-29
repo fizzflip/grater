@@ -13,13 +13,19 @@ abstract final class GraterTokens {
   static const radius = 8.0;
   static const radiusMd = 12.0;
   static const radiusLg = 16.0;
+  static const radiusFull = 9999.0;
 
   static const stateChange = Duration(milliseconds: 250);
   static const motionCurve = Cubic(0.22, 1, 0.36, 1);
 
   static const cropPaper = Color(0xFFFFFFFF);
   static const fastWrong = Color(0xFFE65100);
-  static const sprintMaxWidth = 760.0;
+  static Color fastWrongColor(bool dark) =>
+      Color(dark ? 0xFFFF9E66 : 0xFFE65100);
+  static const compactMaxWidth = 480.0;
+  static const readingMaxWidth = 760.0;
+  static const dashboardMaxWidth = 920.0;
+  static const sprintMaxWidth = readingMaxWidth;
   static const wideBreakpoint = 900.0;
 
   static Color success(bool dark) => Color(dark ? 0xFF86D996 : 0xFF146C2E);
@@ -242,6 +248,16 @@ ThemeData graterTheme(Brightness brightness) {
       headlineMedium: const TextStyle(
         fontSize: 20,
         height: 28 / 20,
+        fontWeight: FontWeight.w600,
+      ),
+      headlineSmall: const TextStyle(
+        fontSize: 18,
+        height: 24 / 18,
+        fontWeight: FontWeight.w600,
+      ),
+      titleLarge: const TextStyle(
+        fontSize: 18,
+        height: 24 / 18,
         fontWeight: FontWeight.w600,
       ),
       titleMedium: const TextStyle(

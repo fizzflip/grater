@@ -3,17 +3,18 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/shared_components.dart';
 
 Color quadrantColor(String quadrant, ColorScheme cs, bool dark) =>
     switch (quadrant) {
       'FAST_RIGHT' => GraterTokens.success(dark),
       'SLOW_RIGHT' => GraterTokens.warning(dark),
-      'FAST_WRONG' => GraterTokens.fastWrong,
+      'FAST_WRONG' => GraterTokens.fastWrongColor(dark),
       _ => cs.error,
     };
 
@@ -34,11 +35,15 @@ Color _confidenceBarColor(String confidence, ColorScheme cs) =>
 class DetoxCalloutSection extends StatelessWidget {
   final rust_api.DetoxPrescriptionDto prescription;
   final String reason;
+  final VoidCallback? onStartDetoxDrill;
+  final bool busy;
 
   const DetoxCalloutSection({
     super.key,
     required this.prescription,
     required this.reason,
+    this.onStartDetoxDrill,
+    this.busy = false,
   });
 
   @override
@@ -52,107 +57,63 @@ class DetoxCalloutSection extends StatelessWidget {
         color: GraterTokens.warningContainer(dark),
         borderRadius: BorderRadius.circular(GraterTokens.radiusLg),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLowest.withValues(
-                alpha: dark ? 0.25 : 0.7,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLowest.withValues(
+                    alpha: dark ? 0.25 : 0.7,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: PhosphorIcon(
+                  PhosphorIconsRegular.firstAidKit,
+                  size: 22,
+                  color: GraterTokens.onWarningContainer(dark),
+                ),
               ),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: PhosphorIcon(
-              PhosphorIconsRegular.firstAidKit,
-              size: 22,
-              color: GraterTokens.onWarningContainer(dark),
-            ),
-          ),
-          const SizedBox(width: GraterTokens.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Detox: ${_detoxLabel(prescription)}',
-                  style: tt.titleMedium?.copyWith(
-                    color: GraterTokens.onWarningContainer(dark),
-                  ),
+              const SizedBox(width: GraterTokens.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Detox: ${_detoxLabel(prescription)}',
+                      style: tt.titleMedium?.copyWith(
+                        color: GraterTokens.onWarningContainer(dark),
+                      ),
+                    ),
+                    const SizedBox(height: GraterTokens.xs),
+                    Text(
+                      reason,
+                      style: tt.bodyMedium?.copyWith(
+                        color: GraterTokens.onWarningContainer(dark),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: GraterTokens.xs),
-                Text(
-                  reason,
-                  style: tt.bodyMedium?.copyWith(
-                    color: GraterTokens.onWarningContainer(dark),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class MistakesEntryCard extends StatelessWidget {
-  final int mistakesCount;
-  final int sprintsCount;
-  final VoidCallback onTap;
-
-  const MistakesEntryCard({
-    super.key,
-    required this.mistakesCount,
-    required this.sprintsCount,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return GraterCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(GraterTokens.md),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: cs.secondaryContainer,
-              shape: BoxShape.circle,
+          if (onStartDetoxDrill != null) ...[
+            const SizedBox(height: GraterTokens.md),
+            FilledButton.icon(
+              onPressed: busy ? null : onStartDetoxDrill,
+              style: FilledButton.styleFrom(
+                backgroundColor: GraterTokens.warning(dark),
+                foregroundColor: GraterTokens.onWarning(dark),
+              ),
+              icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
+              label: const Text('Start Detox drill'),
             ),
-            alignment: Alignment.center,
-            child: PhosphorIcon(
-              PhosphorIconsRegular.clockCounterClockwise,
-              size: 20,
-              color: cs.onSecondaryContainer,
-            ),
-          ),
-          const SizedBox(width: GraterTokens.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Mistakes', style: tt.titleSmall),
-                Text(
-                  '$mistakesCount missed questions · $sprintsCount completed sprints',
-                  style: tt.bodySmall?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          PhosphorIcon(
-            PhosphorIconsRegular.caretRight,
-            size: 18,
-            color: cs.onSurfaceVariant,
-          ),
+          ],
         ],
       ),
     );
@@ -174,6 +135,24 @@ class QuadrantsSection extends StatelessWidget {
     required this.quadrants,
     required this.titles,
   });
+
+  String _a11ySummary() {
+    var fr = 0, sr = 0, fw = 0, sw = 0;
+    for (final q in quadrants) {
+      switch (q.quadrant) {
+        case 'FAST_RIGHT':
+          fr++;
+        case 'SLOW_RIGHT':
+          sr++;
+        case 'FAST_WRONG':
+          fw++;
+        default:
+          sw++;
+      }
+    }
+    return 'Speed versus accuracy scatter plot across ${quadrants.length} topics: '
+        '$fr fast right, $sr slow right, $fw fast wrong, $sw slow wrong.';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -208,7 +187,11 @@ class QuadrantsSection extends StatelessWidget {
                     textAlign: TextAlign.center,
                   ),
                 )
-              : _QuadrantsChart(quadrants: quadrants, titles: titles),
+              : Semantics(
+                  label: _a11ySummary(),
+                  image: true,
+                  child: _QuadrantsChart(quadrants: quadrants, titles: titles),
+                ),
         ),
         const SizedBox(height: GraterTokens.sm),
         Wrap(
@@ -392,7 +375,9 @@ class CalibrationSection extends StatelessWidget {
                   LinearProgressIndicator(
                     value: (c.actualAccPct / 100.0).clamp(0.0, 1.0),
                     minHeight: 8,
-                    borderRadius: BorderRadius.circular(9999),
+                    borderRadius: BorderRadius.circular(
+                      GraterTokens.radiusFull,
+                    ),
                     backgroundColor: cs.surfaceContainerHighest,
                     color: _confidenceBarColor(c.confidence, cs),
                   ),
@@ -438,39 +423,51 @@ class BleedSection extends StatelessWidget {
         else
           for (var i = 0; i < bleed.length; i++) ...[
             if (i > 0) const Divider(height: 1),
-            InkWell(
-              onTap: () => onDrillTopic(bleed[i].topicId),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: GraterTokens.md),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            titles[bleed[i].topicId] ?? bleed[i].topicId,
-                            style: tt.titleSmall,
-                          ),
-                          Text(
-                            '${bleed[i].negMistakes} penalties · '
-                            '${bleed[i].recklessGuesses} wild guesses',
-                            style: tt.bodySmall?.copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+            Semantics(
+              button: true,
+              hint: 'Starts a topic drill',
+              child: InkWell(
+                onTap: () => onDrillTopic(bleed[i].topicId),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: GraterTokens.md,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              titles[bleed[i].topicId] ?? bleed[i].topicId,
+                              style: tt.titleSmall,
                             ),
-                          ),
-                        ],
+                            Text(
+                              '${bleed[i].negMistakes} penalties · '
+                              '${bleed[i].recklessGuesses} wild guesses',
+                              style: tt.bodySmall?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    Text(
-                      '-${bleed[i].marksBled.toStringAsFixed(2)}',
-                      style: GraterTokens.mono(
-                        size: 14,
-                      ).copyWith(color: cs.error),
-                    ),
-                  ],
+                      Text(
+                        '-${bleed[i].marksBled.toStringAsFixed(2)}',
+                        style: GraterTokens.mono(
+                          size: 14,
+                        ).copyWith(color: cs.error),
+                      ),
+                      const SizedBox(width: GraterTokens.xs),
+                      PhosphorIcon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -494,6 +491,7 @@ class TopRoiSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -510,44 +508,276 @@ class TopRoiSection extends StatelessWidget {
         else
           for (var i = 0; i < topRoi.length; i++) ...[
             if (i > 0) const Divider(height: 1),
-            InkWell(
-              onTap: () => onDrillTopic(topRoi[i].topicId),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: GraterTokens.md),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${titles[topRoi[i].topicId] ?? topRoi[i].topicId} '
-                            '(${topRoi[i].domain.toUpperCase()})',
-                            style: tt.titleSmall,
-                          ),
-                          Text(
-                            'Weight: ${topRoi[i].csWeight.toStringAsFixed(1)}m · '
-                            'Mastery: ${(topRoi[i].mastery * 100).toStringAsFixed(0)}%',
-                            style: tt.bodySmall?.copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+            Semantics(
+              button: true,
+              hint: 'Starts a topic drill',
+              child: InkWell(
+                onTap: () => onDrillTopic(topRoi[i].topicId),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: GraterTokens.md,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${titles[topRoi[i].topicId] ?? topRoi[i].topicId} '
+                              '(${topRoi[i].domain.toUpperCase()})',
+                              style: tt.titleSmall,
                             ),
-                          ),
-                        ],
+                            Text(
+                              'Weight: ${topRoi[i].csWeight.toStringAsFixed(1)}m · '
+                              'Mastery: ${(topRoi[i].mastery * 100).toStringAsFixed(0)}%',
+                              style: tt.bodySmall?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: GraterTokens.sm),
-                    StatusBadge(
-                      label:
-                          '${topRoi[i].roiMarksPerHr.toStringAsFixed(2)} m/hr',
-                    ),
-                  ],
+                      const SizedBox(width: GraterTokens.sm),
+                      StatusBadge(
+                        label:
+                            '${topRoi[i].roiMarksPerHr.toStringAsFixed(2)} m/hr',
+                      ),
+                      const SizedBox(width: GraterTokens.xs),
+                      PhosphorIcon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ],
       ],
+    );
+  }
+}
+
+class CheckpointComparisonCard extends StatelessWidget {
+  final List<rust_api.DiagnosticCheckpointDto> checkpoints;
+  final bool saving;
+  final String? error;
+  final VoidCallback? onRetry;
+  final VoidCallback onSaveCheckpoint;
+  final VoidCallback onStartWeeklyDrill;
+
+  const CheckpointComparisonCard({
+    super.key,
+    required this.checkpoints,
+    required this.saving,
+    this.error,
+    this.onRetry,
+    required this.onSaveCheckpoint,
+    required this.onStartWeeklyDrill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    rust_api.DiagnosticCheckpointDto? baseline;
+    for (final c in checkpoints) {
+      if (c.isBaseline) baseline = c;
+    }
+    baseline ??= checkpoints.isNotEmpty ? checkpoints.last : null;
+    final latest = checkpoints.isNotEmpty ? checkpoints.first : null;
+    final baselineDto = baseline;
+    final hasPair =
+        baselineDto != null &&
+        latest != null &&
+        baselineDto.checkpointId != latest.checkpointId;
+
+    final subjectDeltas =
+        <({String domain, int mastered, int deltaMastered, double deltaRec})>[];
+    if (hasPair) {
+      final baseByDom = {for (final s in baselineDto.subjects) s.domain: s};
+      for (final s in latest.subjects) {
+        final b = baseByDom[s.domain];
+        if (b == null) continue;
+        subjectDeltas.add((
+          domain: s.domain,
+          mastered: s.mastered,
+          deltaMastered: s.mastered - b.mastered,
+          deltaRec: s.avgRecallPct - b.avgRecallPct,
+        ));
+      }
+    }
+
+    return GraterCard(
+      surfaceColor: cs.surfaceContainerLow,
+      padding: const EdgeInsets.all(GraterTokens.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('Checkpoints & Readiness', style: tt.titleMedium),
+              ),
+              if (latest != null)
+                StatusBadge(
+                  label: latest.label,
+                  background: cs.surfaceContainerHigh,
+                  foreground: cs.onSurface,
+                ),
+            ],
+          ),
+          const SizedBox(height: GraterTokens.xs),
+          if (error != null)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Could not load checkpoints: $error',
+                    style: tt.bodySmall?.copyWith(color: cs.error),
+                  ),
+                ),
+                if (onRetry != null)
+                  TextButton(onPressed: onRetry, child: const Text('Retry')),
+              ],
+            )
+          else if (latest == null)
+            Text(
+              'A baseline snapshot is saved automatically after 10 graded attempts, '
+              'then every 7 days. Metrics blend 30-day accuracy/bleed with live FSRS-7 mastery.',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            )
+          else if (!hasPair)
+            Text(
+              '${formatRelativeDate(latest.createdAtMs)} · ${latest.attemptsN} attempts: '
+              '${latest.meanRecallPct.toStringAsFixed(0)}% avg recall · '
+              '${latest.topicsMastered}/${latest.topicsTotal} mastered · '
+              '-${latest.totalBleed.toStringAsFixed(1)}m bleed (30d) · '
+              '${latest.falseMasteryHits} false mastery.',
+              style: tt.bodySmall?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            )
+          else ...[
+            Text(
+              '${baselineDto.label} (${formatRelativeDate(baselineDto.createdAtMs)}) → '
+              '${latest.label} (${formatRelativeDate(latest.createdAtMs)})',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: GraterTokens.sm),
+            Wrap(
+              spacing: GraterTokens.sm,
+              runSpacing: GraterTokens.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Recall ', style: tt.labelSmall),
+                    MetricDeltaBadge(
+                      delta: latest.meanRecallPct - baselineDto.meanRecallPct,
+                      unit: '%',
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Bleed ', style: tt.labelSmall),
+                    MetricDeltaBadge(
+                      delta: latest.totalBleed - baselineDto.totalBleed,
+                      unit: 'm',
+                      higherIsBetter: false,
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Accuracy ', style: tt.labelSmall),
+                    MetricDeltaBadge(
+                      delta: latest.accuracyPct - baselineDto.accuracyPct,
+                      unit: '%',
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Mastered ${latest.topicsMastered}/${latest.topicsTotal} ',
+                      style: tt.labelSmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    MetricDeltaBadge(
+                      delta:
+                          (latest.topicsMastered - baselineDto.topicsMastered)
+                              .toDouble(),
+                      decimals: 0,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (subjectDeltas.isNotEmpty) ...[
+              const SizedBox(height: GraterTokens.md),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text('Subject mastery deltas', style: tt.titleSmall),
+                children: [
+                  for (final s in subjectDeltas)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: GraterTokens.xs),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              formatDomainLabel(s.domain),
+                              style: tt.bodySmall,
+                            ),
+                          ),
+                          Text(
+                            '${s.mastered} mastered',
+                            style: GraterTokens.captionMono.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: GraterTokens.sm),
+                          MetricDeltaBadge(
+                            delta: s.deltaRec,
+                            unit: '%',
+                            decimals: 1,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+          const SizedBox(height: GraterTokens.md),
+          Wrap(
+            spacing: GraterTokens.sm,
+            runSpacing: GraterTokens.sm,
+            children: [
+              OutlinedButton(
+                onPressed: saving ? null : onSaveCheckpoint,
+                child: Text(saving ? 'Saving…' : 'Save checkpoint'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: onStartWeeklyDrill,
+                icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
+                label: const Text('Weekly checkpoint drill'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

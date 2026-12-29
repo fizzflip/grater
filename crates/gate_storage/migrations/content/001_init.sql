@@ -27,8 +27,7 @@ CREATE TABLE concept_cards (
   topic_id        TEXT NOT NULL REFERENCES topics(id),
   card_category   TEXT NOT NULL CHECK (card_category IN ('CONCEPT','FORMULA_CLOZE','TRAP')),
   title           TEXT NOT NULL,
-  ast_json        TEXT NOT NULL,
-  code_c          TEXT
+  ast_json        TEXT NOT NULL
 );
 
 CREATE TABLE questions (
@@ -41,15 +40,18 @@ CREATE TABLE questions (
   difficulty      INTEGER NOT NULL CHECK (difficulty BETWEEN 1 AND 5),
   gradeable       INTEGER NOT NULL DEFAULT 0 CHECK (gradeable IN (0, 1)),
   source_label    TEXT NOT NULL,
+  search_title    TEXT NOT NULL DEFAULT '',
   year            INTEGER,
   deprecated_2027 INTEGER NOT NULL DEFAULT 0,
   answer_source   TEXT NOT NULL CHECK (answer_source IN ('OFFICIAL','DERIVED','DISCREPANCY','EXCLUDED')),
   discrepancy_ids TEXT,
+  repeat_of       TEXT REFERENCES questions(id) DEFERRABLE INITIALLY DEFERRED,
   answer_json     TEXT,
   prompt_ast      TEXT NOT NULL,
   options_json    TEXT,
   hints_ast       TEXT,
   solution_ast    TEXT NOT NULL,
+  CHECK (repeat_of IS NULL OR repeat_of != id),
   CHECK (
     gradeable = 0 OR (
       q_type IN ('MCQ','MSQ','NAT')
@@ -71,12 +73,15 @@ CREATE TABLE assets (
 );
 
 CREATE VIRTUAL TABLE search_fts USING fts5(
-  entity_type, entity_id, topic_id, title, body,
+  entity_type UNINDEXED, entity_id UNINDEXED, topic_id UNINDEXED, title, body,
   tokenize = 'porter unicode61'
 );
 
+CREATE INDEX idx_q_topic           ON questions(topic_id, year DESC, id ASC);
 CREATE INDEX idx_q_topic_gradeable ON questions(topic_id, year DESC, id ASC)
   WHERE gradeable = 1 AND deprecated_2027 = 0;
 CREATE INDEX idx_q_type_gradeable  ON questions(q_type, year DESC, id ASC)
   WHERE gradeable = 1 AND deprecated_2027 = 0;
+CREATE INDEX idx_q_repeat_of       ON questions(repeat_of)
+  WHERE repeat_of IS NOT NULL;
 CREATE INDEX idx_cards_topic       ON concept_cards(topic_id);

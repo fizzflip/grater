@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/state/providers.dart';
 
 /// Standard valid 1x1 transparent PNG for headless `Image.memory` widget tests.
@@ -29,6 +29,14 @@ class FakeGraterBridge implements GraterBridge {
   final List<String> startedSessions = [];
   final List<String> finishedSessions = [];
   List<rust_api.TopicTitleDto> topicTitles;
+  List<rust_api.TopicProgressDto> syllabusProgress;
+  List<rust_api.DiagnosticCheckpointDto> checkpoints;
+  Map<String, List<rust_api.ConceptCardDto>> topicCards;
+  Map<String, List<rust_api.SearchHitDto>> similarQuestions;
+  Map<String, List<rust_api.TopicQuestionRowDto>> topicQuestions;
+  Map<String, rust_api.QuestionAnnotationDto> annotations;
+  Set<String> dueItemIds;
+  List<String> checkpointDrillIds;
 
   Future<rust_api.QuestionDetailDto> Function(String questionId)? onGetDetail;
   Future<String?> Function(String questionId)? onGetAnswer;
@@ -65,6 +73,14 @@ class FakeGraterBridge implements GraterBridge {
     List<rust_api.MistakeRowDto>? mistakes,
     List<rust_api.SprintHistoryRowDto>? sprintHistory,
     Map<String, String>? userPrefs,
+    List<rust_api.TopicProgressDto>? syllabusProgress,
+    List<rust_api.DiagnosticCheckpointDto>? checkpoints,
+    Map<String, List<rust_api.ConceptCardDto>>? topicCards,
+    Map<String, List<rust_api.SearchHitDto>>? similarQuestions,
+    Map<String, List<rust_api.TopicQuestionRowDto>>? topicQuestions,
+    Map<String, rust_api.QuestionAnnotationDto>? annotations,
+    Set<String>? dueItemIds,
+    List<String>? checkpointDrillIds,
   }) : dailyPlan =
            dailyPlan ??
            const rust_api.DailyPlanDto(
@@ -97,7 +113,15 @@ class FakeGraterBridge implements GraterBridge {
            topicTitles ??
            const [
              rust_api.TopicTitleDto(id: 'ga.verbal', title: 'Verbal Aptitude'),
-           ];
+           ],
+       syllabusProgress = syllabusProgress ?? const [],
+       checkpoints = checkpoints ?? [],
+       topicCards = topicCards ?? const {},
+       similarQuestions = similarQuestions ?? const {},
+       topicQuestions = topicQuestions ?? const {},
+       annotations = annotations ?? {},
+       dueItemIds = dueItemIds ?? {},
+       checkpointDrillIds = checkpointDrillIds ?? const [];
 
   @override
   Future<String?> getExamDate() async => examDate;
@@ -206,10 +230,216 @@ class FakeGraterBridge implements GraterBridge {
   Future<List<rust_api.MistakeRowDto>> getMistakes({
     required int windowDays,
     String? errorTag,
+    bool dueOnly = false,
+    String? topicId,
     required int limit,
-  }) async => mistakes
-      .where((m) => errorTag == null || m.errorTag == errorTag)
-      .toList();
+  }) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cutoffMs = nowMs - windowDays * 86400000;
+    final sorted = [...mistakes]
+      ..sort((a, b) {
+        final cmp = b.attemptedAtMs.compareTo(a.attemptedAtMs);
+        return cmp != 0 ? cmp : b.attemptId.compareTo(a.attemptId);
+      });
+    final seenItems = <String>{};
+    final out = <rust_api.MistakeRowDto>[];
+    for (final m in sorted) {
+      if (topicId != null && m.topicId != topicId) continue;
+      if (dueOnly) {
+        if (!seenItems.add(m.itemId)) continue;
+        if (!dueItemIds.contains(m.itemId)) continue;
+      } else if (m.attemptedAtMs < cutoffMs) {
+        continue;
+      }
+      if (errorTag != null && m.errorTag != errorTag) continue;
+      out.add(m);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  @override
+  Future<List<rust_api.SearchHitDto>> getSimilarQuestions({
+    required String questionId,
+    required int limit,
+  }) async => (similarQuestions[questionId] ?? const []).take(limit).toList();
+
+  @override
+  Future<rust_api.DiagnosticCheckpointDto> saveCheckpoint({
+    required String label,
+  }) async {
+    final trimmed = label.trim();
+    final baseLabel = trimmed.isEmpty
+        ? 'Checkpoint'
+        : String.fromCharCodes(trimmed.runes.take(64));
+    final hasBaseline = checkpoints.any((c) => c.isBaseline);
+    final isBaseline = !hasBaseline && submissions.length >= 10;
+    final cp = rust_api.DiagnosticCheckpointDto(
+      checkpointId: 'cp-${checkpoints.length + 1}',
+      label: baseLabel,
+      isBaseline: isBaseline,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      attemptsN: submissions.length,
+      totalBleed: 1.5,
+      accuracyPct: 60.0,
+      falseMasteryHits: 1,
+      meanRecallPct: 45.0,
+      topicsMastered: 2,
+      topicsTotal: 54,
+      recommendedDetox: rust_api.DetoxPrescriptionDto.speedLadder,
+      subjects: const [],
+    );
+    checkpoints = [cp, ...checkpoints];
+    return cp;
+  }
+
+  @override
+  Future<List<rust_api.DiagnosticCheckpointDto>> getCheckpoints() async =>
+      List.of(checkpoints);
+
+  @override
+  Future<List<rust_api.TopicProgressDto>> getSyllabusProgress() async =>
+      List.of(syllabusProgress);
+
+  @override
+  Future<List<rust_api.TopicQuestionRowDto>> getTopicQuestions({
+    required String topicId,
+    int? yearMin,
+    int? yearMax,
+    required bool gradeableOnly,
+    required int limit,
+  }) async {
+    final cap = limit.clamp(1, 500);
+    final rows =
+        (topicQuestions[topicId] ?? const [])
+            .where(
+              (q) =>
+                  (yearMin == null || (q.year ?? 0) >= yearMin) &&
+                  (yearMax == null || (q.year ?? 9999) <= yearMax) &&
+                  (!gradeableOnly || (q.gradeable && !q.deprecated2027)),
+            )
+            .map((q) {
+              final ann = annotations[q.id];
+              if (ann == null) return q;
+              return rust_api.TopicQuestionRowDto(
+                id: q.id,
+                qType: q.qType,
+                marks: q.marks,
+                year: q.year,
+                sourceLabel: q.sourceLabel,
+                searchTitle: q.searchTitle,
+                gradeable: q.gradeable,
+                deprecated2027: q.deprecated2027,
+                repeatOf: q.repeatOf,
+                attempted: q.attempted,
+                lastCorrect: q.lastCorrect,
+                isDue: q.isDue,
+                isBookmarked: ann.isBookmarked,
+                hasNote: ann.noteText.isNotEmpty,
+              );
+            })
+            .toList()
+          ..sort((a, b) {
+            final ay = a.year;
+            final by = b.year;
+            if (ay == null && by != null) return 1;
+            if (ay != null && by == null) return -1;
+            if (ay != null && by != null && ay != by) return by.compareTo(ay);
+            return a.id.compareTo(b.id);
+          });
+    return rows.take(cap).toList();
+  }
+
+  @override
+  Future<List<String>> getCheckpointDrillIds({required int limit}) async =>
+      checkpointDrillIds.take(limit).toList();
+
+  @override
+  Future<void> setQuestionBookmark({
+    required String itemId,
+    required bool bookmarked,
+  }) async {
+    if (!questions.containsKey(itemId)) {
+      throw StateError('question not found: $itemId');
+    }
+    final prev = annotations[itemId];
+    annotations[itemId] = rust_api.QuestionAnnotationDto(
+      itemId: itemId,
+      isBookmarked: bookmarked,
+      noteText: prev?.noteText ?? '',
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  @override
+  Future<void> setQuestionNote({
+    required String itemId,
+    required String noteText,
+  }) async {
+    final cleaned = noteText.trim();
+    if (cleaned.runes.length > 500) {
+      throw ArgumentError('note exceeds 500 characters');
+    }
+    if (!questions.containsKey(itemId)) {
+      throw StateError('question not found: $itemId');
+    }
+    final prev = annotations[itemId];
+    annotations[itemId] = rust_api.QuestionAnnotationDto(
+      itemId: itemId,
+      isBookmarked: prev?.isBookmarked ?? false,
+      noteText: cleaned,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  @override
+  Future<rust_api.QuestionAnnotationDto> getQuestionAnnotation({
+    required String itemId,
+  }) async =>
+      annotations[itemId] ??
+      rust_api.QuestionAnnotationDto(
+        itemId: itemId,
+        isBookmarked: false,
+        noteText: '',
+        updatedAtMs: 0,
+      );
+
+  @override
+  Future<List<rust_api.SavedQuestionRowDto>> getSavedQuestions({
+    String? topicId,
+    required int limit,
+  }) async {
+    final cap = limit.clamp(1, 500);
+    final out = <rust_api.SavedQuestionRowDto>[];
+    for (final entry in annotations.entries) {
+      final a = entry.value;
+      if (!a.isBookmarked && a.noteText.isEmpty) continue;
+      final q = questions[a.itemId];
+      if (topicId != null && q?.topicId != topicId) continue;
+      out.add(
+        rust_api.SavedQuestionRowDto(
+          itemId: a.itemId,
+          topicId: q?.topicId ?? '',
+          topicTitle: q?.topicId ?? '',
+          sourceLabel: q?.sourceLabel ?? a.itemId,
+          qType: q?.qType ?? 'MCQ',
+          isBookmarked: a.isBookmarked,
+          noteText: a.noteText,
+          updatedAtMs: a.updatedAtMs,
+        ),
+      );
+    }
+    out.sort((a, b) {
+      final cmp = b.updatedAtMs.compareTo(a.updatedAtMs);
+      return cmp != 0 ? cmp : a.itemId.compareTo(b.itemId);
+    });
+    return out.take(cap).toList();
+  }
+
+  @override
+  Future<List<rust_api.ConceptCardDto>> getTopicCards({
+    required String topicId,
+  }) async => List.of(topicCards[topicId] ?? const []);
 
   @override
   Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
@@ -235,7 +465,16 @@ class FakeGraterBridge implements GraterBridge {
 
   @override
   Future<void> resetProgress() async {
-    userPrefs.removeWhere((k, _) => k != 'onboarding_done');
+    userPrefs = Map.of(userPrefs)
+      ..removeWhere((k, _) => k != 'onboarding_done' && k != 'exam_date_iso');
+    annotations = {};
+    checkpoints = [];
+    dueItemIds = {};
+    mistakes = const [];
+    sprintHistory = const [];
+    submissions.clear();
+    tags.clear();
+    syllabusProgress = const [];
   }
 
   @override

@@ -1,19 +1,24 @@
 import 'dart:typed_data';
 
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/grater_theme.dart';
 import '../widgets/grater_widgets.dart';
 import 'ast_model.dart';
 
-/// Renders pre-compiled AST JSON blocks emitted by gate_pack.
-/// Upstream corpus has zero LaTeX, so math blocks are shown as monospace text.
+/// Renders pre-compiled AST JSON blocks emitted by `gate_pack`.
+///
+/// Upstream corpus PYQs are mostly cropped WebPs + plain text, while authored
+/// `concept_cards` contain LaTeX formulas rendered cleanly with
+/// `flutter_math_fork` (`Math.tex`) and a safe monospace fallback on parse error.
 class AstView extends StatelessWidget {
   final String astJson;
   final List<Map<String, dynamic>>? predecodedBlocks;
   final TextStyle? baseStyle;
   final AstAssetLoader assetLoader;
   final AstAssetCache? assetCache;
+  final void Function(String tex, Object error)? onMathFallback;
 
   const AstView({
     super.key,
@@ -22,6 +27,7 @@ class AstView extends StatelessWidget {
     this.baseStyle,
     required this.assetLoader,
     this.assetCache,
+    this.onMathFallback,
   });
 
   @override
@@ -58,18 +64,81 @@ class AstView extends StatelessWidget {
     );
   }
 
+  Widget _buildMath(
+    BuildContext ctx,
+    String tex,
+    TextStyle style, {
+    required bool display,
+  }) {
+    final cs = Theme.of(ctx).colorScheme;
+    final cleanTex = tex.trim();
+    if (cleanTex.isEmpty) return const SizedBox.shrink();
+    return Math.tex(
+      cleanTex,
+      mathStyle: display ? MathStyle.display : MathStyle.text,
+      textStyle: style.copyWith(color: style.color ?? cs.onSurface),
+      onErrorFallback: (err) {
+        onMathFallback?.call(cleanTex, err);
+        return Text(
+          cleanTex,
+          style: style.copyWith(
+            fontFamily: GraterTokens.fontMono,
+            color: style.color ?? cs.onSurface,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _scrollableWithFade(BuildContext ctx, Widget child) {
+    final cs = Theme.of(ctx).colorScheme;
+    return LayoutBuilder(
+      builder: (_, constraints) => Stack(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(right: 12),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : 0,
+              ),
+              child: Align(alignment: Alignment.centerLeft, child: child),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: 16,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [cs.surface.withValues(alpha: 0), cs.surface],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBlock(
     BuildContext ctx,
     Map<String, dynamic> b,
     TextStyle style,
   ) {
     final cs = Theme.of(ctx).colorScheme;
+    final tt = Theme.of(ctx).textTheme;
+    final dark = Theme.of(ctx).brightness == Brightness.dark;
     switch (b['t']) {
       case 'heading':
         final lvl = (b['level'] as num?)?.toInt() ?? 3;
-        final hStyle = lvl <= 2
-            ? Theme.of(ctx).textTheme.titleLarge
-            : Theme.of(ctx).textTheme.titleMedium;
+        final hStyle = lvl <= 2 ? tt.titleLarge : tt.titleMedium;
         return _buildInlines(
           ctx,
           (b['inlines'] is List ? b['inlines'] as List : const []),
@@ -87,12 +156,9 @@ class AstView extends StatelessWidget {
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Text(
-              b['tex']?.toString() ?? '',
-              style: style.copyWith(fontFamily: GraterTokens.fontMono),
-            ),
+          child: _scrollableWithFade(
+            ctx,
+            _buildMath(ctx, b['tex']?.toString() ?? '', style, display: true),
           ),
         );
 
@@ -109,10 +175,11 @@ class AstView extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Text(
               (b['code']?.toString() ?? '').trimRight(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: GraterTokens.fontMono,
                 fontSize: 13.5,
                 height: 1.4,
+                color: cs.onSurface,
               ),
             ),
           ),
@@ -140,17 +207,17 @@ class AstView extends StatelessWidget {
 
       case 'callout':
         final callStyle = b['style']?.toString() ?? 'intuition';
-        final accent = switch (callStyle) {
-          'trap' => cs.error,
-          'formula' => cs.primary,
-          _ => cs.secondary,
+        final (accent, label) = switch (callStyle) {
+          'trap' => (cs.error, 'Common trap'),
+          'formula' => (cs.primary, 'Core formula'),
+          _ => (cs.secondary, 'Intuition check'),
         };
         final children = b['blocks'] is List ? b['blocks'] as List : const [];
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.08),
+            color: accent.withValues(alpha: dark ? 0.16 : 0.08),
             border: Border(left: BorderSide(color: accent, width: 3.5)),
             borderRadius: BorderRadius.circular(6),
           ),
@@ -158,14 +225,12 @@ class AstView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                callStyle.toUpperCase(),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 11,
+                label,
+                style: (tt.labelMedium ?? const TextStyle()).copyWith(
                   color: accent,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 6),
               for (final child in children)
                 if (child is Map<String, dynamic>)
                   _buildBlock(ctx, child, style),
@@ -284,6 +349,7 @@ class AstView extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: GraterTokens.fontMono,
                     fontSize: (style.fontSize ?? 15) * 0.90,
+                    color: cs.onSurface,
                   ),
                 ),
               ),
@@ -291,9 +357,14 @@ class AstView extends StatelessWidget {
           );
         case 'inline_math':
           spans.add(
-            TextSpan(
-              text: raw['tex']?.toString() ?? '',
-              style: style.copyWith(fontFamily: GraterTokens.fontMono),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _buildMath(
+                ctx,
+                raw['tex']?.toString() ?? '',
+                style,
+                display: false,
+              ),
             ),
           );
         case 'line_break':
@@ -371,13 +442,11 @@ class _CompressedAssetImageState extends State<_CompressedAssetImage> {
         }
         final bytes = snap.data!;
         final dpr = MediaQuery.devicePixelRatioOf(ctx);
-        // White rounded framing keeps dark-mode diagrams readable without
-        // inverting colored lines or plots; cacheWidth bounds RGBA bitmap RAM.
         return LayoutBuilder(
           builder: (_, constraints) {
             final maxLogical = constraints.maxWidth.isFinite
-                ? constraints.maxWidth.clamp(1.0, GraterTokens.sprintMaxWidth)
-                : GraterTokens.sprintMaxWidth;
+                ? constraints.maxWidth.clamp(1.0, GraterTokens.readingMaxWidth)
+                : GraterTokens.readingMaxWidth;
             final cacheWidth = (maxLogical * dpr).round().clamp(1, 2048);
             return CropPaperFrame(
               child: Image.memory(

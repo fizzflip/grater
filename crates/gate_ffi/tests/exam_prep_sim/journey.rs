@@ -109,8 +109,8 @@ fn sim_ffi_promised_user_journey() {
     finish_sprint_session(sess_id).unwrap();
 
     let dash = get_diagnostics(14).unwrap();
-    let mistakes = get_mistakes(14, None, 50).unwrap();
-    let tagged = get_mistakes(14, Some("CONCEPT_GAP".into()), 50).unwrap();
+    let mistakes = get_mistakes(14, None, false, None, 50).unwrap();
+    let tagged = get_mistakes(14, Some("CONCEPT_GAP".into()), false, None, 50).unwrap();
     let history = get_sprint_history(20).unwrap();
     assert_eq!(dash.mistakes_count as usize, mistakes.len());
     assert_eq!(tagged.len(), 1);

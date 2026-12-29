@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/render/ast_model.dart';
@@ -41,10 +42,11 @@ void main() {
         find.byWidgetPredicate(
           (w) =>
               w is RichText &&
-              w.text.toPlainText().contains('Hello world fast\nO(n log n)'),
+              w.text.toPlainText().contains('Hello world fast\n'),
         ),
         findsOneWidget,
       );
+      expect(find.byType(Math), findsOneWidget);
       expect(find.text('C'), findsOneWidget);
     },
   );
@@ -76,11 +78,11 @@ void main() {
       ),
     );
     expect(find.text('Key Idea'), findsOneWidget);
-    expect(find.text('T(n) = 2T(n/2) + n'), findsOneWidget);
+    expect(find.byType(Math), findsOneWidget);
     expect(find.text('int main() { return 0; }'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
     expect(find.text('second'), findsOneWidget);
-    expect(find.text('TRAP'), findsOneWidget);
+    expect(find.text('Common trap'), findsOneWidget);
     expect(find.text('Watch off-by-one!'), findsOneWidget);
     expect(find.text('Algo'), findsOneWidget);
     expect(find.text('O(V+E)'), findsOneWidget);

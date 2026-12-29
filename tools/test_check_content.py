@@ -38,7 +38,7 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
     conn.executescript(CONTENT_SQL.read_text(encoding="utf-8"))
     conn.execute(
         "INSERT INTO pack_meta (pack_id, schema_ver, content_ver, built_at_ms) "
-        "VALUES ('p', 2, 'v1', 1766000000000)"
+        "VALUES ('p', 4, 'v1', 1766000000000)"
     )
     conn.execute(
         "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027) "
@@ -57,9 +57,9 @@ def _build_fixture(td: Path) -> tuple[Path, Path]:
     conn.execute(
         """INSERT INTO questions (
             id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
-            gradeable, source_label, year, deprecated_2027, answer_source,
+            gradeable, source_label, search_title, year, deprecated_2027, answer_source,
             discrepancy_ids, answer_json, prompt_ast, solution_ast
-           ) VALUES ('CS-2025-Q1','os.sched','MCQ',1,?,?,3,1,'GATE CS-2025 Q1',2025,0,'OFFICIAL','[]',?,?,?)""",
+           ) VALUES ('CS-2025-Q1','os.sched','MCQ',1,?,?,3,1,'GATE CS-2025 Q1','CPU scheduling Q1',2025,0,'OFFICIAL','[]',?,?,?)""",
         (-1.0 / 3.0, 90, ans_json, prompt_ast, sol_ast),
     )
     conn.execute(
@@ -106,7 +106,7 @@ def _write_pack_manifest(db_path: Path, *, asset_profile: str = "raw") -> None:
     assets_bin = db_path.parent / "assets.bin"
     pm = {
         "pack_id": "p",
-        "schema_ver": 2,
+        "schema_ver": 4,
         "asset_profile": asset_profile,
         "db_bytes": db_path.stat().st_size,
         "db_sha256": hashlib.sha256(db_path.read_bytes()).hexdigest(),
@@ -114,6 +114,7 @@ def _write_pack_manifest(db_path: Path, *, asset_profile: str = "raw") -> None:
         "assets_bin_sha256": hashlib.sha256(assets_bin.read_bytes()).hexdigest(),
         "topics": 1,
         "topic_prereqs": 0,
+        "concept_cards": 0,
         "questions": 1,
         "gradeable": 1,
         "deprecated_2027": 0,
@@ -240,6 +241,44 @@ class TestCheckContent(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 0)
+
+    def test_detects_bad_repeat_of_and_unbalanced_card_tex(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db, repo = _build_fixture(Path(td))
+            conn = sqlite3.connect(db)
+            conn.execute("PRAGMA ignore_check_constraints = ON")
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("UPDATE questions SET repeat_of = 'CS-2025-Q1'")
+            conn.commit()
+            conn.close()
+            _write_pack_manifest(db)
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+
+            conn = sqlite3.connect(db)
+            conn.execute("UPDATE questions SET repeat_of = NULL")
+            conn.execute(
+                "INSERT INTO concept_cards (id, topic_id, card_category, title, ast_json) "
+                "VALUES ('c1', 'os.sched', 'FORMULA_CLOZE', 'Bad TeX', ?)",
+                (
+                    json.dumps(
+                        [
+                            {
+                                "t": "callout",
+                                "style": "formula",
+                                "blocks": [{"t": "display_math", "tex": r"\frac{a}{b"}],
+                            }
+                        ]
+                    ),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO search_fts (entity_type, entity_id, topic_id, title, body) "
+                "VALUES ('CARD', 'c1', 'os.sched', 'Bad TeX', 'frac')"
+            )
+            conn.commit()
+            conn.close()
+            _write_pack_manifest(db)
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
 
 
 if __name__ == "__main__":

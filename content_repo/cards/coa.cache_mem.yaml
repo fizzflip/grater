@@ -1,0 +1,61 @@
+topic_id: coa.cache_mem
+cards:
+  - id: card_coa_cache_addr_split
+    category: FORMULA_CLOZE
+    title: "How do I split a physical address into Tag, Index, and Offset?"
+    recognition_cue: "Cache size C, block size B, k-way set associative, physical address width A bits."
+    formula: '\text{Sets} = \frac{C}{k \cdot B}, \quad \text{Offset} = \log_2 B, \quad \text{Index} = \log_2 \text{Sets}, \quad \text{Tag} = A - \text{Index} - \text{Offset}'
+    when_to_use: "Apply whenever computing tag bits, total tag-array overhead, or whether two addresses map to the same set."
+    trap: "Increasing associativity k without changing C and B shrinks Index bits and grows Tag bits by the same log2(k) bits."
+    students_think: "Doubling associativity keeps the tag width constant because total cache capacity C stayed fixed."
+    actually: "Fewer sets means fewer Index bits, so Tag absorbs those bits to keep each block uniquely identified."
+    compare:
+      - label: "Direct-mapped (k = 1)"
+        detail: "Maximum Index bits, minimum Tag bits; 1 comparator."
+      - label: "Fully associative (k = C/B)"
+        detail: "0 Index bits, maximum Tag bits; C/B parallel comparators."
+    mini_example: "32-bit addr, 64 KB cache, 64 B blocks, 4-way: Sets = 256 -> Offset=6, Index=8, Tag=18 bits."
+    exam_checklist:
+      - "Verify whether memory is byte-addressable or word-addressable before computing Offset."
+      - "Include Valid, Dirty (write-back only), and LRU bits when asked for total metadata RAM."
+      - "Check whether physical or virtual address bits are given."
+
+  - id: card_coa_cache_amat
+    category: FORMULA_CLOZE
+    title: "How do I compute AMAT for single-level and multi-level caches?"
+    recognition_cue: "Hit time, miss rate (local vs global), and miss penalty or L2/RAM latencies."
+    formula: '\text{AMAT} = t_{L1} + m_{L1}\bigl(t_{L2} + m_{L2,\text{local}} \cdot t_{\text{mem}}\bigr)'
+    when_to_use: "Use the recursive form with local miss rates; convert global miss rate via m_L2_global = m_L1 * m_L2_local."
+    trap: "If L2 is probed in parallel with L1, drop the extra t_L1 wait only if explicitly stated; default hierarchical access is sequential."
+    students_think: "Global miss rate of L2 plugs directly into the L1*(t_L2 + m_L2 * t_mem) parenthesis."
+    actually: "Global miss rate multiplies t_mem directly without another m_L1 factor: t_L1 + m_L1*t_L2 + m_L2_global*t_mem."
+    compare:
+      - label: "Local miss rate"
+        detail: "Misses at L2 divided by accesses reaching L2."
+      - label: "Global miss rate"
+        detail: "Misses at L2 divided by total CPU memory accesses."
+    mini_example: "t_L1=1 ns, m_L1=0.05, t_L2=10 ns, m_L2_local=0.20, t_mem=100 ns -> 1 + 0.05*(10 + 20) = 2.5 ns."
+    exam_checklist:
+      - "Confirm whether hit time is included inside the stated miss penalty (inclusive vs exclusive phrasing)."
+      - "For CPI with memory stalls, separate instruction fetch (1/instr) from data accesses (load/store fraction)."
+      - "Double-check units (cycles vs nanoseconds)."
+
+  - id: card_coa_cache_write_policy
+    category: TRAP
+    title: "When do write-back, write-through, and dirty bits affect cache metadata and traffic?"
+    recognition_cue: "Questions on tag-array size, evictions, write buffers, or extra memory writes."
+    formula: '\text{Tag bits/line} = \text{Tag} + \text{Valid} + \text{Dirty}_{\text{WB only}} + \text{Replacement}'
+    when_to_use: "Use when tallying SRAM overhead bits per line or counting bus writes on a sequence of reads/writes."
+    trap: "Write-through caches do not store a Dirty bit; write-allocate loads a block on write miss even if write-through."
+    students_think: "Every cache line always needs a dirty bit regardless of write policy."
+    actually: "Only write-back caches defer writes to lower memory and therefore need a dirty bit to track modified lines."
+    compare:
+      - label: "Write-back + Write-allocate"
+        detail: "1 dirty bit/line; writes hit lower memory only on eviction of a dirty block."
+      - label: "Write-through + No-write-allocate"
+        detail: "0 dirty bits; writes go straight to lower memory without loading the missed block."
+    mini_example: "1024 lines, 20-bit tag, 1 valid, 1 dirty (WB), 2-bit LRU (4-way) -> 24 metadata bits/line."
+    exam_checklist:
+      - "Count replacement bits carefully: k · log2(k) bits/set under rank-per-slot encoding, or ceil(log2(k!)) bits/set as the exact minimum."
+      - "Check whether an evicted dirty block triggers a write-back transfer before refilling."
+      - "Count total blocks = C / B (not sets) when multiplying metadata bits per block."

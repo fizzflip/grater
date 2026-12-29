@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/core/app_constants.dart';
 import 'package:grater/features/mistakes_history/mistakes_history_screen.dart';
 import 'package:grater/features/onboarding/onboarding_flow.dart';
@@ -185,9 +185,10 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
+    final recentMs = DateTime.now().millisecondsSinceEpoch - 3600000;
     final bridge = FakeGraterBridge(
       mistakes: [
-        const rust_api.MistakeRowDto(
+        rust_api.MistakeRowDto(
           attemptId: 'a1',
           itemId: 'Q1',
           topicId: 'coa.cache_mem',
@@ -198,7 +199,7 @@ void main() {
           confidence: 'SURE',
           errorTag: 'CONCEPT_GAP',
           elapsedMs: 44000,
-          attemptedAtMs: 1766100000000,
+          attemptedAtMs: recentMs,
           falseMastery: true,
         ),
       ],
@@ -240,7 +241,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(sprintQueueProvider), ['Q1']);
 
-    await tester.tap(find.text('Sprint History (1)'));
+    await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
     expect(find.text('-1.33'), findsOneWidget);
     expect(find.text('+-1.33'), findsNothing);
@@ -666,7 +667,7 @@ void main() {
           ),
         },
         mistakes: [
-          const rust_api.MistakeRowDto(
+          rust_api.MistakeRowDto(
             attemptId: 'a1',
             itemId: 'Q1',
             topicId: 'coa.cache_mem',
@@ -677,10 +678,10 @@ void main() {
             confidence: 'SURE',
             errorTag: 'CONCEPT_GAP',
             elapsedMs: 1000,
-            attemptedAtMs: 1766100000000,
+            attemptedAtMs: DateTime.now().millisecondsSinceEpoch - 3600000,
             falseMastery: true,
           ),
-          const rust_api.MistakeRowDto(
+          rust_api.MistakeRowDto(
             attemptId: 'a2',
             itemId: 'Q1',
             topicId: 'coa.cache_mem',
@@ -691,7 +692,7 @@ void main() {
             confidence: 'GUESS',
             errorTag: 'MISREAD',
             elapsedMs: 1000,
-            attemptedAtMs: 1766100005000,
+            attemptedAtMs: DateTime.now().millisecondsSinceEpoch - 1800000,
             falseMastery: false,
           ),
         ],
@@ -869,7 +870,7 @@ void main() {
     (tester) async {
       setViewport(tester, const Size(390, 844));
       final bridge = FakeGraterBridge(
-        mistakes: const [
+        mistakes: [
           rust_api.MistakeRowDto(
             attemptId: 'a1',
             itemId: 'Q1',
@@ -881,7 +882,7 @@ void main() {
             confidence: 'SURE',
             errorTag: 'CONCEPT_GAP',
             elapsedMs: 1000,
-            attemptedAtMs: 1766100000000,
+            attemptedAtMs: DateTime.now().millisecondsSinceEpoch - 3600000,
             falseMastery: true,
           ),
         ],
@@ -906,8 +907,8 @@ void main() {
         const MistakesHistoryScreen(),
         bridge: bridge,
       );
-      expect(find.text('1 in 14d · 1 sprints total'), findsOneWidget);
-      expect(find.text('Mistakes (1)'), findsOneWidget);
+      expect(find.text('1 logged in 14d'), findsOneWidget);
+      expect(find.text('Mistakes'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Misread (0)'),
@@ -920,8 +921,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Header and segment labels remain unfiltered when a chip filter yields 0 rows.
-      expect(find.text('1 in 14d · 1 sprints total'), findsOneWidget);
-      expect(find.text('Mistakes (1)'), findsOneWidget);
+      expect(find.text('1 logged in 14d'), findsOneWidget);
+      expect(find.text('Mistakes'), findsOneWidget);
       expect(find.text('No mistakes match this filter'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, 'Clear filter'), findsOneWidget);
       expect(find.text('Start first sprint'), findsNothing);

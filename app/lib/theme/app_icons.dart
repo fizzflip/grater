@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Minimal local Phosphor Regular + Fill icon set so the release APK ships only
-/// the 2 used font weights (tree-shaken to ~10 KB) instead of 4 unused TTFs
-/// (`Duotone`, `Light`, `Thin`, `Bold` = 2.04 MiB raw / 831 KiB compressed).
+/// Minimal local Phosphor Regular + Fill icon set so release builds ship only
+/// the 2 used font weights (tree-shaken to ~10–12 KB via `--tree-shake-icons`)
+/// instead of 4 unused TTFs (`Duotone`, `Light`, `Thin`, `Bold`).
 class PhosphorIcon extends Icon {
   const PhosphorIcon(
     super.icon, {
@@ -30,6 +30,21 @@ abstract final class PhosphorIconsRegular {
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
+  static const IconData arrowsClockwise = IconData(
+    0xe094,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData bookOpen = IconData(
+    0xe0e6,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData bookmarkSimple = IconData(
+    0xe0ea,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
   static const IconData calendarBlank = IconData(
     0xe10a,
     fontFamily: 'PhosphorRegular',
@@ -37,6 +52,11 @@ abstract final class PhosphorIconsRegular {
   );
   static const IconData calendarCheck = IconData(
     0xe712,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData cards = IconData(
+    0xee50,
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
@@ -95,6 +115,11 @@ abstract final class PhosphorIconsRegular {
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
+  static const IconData funnel = IconData(
+    0xe268,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
   static const IconData gear = IconData(
     0xe270,
     fontFamily: 'PhosphorRegular',
@@ -115,8 +140,23 @@ abstract final class PhosphorIconsRegular {
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
+  static const IconData linkSimple = IconData(
+    0xe2ea,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
   static const IconData magnifyingGlass = IconData(
     0xe30c,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData magnifyingGlassPlus = IconData(
+    0xe310,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData notePencil = IconData(
+    0xe34c,
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
@@ -135,8 +175,18 @@ abstract final class PhosphorIconsRegular {
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
+  static const IconData treeStructure = IconData(
+    0xe67c,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
   static const IconData trendUp = IconData(
     0xe4ae,
+    fontFamily: 'PhosphorRegular',
+    matchTextDirection: true,
+  );
+  static const IconData warning = IconData(
+    0xe4e0,
     fontFamily: 'PhosphorRegular',
     matchTextDirection: true,
   );
@@ -148,6 +198,11 @@ abstract final class PhosphorIconsRegular {
 }
 
 abstract final class PhosphorIconsFill {
+  static const IconData bookmarkSimple = IconData(
+    0xe0ea,
+    fontFamily: 'PhosphorFill',
+    matchTextDirection: true,
+  );
   static const IconData calendarCheck = IconData(
     0xe712,
     fontFamily: 'PhosphorFill',

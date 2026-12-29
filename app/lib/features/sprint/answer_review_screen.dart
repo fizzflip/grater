@@ -1,13 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
 import '../../render/ast_model.dart';
-import '../../render/ast_view.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
+import '../../widgets/shared_components.dart';
 
 /// "Sprint (Answer Review)" matching the Stitch HTML spec, including the
 /// 2-column `Your pick` vs `Correct answer` outcome summary.
@@ -27,6 +27,9 @@ class AnswerReviewScreen extends StatefulWidget {
   final Future<void> Function(String) onTag;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
+  final Widget? annotationBar;
+  final VoidCallback? onOpenTopicRevision;
+  final VoidCallback? onPracticeSimilar;
 
   const AnswerReviewScreen({
     super.key,
@@ -45,6 +48,9 @@ class AnswerReviewScreen extends StatefulWidget {
     required this.onTag,
     this.onPrevious,
     this.onNext,
+    this.annotationBar,
+    this.onOpenTopicRevision,
+    this.onPracticeSimilar,
   });
 
   @override
@@ -55,12 +61,25 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   bool _showPrompt = false;
   String? _taggedError;
   String? _tagError;
-  List<Map<String, dynamic>>? _promptBlocks;
+  List<Map<String, dynamic>>? _promptImages;
+  List<Map<String, dynamic>>? _promptText;
   List<Map<String, dynamic>>? _solutionBlocks;
+  List<String>? _optionLabels;
+  bool _solutionExpanded = true;
+  bool _busySimilar = false;
 
   void _syncDecodedAst() {
-    _promptBlocks = decodeAstBlocks(widget.question.promptAst);
-    _solutionBlocks = decodeAstBlocks(widget.question.solutionAst);
+    final decoded = decodeQuestionAst(
+      promptAst: widget.question.promptAst,
+      solutionAst: widget.question.solutionAst,
+      optionsJson: widget.question.optionsJson,
+      questionId: widget.question.id,
+    );
+    _promptImages = decoded.promptImages;
+    _promptText = decoded.promptText;
+    _solutionBlocks = decoded.solutionBlocks;
+    _optionLabels = decoded.optionLabels;
+    _solutionExpanded = true;
   }
 
   @override
@@ -124,30 +143,16 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
           icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Answer Review', style: tt.titleSmall),
-            Text(
+        title: TwoLineAppBarTitle(
+          title: 'Answer Review',
+          subtitle:
               'Question ${widget.index + 1} of ${widget.total} · ${widget.question.qType}',
-              style: tt.bodySmall,
-            ),
-          ],
         ),
         actions: [
           if (v.falseMastery)
-            Padding(
-              padding: const EdgeInsets.only(right: GraterTokens.pageMargin),
-              child: Center(
-                child: StatusBadge(
-                  label: 'FALSE MASTERY',
-                  background: GraterTokens.warningContainer(dark),
-                  foreground: GraterTokens.onWarningContainer(dark),
-                  border: Border.all(
-                    color: GraterTokens.warning(dark).withValues(alpha: 0.4),
-                  ),
-                ),
-              ),
+            const Padding(
+              padding: EdgeInsets.only(right: GraterTokens.pageMargin),
+              child: Center(child: FalseMasteryBadge()),
             ),
         ],
       ),
@@ -285,47 +290,83 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
             ),
             if (_showPrompt) ...[
               const SizedBox(height: GraterTokens.sm),
-              CropPaperFrame(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AstView(
-                      astJson: widget.question.promptAst,
-                      predecodedBlocks: _promptBlocks,
-                      assetLoader: widget.assetLoader,
-                      assetCache: widget.assetCache,
-                    ),
-                    const SizedBox(height: GraterTokens.xs),
-                    Text(
-                      widget.question.sourceLabel,
-                      style: GraterTokens.captionMono.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+              QuestionPromptSection(
+                promptAst: widget.question.promptAst,
+                promptImages: _promptImages,
+                promptText: _promptText,
+                assetLoader: widget.assetLoader,
+                assetCache: widget.assetCache,
+              ),
+              const SizedBox(height: GraterTokens.xs),
+              Text(
+                widget.question.sourceLabel,
+                style: GraterTokens.captionMono.copyWith(
+                  color: cs.onSurfaceVariant,
                 ),
               ),
             ],
             const SizedBox(height: GraterTokens.sm),
-            GraterCard(
-              surfaceColor: cs.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(GraterTokens.radius),
-              padding: const EdgeInsets.all(GraterTokens.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(widget.topicTitle, style: tt.titleSmall),
-                  const SizedBox(height: GraterTokens.xs),
-                  Text(widget.question.sourceLabel, style: tt.bodySmall),
-                  const SizedBox(height: GraterTokens.md),
-                  AstView(
-                    astJson: widget.question.solutionAst,
-                    predecodedBlocks: _solutionBlocks,
-                    assetLoader: widget.assetLoader,
-                    assetCache: widget.assetCache,
-                  ),
-                ],
+            if (_optionLabels != null && _optionLabels!.isNotEmpty) ...[
+              GraterCard(
+                surfaceColor: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(GraterTokens.radiusMd),
+                padding: const EdgeInsets.all(GraterTokens.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < _optionLabels!.length; i++) ...[
+                      if (i > 0) const SizedBox(height: GraterTokens.xs),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${String.fromCharCode(65 + i)}.',
+                            style: GraterTokens.mono(
+                              size: 13,
+                            ).copyWith(color: cs.onSurfaceVariant),
+                          ),
+                          const SizedBox(width: GraterTokens.sm),
+                          Expanded(
+                            child: Text(
+                              _optionLabels![i],
+                              style: tt.bodyMedium,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
+              const SizedBox(height: GraterTokens.sm),
+            ],
+            Row(
+              children: [
+                Expanded(child: Text(widget.topicTitle, style: tt.titleSmall)),
+                Text(widget.question.sourceLabel, style: tt.bodySmall),
+              ],
+            ),
+            if (widget.question.repeatOf != null) ...[
+              const SizedBox(height: GraterTokens.xs),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: RepeatOfBadge(
+                  repeatQuestionId: widget.question.repeatOf!,
+                  topicId: widget.question.topicId,
+                  topicTitle: widget.topicTitle,
+                  originTab: 3,
+                ),
+              ),
+            ],
+            const SizedBox(height: GraterTokens.sm),
+            SolutionCard(
+              solutionAst: widget.question.solutionAst,
+              predecodedBlocks: _solutionBlocks,
+              expanded: _solutionExpanded,
+              onToggle: () =>
+                  setState(() => _solutionExpanded = !_solutionExpanded),
+              assetLoader: widget.assetLoader,
+              assetCache: widget.assetCache,
             ),
             const SizedBox(height: GraterTokens.xl),
             const Divider(height: 1),
@@ -375,6 +416,31 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                 ],
               ),
             ),
+            if (widget.annotationBar != null) ...[
+              const SizedBox(height: GraterTokens.md),
+              widget.annotationBar!,
+            ],
+            if (widget.onOpenTopicRevision != null ||
+                widget.onPracticeSimilar != null) ...[
+              const SizedBox(height: GraterTokens.md),
+              QuestionActionBar(
+                topicId: widget.question.topicId,
+                topicTitle: widget.topicTitle,
+                onOpenTopicRevision: widget.onOpenTopicRevision,
+                busySimilar: _busySimilar,
+                onPracticeSimilar: widget.onPracticeSimilar == null
+                    ? null
+                    : () {
+                        if (_busySimilar) return;
+                        setState(() => _busySimilar = true);
+                        try {
+                          widget.onPracticeSimilar!();
+                        } finally {
+                          if (mounted) setState(() => _busySimilar = false);
+                        }
+                      },
+              ),
+            ],
           ],
         ),
       ),
@@ -412,8 +478,11 @@ class ReviewNavFooter extends StatelessWidget {
                 onPressed: onPrevious,
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(44),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GraterTokens.md,
+                  ),
                 ),
-                child: const Text('Previous'),
+                child: const Text('Previous', maxLines: 1),
               ),
             ),
             if (onNext != null) const SizedBox(width: GraterTokens.sm),
@@ -424,12 +493,21 @@ class ReviewNavFooter extends StatelessWidget {
                 onPressed: onNext,
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(44),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GraterTokens.md,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('Next question'),
-                    const SizedBox(width: GraterTokens.sm),
+                    const Flexible(
+                      child: Text(
+                        'Next question',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: GraterTokens.xs),
                     PhosphorIcon(PhosphorIconsRegular.arrowRight, size: 18),
                   ],
                 ),

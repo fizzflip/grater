@@ -3,17 +3,14 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'dto.dart';
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `aggregate_session_scores`, `current_asset_store`, `days_from_civil`, `days_in_month`, `extract_snippet_unicode`, `extract_snippet_with_lower`, `extract_snippet`, `finalize_orphaned_sessions`, `is_leap_year`, `open`, `parse_confidence`, `parse_error_tag`, `parse_exam_date_ms`, `parse_session_mode`, `read_exact`, `read_exam_date_pref`, `sanitize_fts5_query`, `with_ro`, `with_rw`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AssetStore`, `ExportAttemptRow`, `ExportFsrsRow`, `ExportSessionRow`, `ExportSnapshot`, `RwEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
-
-/// Opens `user_state.db`, attaches read-only `content.db`, opens a dedicated
-/// read-only content connection, and binds `AssetStore` (`pread` on `assets.bin`
-/// or the Android APK uncompressed entry). Pass `assets_pack_len < 0` to use the
-/// remaining file length after `assets_pack_offset`.
+/// Opens `user_state.db`, attaches read-only `content.db`, opens dedicated
+/// read-only connections for `content.db` and WAL `user_state.db`, and binds
+/// `AssetStore` (`pread` on `assets.bin` or the Android APK uncompressed entry).
+/// Pass `assets_pack_len < 0` to use the remaining file length after `assets_pack_offset`.
 Future<String> initEngine({
   required String userDbPath,
   required String contentDbPath,
@@ -102,16 +99,102 @@ Future<List<SearchHitDto>> searchOffline({
   required int limit,
 }) => RustLib.instance.api.crateApiSearchOffline(query: query, limit: limit);
 
-/// Recent tagged or wrong attempts for the Mistakes & History screen.
+/// Recent tagged or wrong non-skipped attempts for the Mistakes & History screen.
+/// When `due_only` is true, ignores `window_days`, ranks all non-skipped attempts
+/// per item first, and returns unresolved mistakes whose FSRS state is due now.
 Future<List<MistakeRowDto>> getMistakes({
   required int windowDays,
   String? errorTag,
+  required bool dueOnly,
+  String? topicId,
   required int limit,
 }) => RustLib.instance.api.crateApiGetMistakes(
   windowDays: windowDays,
   errorTag: errorTag,
+  dueOnly: dueOnly,
+  topicId: topicId,
   limit: limit,
 );
+
+/// Finds up to `limit` gradeable non-deprecated questions in the same topic via
+/// PK lookup on `questions` + FTS5 BM25 keyword overlap (zero `answer_json` exposure).
+Future<List<SearchHitDto>> getSimilarQuestions({
+  required String questionId,
+  required int limit,
+}) => RustLib.instance.api.crateApiGetSimilarQuestions(
+  questionId: questionId,
+  limit: limit,
+);
+
+/// Manually saves a diagnostic checkpoint snapshot (labeled by the user or default).
+/// Only marks `is_baseline = true` once the user has at least 10 graded attempts.
+Future<DiagnosticCheckpointDto> saveCheckpoint({required String label}) =>
+    RustLib.instance.api.crateApiSaveCheckpoint(label: label);
+
+/// Returns saved diagnostic checkpoints ordered newest first.
+Future<List<DiagnosticCheckpointDto>> getCheckpoints() =>
+    RustLib.instance.api.crateApiGetCheckpoints();
+
+/// Per-topic syllabus coverage, live FSRS-7 recall, due counts, prerequisites,
+/// unlocks, weak prerequisite flags, and authored card counts across all 56 topics.
+Future<List<TopicProgressDto>> getSyllabusProgress() =>
+    RustLib.instance.api.crateApiGetSyllabusProgress();
+
+/// Topic PYQ sheet rows with year and gradeable filters (zero `answer_json`).
+Future<List<TopicQuestionRowDto>> getTopicQuestions({
+  required String topicId,
+  PlatformInt64? yearMin,
+  PlatformInt64? yearMax,
+  required bool gradeableOnly,
+  required int limit,
+}) => RustLib.instance.api.crateApiGetTopicQuestions(
+  topicId: topicId,
+  yearMin: yearMin,
+  yearMax: yearMax,
+  gradeableOnly: gradeableOnly,
+  limit: limit,
+);
+
+/// Builds a domain-interleaved weekly checkpoint drill combining FSRS-due unresolved
+/// mistakes and weak high-weight active topics (zero `answer_json` exposure).
+Future<List<String>> getCheckpointDrillIds({required int limit}) =>
+    RustLib.instance.api.crateApiGetCheckpointDrillIds(limit: limit);
+
+/// Toggles or sets a local-first bookmark for a question via `sync_events`.
+Future<void> setQuestionBookmark({
+  required String itemId,
+  required bool bookmarked,
+}) => RustLib.instance.api.crateApiSetQuestionBookmark(
+  itemId: itemId,
+  bookmarked: bookmarked,
+);
+
+/// Sets or clears a short revision note (<= 500 UTF-8 chars) via `sync_events`.
+Future<void> setQuestionNote({
+  required String itemId,
+  required String noteText,
+}) => RustLib.instance.api.crateApiSetQuestionNote(
+  itemId: itemId,
+  noteText: noteText,
+);
+
+/// Fetches bookmark + personal note state for a single question.
+Future<QuestionAnnotationDto> getQuestionAnnotation({required String itemId}) =>
+    RustLib.instance.api.crateApiGetQuestionAnnotation(itemId: itemId);
+
+/// Lists bookmarked or annotated questions ordered by most recently updated,
+/// optionally scoped to `topic_id`.
+Future<List<SavedQuestionRowDto>> getSavedQuestions({
+  String? topicId,
+  required int limit,
+}) => RustLib.instance.api.crateApiGetSavedQuestions(
+  topicId: topicId,
+  limit: limit,
+);
+
+/// Returns authored revision/pattern concept cards for a syllabus topic.
+Future<List<ConceptCardDto>> getTopicCards({required String topicId}) =>
+    RustLib.instance.api.crateApiGetTopicCards(topicId: topicId);
 
 /// Starts a deterministic sprint session recorded in `sync_events` and projected into `mock_sessions`.
 Future<String> startSprintSession({required String mode}) =>
@@ -130,592 +213,15 @@ Future<List<UserPrefDto>> getUserPrefs() =>
     RustLib.instance.api.crateApiGetUserPrefs();
 
 /// Persists a local user preference via the deterministic event log.
+/// Validates `exam_date_iso` strictly and keeps cached `exam_ms` synchronized.
 Future<void> setUserPref({required String key, required String valJson}) =>
     RustLib.instance.api.crateApiSetUserPref(key: key, valJson: valJson);
 
-/// Local JSON snapshot of FSRS state, attempts, sessions and preferences (offline export).
+/// Local JSON snapshot of FSRS state, attempts, sessions, annotations, checkpoints,
+/// and preferences (offline export).
 Future<String> exportUserData() =>
     RustLib.instance.api.crateApiExportUserData();
 
-/// Clears local review history and mistake tags while preserving the offline corpus,
-/// exam date, and onboarding completion flag. Removes the corresponding events so replay stays deterministic.
+/// Clears local review history and mistake tags in a single atomic transaction
+/// while preserving the offline corpus, exam date, and onboarding completion flag.
 Future<void> resetProgress() => RustLib.instance.api.crateApiResetProgress();
-
-class AttemptVerdictDto {
-  final String attemptId;
-  final bool isCorrect;
-  final bool isSkipped;
-  final double scoreDelta;
-  final int fsrsRating;
-  final bool falseMastery;
-  final double nextIntervalDays;
-  final PlatformInt64 nextDueMs;
-  final String correctAnswerDisplay;
-
-  const AttemptVerdictDto({
-    required this.attemptId,
-    required this.isCorrect,
-    required this.isSkipped,
-    required this.scoreDelta,
-    required this.fsrsRating,
-    required this.falseMastery,
-    required this.nextIntervalDays,
-    required this.nextDueMs,
-    required this.correctAnswerDisplay,
-  });
-
-  @override
-  int get hashCode =>
-      attemptId.hashCode ^
-      isCorrect.hashCode ^
-      isSkipped.hashCode ^
-      scoreDelta.hashCode ^
-      fsrsRating.hashCode ^
-      falseMastery.hashCode ^
-      nextIntervalDays.hashCode ^
-      nextDueMs.hashCode ^
-      correctAnswerDisplay.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is AttemptVerdictDto &&
-          runtimeType == other.runtimeType &&
-          attemptId == other.attemptId &&
-          isCorrect == other.isCorrect &&
-          isSkipped == other.isSkipped &&
-          scoreDelta == other.scoreDelta &&
-          fsrsRating == other.fsrsRating &&
-          falseMastery == other.falseMastery &&
-          nextIntervalDays == other.nextIntervalDays &&
-          nextDueMs == other.nextDueMs &&
-          correctAnswerDisplay == other.correctAnswerDisplay;
-}
-
-class BleedRowDto {
-  final String topicId;
-  final int negMistakes;
-  final double marksBled;
-  final int recklessGuesses;
-
-  const BleedRowDto({
-    required this.topicId,
-    required this.negMistakes,
-    required this.marksBled,
-    required this.recklessGuesses,
-  });
-
-  @override
-  int get hashCode =>
-      topicId.hashCode ^
-      negMistakes.hashCode ^
-      marksBled.hashCode ^
-      recklessGuesses.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is BleedRowDto &&
-          runtimeType == other.runtimeType &&
-          topicId == other.topicId &&
-          negMistakes == other.negMistakes &&
-          marksBled == other.marksBled &&
-          recklessGuesses == other.recklessGuesses;
-}
-
-class CalibrationRowDto {
-  final String confidence;
-  final int total;
-  final double actualAccPct;
-  final int falseMasteryHits;
-
-  const CalibrationRowDto({
-    required this.confidence,
-    required this.total,
-    required this.actualAccPct,
-    required this.falseMasteryHits,
-  });
-
-  @override
-  int get hashCode =>
-      confidence.hashCode ^
-      total.hashCode ^
-      actualAccPct.hashCode ^
-      falseMasteryHits.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is CalibrationRowDto &&
-          runtimeType == other.runtimeType &&
-          confidence == other.confidence &&
-          total == other.total &&
-          actualAccPct == other.actualAccPct &&
-          falseMasteryHits == other.falseMasteryHits;
-}
-
-class DailyPlanDto {
-  final PlatformInt64 daysToExam;
-  final double targetRetention;
-  final int budgetMins;
-  final int totalEstMins;
-  final List<PlannedItemDto> items;
-
-  const DailyPlanDto({
-    required this.daysToExam,
-    required this.targetRetention,
-    required this.budgetMins,
-    required this.totalEstMins,
-    required this.items,
-  });
-
-  @override
-  int get hashCode =>
-      daysToExam.hashCode ^
-      targetRetention.hashCode ^
-      budgetMins.hashCode ^
-      totalEstMins.hashCode ^
-      items.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is DailyPlanDto &&
-          runtimeType == other.runtimeType &&
-          daysToExam == other.daysToExam &&
-          targetRetention == other.targetRetention &&
-          budgetMins == other.budgetMins &&
-          totalEstMins == other.totalEstMins &&
-          items == other.items;
-}
-
-enum DetoxPrescriptionDto {
-  skipDiscipline,
-  msqDeconstructor,
-  calcSprint,
-  speedLadder,
-}
-
-class DiagnosticDashboardDto {
-  final List<BleedRowDto> bleed;
-  final List<QuadrantRowDto> quadrants;
-  final List<CalibrationRowDto> calibration;
-  final List<RoiRowDto> topRoi;
-  final DetoxPrescriptionDto recommendedDetox;
-  final String detoxReason;
-  final int mistakesCount;
-  final int sprintsCount;
-
-  const DiagnosticDashboardDto({
-    required this.bleed,
-    required this.quadrants,
-    required this.calibration,
-    required this.topRoi,
-    required this.recommendedDetox,
-    required this.detoxReason,
-    required this.mistakesCount,
-    required this.sprintsCount,
-  });
-
-  @override
-  int get hashCode =>
-      bleed.hashCode ^
-      quadrants.hashCode ^
-      calibration.hashCode ^
-      topRoi.hashCode ^
-      recommendedDetox.hashCode ^
-      detoxReason.hashCode ^
-      mistakesCount.hashCode ^
-      sprintsCount.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is DiagnosticDashboardDto &&
-          runtimeType == other.runtimeType &&
-          bleed == other.bleed &&
-          quadrants == other.quadrants &&
-          calibration == other.calibration &&
-          topRoi == other.topRoi &&
-          recommendedDetox == other.recommendedDetox &&
-          detoxReason == other.detoxReason &&
-          mistakesCount == other.mistakesCount &&
-          sprintsCount == other.sprintsCount;
-}
-
-class MistakeRowDto {
-  final String attemptId;
-  final String itemId;
-  final String topicId;
-  final String topicTitle;
-  final String sourceLabel;
-  final String qType;
-  final double scoreDelta;
-  final String confidence;
-  final String? errorTag;
-  final PlatformInt64 elapsedMs;
-  final PlatformInt64 attemptedAtMs;
-  final bool falseMastery;
-
-  const MistakeRowDto({
-    required this.attemptId,
-    required this.itemId,
-    required this.topicId,
-    required this.topicTitle,
-    required this.sourceLabel,
-    required this.qType,
-    required this.scoreDelta,
-    required this.confidence,
-    this.errorTag,
-    required this.elapsedMs,
-    required this.attemptedAtMs,
-    required this.falseMastery,
-  });
-
-  @override
-  int get hashCode =>
-      attemptId.hashCode ^
-      itemId.hashCode ^
-      topicId.hashCode ^
-      topicTitle.hashCode ^
-      sourceLabel.hashCode ^
-      qType.hashCode ^
-      scoreDelta.hashCode ^
-      confidence.hashCode ^
-      errorTag.hashCode ^
-      elapsedMs.hashCode ^
-      attemptedAtMs.hashCode ^
-      falseMastery.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MistakeRowDto &&
-          runtimeType == other.runtimeType &&
-          attemptId == other.attemptId &&
-          itemId == other.itemId &&
-          topicId == other.topicId &&
-          topicTitle == other.topicTitle &&
-          sourceLabel == other.sourceLabel &&
-          qType == other.qType &&
-          scoreDelta == other.scoreDelta &&
-          confidence == other.confidence &&
-          errorTag == other.errorTag &&
-          elapsedMs == other.elapsedMs &&
-          attemptedAtMs == other.attemptedAtMs &&
-          falseMastery == other.falseMastery;
-}
-
-enum PlanBucketDto { decayRescue, prereqRemediation, roiFrontier, detox }
-
-class PlannedItemDto {
-  final String itemId;
-  final String itemScope;
-  final String topicId;
-  final PlanBucketDto bucket;
-  final int estSecs;
-  final String rationale;
-
-  const PlannedItemDto({
-    required this.itemId,
-    required this.itemScope,
-    required this.topicId,
-    required this.bucket,
-    required this.estSecs,
-    required this.rationale,
-  });
-
-  @override
-  int get hashCode =>
-      itemId.hashCode ^
-      itemScope.hashCode ^
-      topicId.hashCode ^
-      bucket.hashCode ^
-      estSecs.hashCode ^
-      rationale.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is PlannedItemDto &&
-          runtimeType == other.runtimeType &&
-          itemId == other.itemId &&
-          itemScope == other.itemScope &&
-          topicId == other.topicId &&
-          bucket == other.bucket &&
-          estSecs == other.estSecs &&
-          rationale == other.rationale;
-}
-
-class QuadrantRowDto {
-  final String topicId;
-  final int attemptsN;
-  final double accuracyPct;
-  final double speedRatio;
-  final String quadrant;
-
-  const QuadrantRowDto({
-    required this.topicId,
-    required this.attemptsN,
-    required this.accuracyPct,
-    required this.speedRatio,
-    required this.quadrant,
-  });
-
-  @override
-  int get hashCode =>
-      topicId.hashCode ^
-      attemptsN.hashCode ^
-      accuracyPct.hashCode ^
-      speedRatio.hashCode ^
-      quadrant.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is QuadrantRowDto &&
-          runtimeType == other.runtimeType &&
-          topicId == other.topicId &&
-          attemptsN == other.attemptsN &&
-          accuracyPct == other.accuracyPct &&
-          speedRatio == other.speedRatio &&
-          quadrant == other.quadrant;
-}
-
-class QuestionDetailDto {
-  final String id;
-  final String topicId;
-  final String qType;
-
-  /// `None` on legacy upstream questions without marks; gradeable rows are always `Some(1 | 2)`.
-  final PlatformInt64? marks;
-  final double negMarks;
-  final PlatformInt64 expectedSecs;
-  final String sourceLabel;
-  final PlatformInt64 year;
-  final String answerSource;
-  final bool gradeable;
-  final bool deprecated2027;
-  final String promptAst;
-  final String? optionsJson;
-  final String solutionAst;
-
-  const QuestionDetailDto({
-    required this.id,
-    required this.topicId,
-    required this.qType,
-    this.marks,
-    required this.negMarks,
-    required this.expectedSecs,
-    required this.sourceLabel,
-    required this.year,
-    required this.answerSource,
-    required this.gradeable,
-    required this.deprecated2027,
-    required this.promptAst,
-    this.optionsJson,
-    required this.solutionAst,
-  });
-
-  @override
-  int get hashCode =>
-      id.hashCode ^
-      topicId.hashCode ^
-      qType.hashCode ^
-      marks.hashCode ^
-      negMarks.hashCode ^
-      expectedSecs.hashCode ^
-      sourceLabel.hashCode ^
-      year.hashCode ^
-      answerSource.hashCode ^
-      gradeable.hashCode ^
-      deprecated2027.hashCode ^
-      promptAst.hashCode ^
-      optionsJson.hashCode ^
-      solutionAst.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is QuestionDetailDto &&
-          runtimeType == other.runtimeType &&
-          id == other.id &&
-          topicId == other.topicId &&
-          qType == other.qType &&
-          marks == other.marks &&
-          negMarks == other.negMarks &&
-          expectedSecs == other.expectedSecs &&
-          sourceLabel == other.sourceLabel &&
-          year == other.year &&
-          answerSource == other.answerSource &&
-          gradeable == other.gradeable &&
-          deprecated2027 == other.deprecated2027 &&
-          promptAst == other.promptAst &&
-          optionsJson == other.optionsJson &&
-          solutionAst == other.solutionAst;
-}
-
-class RoiRowDto {
-  final String topicId;
-  final String domain;
-  final double csWeight;
-  final double mastery;
-  final double roiMarksPerHr;
-
-  const RoiRowDto({
-    required this.topicId,
-    required this.domain,
-    required this.csWeight,
-    required this.mastery,
-    required this.roiMarksPerHr,
-  });
-
-  @override
-  int get hashCode =>
-      topicId.hashCode ^
-      domain.hashCode ^
-      csWeight.hashCode ^
-      mastery.hashCode ^
-      roiMarksPerHr.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is RoiRowDto &&
-          runtimeType == other.runtimeType &&
-          topicId == other.topicId &&
-          domain == other.domain &&
-          csWeight == other.csWeight &&
-          mastery == other.mastery &&
-          roiMarksPerHr == other.roiMarksPerHr;
-}
-
-class SearchHitDto {
-  final String entityType;
-  final String entityId;
-  final String topicId;
-  final String title;
-  final String snippet;
-
-  const SearchHitDto({
-    required this.entityType,
-    required this.entityId,
-    required this.topicId,
-    required this.title,
-    required this.snippet,
-  });
-
-  @override
-  int get hashCode =>
-      entityType.hashCode ^
-      entityId.hashCode ^
-      topicId.hashCode ^
-      title.hashCode ^
-      snippet.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SearchHitDto &&
-          runtimeType == other.runtimeType &&
-          entityType == other.entityType &&
-          entityId == other.entityId &&
-          topicId == other.topicId &&
-          title == other.title &&
-          snippet == other.snippet;
-}
-
-class SprintHistoryRowDto {
-  final String sessionId;
-  final String mode;
-  final PlatformInt64 startedAtMs;
-  final PlatformInt64? finishedAtMs;
-  final double totalScore;
-  final double negBleed;
-  final PlatformInt64 totalQuestions;
-  final PlatformInt64 correct;
-  final PlatformInt64 skipped;
-  final PlatformInt64 wrong;
-  final PlatformInt64 elapsedMs;
-
-  const SprintHistoryRowDto({
-    required this.sessionId,
-    required this.mode,
-    required this.startedAtMs,
-    this.finishedAtMs,
-    required this.totalScore,
-    required this.negBleed,
-    required this.totalQuestions,
-    required this.correct,
-    required this.skipped,
-    required this.wrong,
-    required this.elapsedMs,
-  });
-
-  @override
-  int get hashCode =>
-      sessionId.hashCode ^
-      mode.hashCode ^
-      startedAtMs.hashCode ^
-      finishedAtMs.hashCode ^
-      totalScore.hashCode ^
-      negBleed.hashCode ^
-      totalQuestions.hashCode ^
-      correct.hashCode ^
-      skipped.hashCode ^
-      wrong.hashCode ^
-      elapsedMs.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SprintHistoryRowDto &&
-          runtimeType == other.runtimeType &&
-          sessionId == other.sessionId &&
-          mode == other.mode &&
-          startedAtMs == other.startedAtMs &&
-          finishedAtMs == other.finishedAtMs &&
-          totalScore == other.totalScore &&
-          negBleed == other.negBleed &&
-          totalQuestions == other.totalQuestions &&
-          correct == other.correct &&
-          skipped == other.skipped &&
-          wrong == other.wrong &&
-          elapsedMs == other.elapsedMs;
-}
-
-class TopicTitleDto {
-  final String id;
-  final String title;
-
-  const TopicTitleDto({required this.id, required this.title});
-
-  @override
-  int get hashCode => id.hashCode ^ title.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is TopicTitleDto &&
-          runtimeType == other.runtimeType &&
-          id == other.id &&
-          title == other.title;
-}
-
-class UserPrefDto {
-  final String key;
-  final String valJson;
-
-  const UserPrefDto({required this.key, required this.valJson});
-
-  @override
-  int get hashCode => key.hashCode ^ valJson.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is UserPrefDto &&
-          runtimeType == other.runtimeType &&
-          key == other.key &&
-          valJson == other.valJson;
-}

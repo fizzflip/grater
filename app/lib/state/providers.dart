@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../bridge/api.dart' as rust_api;
+import '../bridge/bridge.dart' as rust_api;
 import '../platform/platform_services.dart';
 import '../render/ast_model.dart';
 
@@ -45,7 +45,44 @@ abstract interface class GraterBridge {
   Future<List<rust_api.MistakeRowDto>> getMistakes({
     required int windowDays,
     String? errorTag,
+    bool dueOnly = false,
+    String? topicId,
     required int limit,
+  });
+  Future<List<rust_api.SearchHitDto>> getSimilarQuestions({
+    required String questionId,
+    required int limit,
+  });
+  Future<rust_api.DiagnosticCheckpointDto> saveCheckpoint({
+    required String label,
+  });
+  Future<List<rust_api.DiagnosticCheckpointDto>> getCheckpoints();
+  Future<List<rust_api.TopicProgressDto>> getSyllabusProgress();
+  Future<List<rust_api.TopicQuestionRowDto>> getTopicQuestions({
+    required String topicId,
+    int? yearMin,
+    int? yearMax,
+    required bool gradeableOnly,
+    required int limit,
+  });
+  Future<List<String>> getCheckpointDrillIds({required int limit});
+  Future<void> setQuestionBookmark({
+    required String itemId,
+    required bool bookmarked,
+  });
+  Future<void> setQuestionNote({
+    required String itemId,
+    required String noteText,
+  });
+  Future<rust_api.QuestionAnnotationDto> getQuestionAnnotation({
+    required String itemId,
+  });
+  Future<List<rust_api.SavedQuestionRowDto>> getSavedQuestions({
+    String? topicId,
+    required int limit,
+  });
+  Future<List<rust_api.ConceptCardDto>> getTopicCards({
+    required String topicId,
   });
   Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
     required int limit,
@@ -131,12 +168,82 @@ class RustGraterBridge implements GraterBridge {
   Future<List<rust_api.MistakeRowDto>> getMistakes({
     required int windowDays,
     String? errorTag,
+    bool dueOnly = false,
+    String? topicId,
     required int limit,
   }) => rust_api.getMistakes(
     windowDays: windowDays,
     errorTag: errorTag,
+    dueOnly: dueOnly,
+    topicId: topicId,
     limit: limit,
   );
+
+  @override
+  Future<List<rust_api.SearchHitDto>> getSimilarQuestions({
+    required String questionId,
+    required int limit,
+  }) => rust_api.getSimilarQuestions(questionId: questionId, limit: limit);
+
+  @override
+  Future<rust_api.DiagnosticCheckpointDto> saveCheckpoint({
+    required String label,
+  }) => rust_api.saveCheckpoint(label: label);
+
+  @override
+  Future<List<rust_api.DiagnosticCheckpointDto>> getCheckpoints() =>
+      rust_api.getCheckpoints();
+
+  @override
+  Future<List<rust_api.TopicProgressDto>> getSyllabusProgress() =>
+      rust_api.getSyllabusProgress();
+
+  @override
+  Future<List<rust_api.TopicQuestionRowDto>> getTopicQuestions({
+    required String topicId,
+    int? yearMin,
+    int? yearMax,
+    required bool gradeableOnly,
+    required int limit,
+  }) => rust_api.getTopicQuestions(
+    topicId: topicId,
+    yearMin: yearMin,
+    yearMax: yearMax,
+    gradeableOnly: gradeableOnly,
+    limit: limit,
+  );
+
+  @override
+  Future<List<String>> getCheckpointDrillIds({required int limit}) =>
+      rust_api.getCheckpointDrillIds(limit: limit);
+
+  @override
+  Future<void> setQuestionBookmark({
+    required String itemId,
+    required bool bookmarked,
+  }) => rust_api.setQuestionBookmark(itemId: itemId, bookmarked: bookmarked);
+
+  @override
+  Future<void> setQuestionNote({
+    required String itemId,
+    required String noteText,
+  }) => rust_api.setQuestionNote(itemId: itemId, noteText: noteText);
+
+  @override
+  Future<rust_api.QuestionAnnotationDto> getQuestionAnnotation({
+    required String itemId,
+  }) => rust_api.getQuestionAnnotation(itemId: itemId);
+
+  @override
+  Future<List<rust_api.SavedQuestionRowDto>> getSavedQuestions({
+    String? topicId,
+    required int limit,
+  }) => rust_api.getSavedQuestions(topicId: topicId, limit: limit);
+
+  @override
+  Future<List<rust_api.ConceptCardDto>> getTopicCards({
+    required String topicId,
+  }) => rust_api.getTopicCards(topicId: topicId);
 
   @override
   Future<List<rust_api.SprintHistoryRowDto>> getSprintHistory({
@@ -212,6 +319,22 @@ final dirtyTabsProvider = NotifierProvider<DirtyTabsNotifier, Set<int>>(
   DirtyTabsNotifier.new,
 );
 
+/// Invalidates all backing providers for a top-level tab when it becomes active
+/// or when mutations happen while it is already visible.
+void invalidateTabData(WidgetRef ref, int tab) {
+  if (tab == 0) {
+    ref.invalidate(dailyPlanProvider);
+    ref.invalidate(checkpointsProvider);
+  } else if (tab == 3) {
+    ref.invalidate(diagnosticsProvider);
+    ref.invalidate(allMistakesProvider);
+    ref.invalidate(dueMistakesProvider);
+    ref.invalidate(syllabusProgressProvider);
+    ref.invalidate(checkpointsProvider);
+    ref.invalidate(sprintHistoryProvider);
+  }
+}
+
 /// Marks tab `0` (Today) and/or tab `3` (Progress) stale, invalidating immediately
 /// only when that tab is currently visible (otherwise deferred until next visit).
 void markOrInvalidateTabs(
@@ -224,20 +347,14 @@ void markOrInvalidateTabs(
   final dirty = ref.read(dirtyTabsProvider.notifier);
   if (today) {
     if (currentTab == 0) {
-      ref.invalidate(dailyPlanProvider);
+      invalidateTabData(ref, 0);
     } else {
       dirty.mark(0);
     }
   }
   if (analytics || history) {
     if (currentTab == 3) {
-      if (analytics) {
-        ref.invalidate(diagnosticsProvider);
-        ref.invalidate(allMistakesProvider);
-      }
-      if (history) {
-        ref.invalidate(sprintHistoryProvider);
-      }
+      invalidateTabData(ref, 3);
     } else {
       dirty.mark(3);
     }
@@ -373,37 +490,92 @@ final allMistakesProvider =
     FutureProvider.autoDispose<List<rust_api.MistakeRowDto>>((ref) async {
       final bridge = ref.watch(bridgeProvider);
       final window = ref.watch(diagnosticsWindowProvider);
-      return bridge.getMistakes(windowDays: window, errorTag: null, limit: 200);
+      return bridge.getMistakes(
+        windowDays: window,
+        errorTag: null,
+        dueOnly: false,
+        limit: 200,
+      );
     });
 
-/// Filtered mistakes derived synchronously from [allMistakesProvider] so chip
-/// switches incur zero extra SQLite queries and never corrupt Progress counts.
+/// FSRS-due mistakes deduplicated by item (ignores diagnostics window cutoff).
+final dueMistakesProvider =
+    FutureProvider.autoDispose<List<rust_api.MistakeRowDto>>((ref) async {
+      final bridge = ref.watch(bridgeProvider);
+      return bridge.getMistakes(
+        windowDays: 3650,
+        errorTag: null,
+        dueOnly: true,
+        limit: 200,
+      );
+    });
+
+final mistakeDueOnlyProvider =
+    NotifierProvider.autoDispose<BoolSettingNotifier, bool>(
+      () => BoolSettingNotifier(false),
+    );
+
+/// Filtered mistakes derived synchronously from [allMistakesProvider] or
+/// [dueMistakesProvider] so chip switches incur zero extra SQLite queries.
 final mistakesProvider =
     Provider.autoDispose<AsyncValue<List<rust_api.MistakeRowDto>>>((ref) {
-      final all = ref.watch(allMistakesProvider);
+      final dueOnly = ref.watch(mistakeDueOnlyProvider);
+      final source = ref.watch(
+        dueOnly ? dueMistakesProvider : allMistakesProvider,
+      );
       final tag = ref.watch(mistakeTagFilterProvider);
-      return all.whenData(
+      return source.whenData(
         (rows) =>
             tag == null ? rows : rows.where((m) => m.errorTag == tag).toList(),
       );
     });
 
-/// Single-pass tag and false-mastery counts over [allMistakesProvider].
+final syllabusProgressProvider =
+    FutureProvider.autoDispose<List<rust_api.TopicProgressDto>>((ref) async {
+      return ref.watch(bridgeProvider).getSyllabusProgress();
+    });
+
+final checkpointsProvider =
+    FutureProvider.autoDispose<List<rust_api.DiagnosticCheckpointDto>>((
+      ref,
+    ) async {
+      return ref.watch(bridgeProvider).getCheckpoints();
+    });
+
+final savedQuestionsProvider =
+    FutureProvider.autoDispose<List<rust_api.SavedQuestionRowDto>>((ref) async {
+      return ref.watch(bridgeProvider).getSavedQuestions(limit: 200);
+    });
+
+/// Single-pass tag, false-mastery, and unique-item counts over the active
+/// mistakes source (`dueMistakesProvider` when `dueOnly` is on, else window).
 final mistakeCountsProvider =
     Provider.autoDispose<
-      ({Map<String, int> byTag, int total, int falseMastery})
+      ({Map<String, int> byTag, int total, int uniqueItems, int falseMastery})
     >((ref) {
-      final rows = ref.watch(allMistakesProvider).value ?? const [];
+      final dueOnly = ref.watch(mistakeDueOnlyProvider);
+      final rows =
+          ref
+              .watch(dueOnly ? dueMistakesProvider : allMistakesProvider)
+              .value ??
+          const [];
       final byTag = <String, int>{};
+      final unique = <String>{};
       var falseMastery = 0;
       for (final m in rows) {
+        unique.add(m.itemId);
         final tag = m.errorTag;
         if (tag != null) {
           byTag[tag] = (byTag[tag] ?? 0) + 1;
         }
         if (m.falseMastery) falseMastery++;
       }
-      return (byTag: byTag, total: rows.length, falseMastery: falseMastery);
+      return (
+        byTag: byTag,
+        total: rows.length,
+        uniqueItems: unique.length,
+        falseMastery: falseMastery,
+      );
     });
 
 final sprintHistoryProvider =

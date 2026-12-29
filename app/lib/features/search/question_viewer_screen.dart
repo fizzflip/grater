@@ -2,13 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../theme/app_icons.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
-import '../../render/ast_model.dart';
 import '../../state/providers.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
+import '../../widgets/question_bookmark_note_bar.dart';
 import '../../widgets/question_widgets.dart';
+import '../../widgets/shared_components.dart';
 import '../../widgets/sprint_dialogs.dart';
 
 /// Standalone, read-only reference viewer pushed from SearchScreen or
@@ -54,6 +55,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
   String? _answerText;
   String? _answerError;
   bool _launchingDrill = false;
+  bool _busySimilar = false;
 
   @override
   void initState() {
@@ -71,13 +73,18 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
           .read(bridgeProvider)
           .getQuestionDetail(questionId: widget.questionId);
       if (!mounted) return;
-      final split = splitPromptAst(q.promptAst);
+      final decoded = decodeQuestionAst(
+        promptAst: q.promptAst,
+        solutionAst: q.solutionAst,
+        optionsJson: q.optionsJson,
+        questionId: q.id,
+      );
       setState(() {
         _q = q;
-        _promptImages = split.images;
-        _promptText = split.rest;
-        _solutionBlocks = decodeAstBlocks(q.solutionAst);
-        _optionLabels = decodeOptionLabels(q.optionsJson, questionId: q.id);
+        _promptImages = decoded.promptImages;
+        _promptText = decoded.promptText;
+        _solutionBlocks = decoded.solutionBlocks;
+        _optionLabels = decoded.optionLabels;
       });
     } catch (e) {
       if (!mounted) return;
@@ -145,7 +152,10 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final assetLoader = ref.watch(astAssetLoaderProvider);
     final assetCache = ref.watch(astAssetCacheProvider);
+    final titles = ref.watch(topicTitlesProvider).value ?? const {};
     final q = _q;
+    final resolvedTopicId = q?.topicId ?? widget.topicId;
+    final resolvedTopicTitle = titles[resolvedTopicId] ?? widget.topicTitle;
     final readOnly = q != null && (!q.gradeable || q.deprecated2027);
 
     return Scaffold(
@@ -155,22 +165,9 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
           icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.topicTitle,
-              style: tt.titleSmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              q?.sourceLabel ?? widget.questionId,
-              style: tt.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+        title: TwoLineAppBarTitle(
+          title: resolvedTopicTitle,
+          subtitle: q?.sourceLabel ?? widget.questionId,
         ),
         actions: [
           if (q != null)
@@ -183,25 +180,9 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
         ],
       ),
       body: _loadError != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(GraterTokens.xl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Could not load question: $_loadError',
-                      style: tt.bodyMedium?.copyWith(color: cs.error),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: GraterTokens.md),
-                    FilledButton(
-                      onPressed: _loadQuestion,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
+          ? AsyncErrorRetryView(
+              message: 'Could not load question: $_loadError',
+              onRetry: _loadQuestion,
             )
           : q == null
           ? const Center(child: CircularProgressIndicator())
@@ -216,13 +197,25 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
                       if (q.marks != null) '${q.marks}m',
                       if (q.negMarks < 0)
                         '${q.negMarks.toStringAsFixed(2)} neg',
-                      '${q.year}',
+                      if (q.year != null) '${q.year}',
                       if (qTypeLabel(q.qType).isNotEmpty) qTypeLabel(q.qType),
                     ].join(' · '),
                     style: tt.bodySmall?.copyWith(
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
+                  if (q.repeatOf != null) ...[
+                    const SizedBox(height: GraterTokens.sm),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: RepeatOfBadge(
+                        repeatQuestionId: q.repeatOf!,
+                        topicId: resolvedTopicId,
+                        topicTitle: resolvedTopicTitle,
+                        originTab: widget.originTab,
+                      ),
+                    ),
+                  ],
                   if (readOnly) ...[
                     const SizedBox(height: GraterTokens.md),
                     ReadOnlyNoticeBanner(deprecated2027: q.deprecated2027),
@@ -331,6 +324,31 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
                         setState(() => _showSolution = !_showSolution),
                     assetLoader: assetLoader,
                     assetCache: assetCache,
+                  ),
+                  const SizedBox(height: GraterTokens.md),
+                  QuestionBookmarkNoteBar(itemId: q.id),
+                  const SizedBox(height: GraterTokens.md),
+                  QuestionActionBar(
+                    topicId: resolvedTopicId,
+                    topicTitle: resolvedTopicTitle,
+                    busySimilar: _busySimilar,
+                    onPracticeSimilar: () async {
+                      if (_busySimilar) return;
+                      setState(() => _busySimilar = true);
+                      try {
+                        final launched = await launchSimilarDrillWithFeedback(
+                          context,
+                          ref,
+                          questionId: q.id,
+                          originTab: widget.originTab,
+                        );
+                        if (launched && context.mounted) {
+                          Navigator.of(context).popUntil((r) => r.isFirst);
+                        }
+                      } finally {
+                        if (mounted) setState(() => _busySimilar = false);
+                      }
+                    },
                   ),
                   const SizedBox(height: GraterTokens.lg),
                 ],

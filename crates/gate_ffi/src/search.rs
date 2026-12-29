@@ -95,3 +95,164 @@ pub(crate) fn sanitize_fts5_query(raw: &str) -> String {
     }
     out
 }
+
+const SIMILARITY_STOPWORDS: &[&str] = &[
+    "about",
+    "also",
+    "and",
+    "are",
+    "been",
+    "being",
+    "between",
+    "but",
+    "can",
+    "change",
+    "changes",
+    "consider",
+    "correct",
+    "could",
+    "does",
+    "each",
+    "false",
+    "find",
+    "following",
+    "for",
+    "from",
+    "gate",
+    "given",
+    "has",
+    "have",
+    "how",
+    "into",
+    "mark",
+    "marks",
+    "not",
+    "number",
+    "only",
+    "option",
+    "options",
+    "over",
+    "question",
+    "some",
+    "statement",
+    "statements",
+    "such",
+    "than",
+    "that",
+    "the",
+    "then",
+    "these",
+    "this",
+    "those",
+    "true",
+    "under",
+    "using",
+    "value",
+    "values",
+    "was",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "why",
+    "will",
+    "with",
+    "would",
+];
+
+fn push_similarity_tokens(text: &str, seen: &mut Vec<String>, max_terms: usize) {
+    for raw in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if seen.len() >= max_terms {
+            return;
+        }
+        if raw.len() < 3 || raw.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let lower = raw.to_ascii_lowercase();
+        if SIMILARITY_STOPWORDS.binary_search(&lower.as_str()).is_ok() {
+            continue;
+        }
+        if !seen.contains(&lower) {
+            seen.push(lower);
+        }
+    }
+}
+
+/// Extracts up to 6 stopword-filtered terms from `title` (falling back to `body`
+/// when `title` is generic like `GATE CS-...` or sparse) as an FTS5 BM25 OR query.
+pub(crate) fn extract_similarity_terms(title: &str, body: &str) -> String {
+    let mut terms = Vec::with_capacity(6);
+    let trimmed = title.trim_start();
+    let generic_title = trimmed
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"GATE CS-"));
+    if !generic_title {
+        push_similarity_tokens(title, &mut terms, 6);
+    }
+    if terms.len() < 2 {
+        push_similarity_tokens(body, &mut terms, 6);
+    }
+    terms
+        .into_iter()
+        .map(|t| format!("\"{t}\"*"))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_fts5_query_handles_keywords_quotes_and_punctuation() {
+        assert_eq!(sanitize_fts5_query(""), "");
+        assert_eq!(sanitize_fts5_query("   \"\"  "), "");
+        assert_eq!(
+            sanitize_fts5_query("cache memory"),
+            "\"cache\"* \"memory\"*"
+        );
+        assert_eq!(
+            sanitize_fts5_query("OR \"C++\" a:b"),
+            "\"OR\"* \"C++\"* \"a:b\"*"
+        );
+    }
+
+    #[test]
+    fn extract_snippet_never_panics_on_multibyte_utf8() {
+        assert_eq!(extract_snippet("", "cache"), "");
+        assert_eq!(
+            extract_snippet("plain ascii text", "ascii"),
+            "plain ascii text"
+        );
+
+        let prefix = "a".repeat(39) + "→";
+        let suffix = "b".repeat(73) + "≥" + &"c".repeat(20);
+        let body = format!("{prefix}cache{suffix}");
+        let snip = extract_snippet(&body, "cache");
+        assert!(snip.contains("cache"));
+        assert!(snip.is_char_boundary(snip.len()));
+
+        let turkish = format!("{}cache{}", "İ".repeat(60), "αβγ".repeat(50));
+        let snip_tr = extract_snippet(&turkish, "cache");
+        assert!(snip_tr.contains("cache"));
+
+        let long_mb = "Σλ→".repeat(60);
+        let fallback = extract_snippet(&long_mb, "notpresent");
+        assert_eq!(fallback.chars().count(), 100);
+    }
+
+    #[test]
+    fn extract_similarity_terms_handles_utf8_curly_apostrophe_and_generic_title() {
+        // CS-1995-Q8 real production title: '’' (U+2019) spans bytes 6..9.
+        let terms = extract_similarity_terms("Belady’s anomaly", "FIFO page replacement frames");
+        assert!(terms.contains("\"belady\"*"), "got {terms}");
+        assert!(terms.contains("\"anomaly\"*"), "got {terms}");
+
+        let fallback =
+            extract_similarity_terms("GATE CS-2026-S1 Q1", "cache associativity tag bits");
+        assert!(fallback.contains("\"cache\"*"), "got {fallback}");
+        assert!(!fallback.contains("\"gate\"*"), "got {fallback}");
+    }
+}

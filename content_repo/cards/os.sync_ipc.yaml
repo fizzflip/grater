@@ -1,0 +1,48 @@
+topic_id: os.sync_ipc
+cards:
+  - id: card_os_sync_semaphore
+    category: TRAP
+    title: "How do counting semaphores behave with negative values and concurrent P/V calls?"
+    recognition_cue: "Tracing initial value S, sequence of wait/P and signal/V operations, or max processes in CS."
+    formula: 'S_{\text{final}} = S_{\text{init}} - \#P + \#V'
+    when_to_use: "Use the linear balance formula for net state; trace interleavings separately for deadlock/max-in-CS."
+    trap: "When S < 0 under the textbook blocking definition, |S| equals the count of processes currently blocked on the queue."
+    students_think: "A semaphore counts down to 0 and stays pinned at 0 even if processes block."
+    actually: "In the textbook signed definition, each blocked P decrements S below 0, so -3 means 3 waiting processes."
+    compare:
+      - label: "Binary semaphore"
+        detail: "Value in {0, 1}; no ownership check, so another process can call V()."
+      - label: "Mutex lock"
+        detail: "Owned by the locking thread; enforces acquire/release pairing."
+    mini_example: "S_init = 7, 20 P-ops, 15 V-ops -> S_final = 7 - 20 + 15 = 2."
+    exam_checklist:
+      - "Check whether a question uses blocking signed semaphores or non-negative busy-wait semaphores."
+      - "To test mutual exclusion, search for an interleaving where two processes cross the guard before either writes."
+      - "Check deadlock by ordering lock acquisition across threads (circular wait)."
+    code_c: |
+      /* Lock-ordering check: if T1 locks A then B, T2 must also lock A then B. */
+      wait(A);
+      wait(B);
+      /* critical section */
+      signal(B);
+      signal(A);
+
+  - id: card_os_sync_critical_section
+    category: CONCEPT
+    title: "How do I test Mutual Exclusion, Progress, and Bounded Waiting?"
+    recognition_cue: "Custom turn/flag pseudo-code (Peterson, Dekker, spinlock, strict alternation)."
+    formula: '\text{CS solution} = \text{Mutual Exclusion} \land \text{Progress} \land \text{Bounded Waiting}'
+    when_to_use: "Test the three conditions independently using adversarial preemption right after every shared read."
+    trap: "Strict alternation (while (turn != i);) satisfies Mutual Exclusion and Bounded Waiting, yet fails Progress."
+    students_think: "If neither process can starve while both contend, Progress must hold."
+    actually: "Progress fails if one process outside the CS (doing remainder work) blocks the other process from entering."
+    compare:
+      - label: "Progress"
+        detail: "If CS is free and someone wants in, only interested processes decide — no deadlock from idle peer."
+      - label: "Bounded Waiting"
+        detail: "After P requests entry, at most a bounded number of others enter before P does."
+    mini_example: "Peterson's algorithm sets flag[i]=true, turn=j, waits while(flag[j] && turn==j): meets all three (on sequentially consistent memory)."
+    exam_checklist:
+      - "Try running P0 alone forever while P1 sits in its remainder section to test Progress."
+      - "Preempt P0 immediately between reading a flag and setting its own flag to test Mutual Exclusion."
+      - "Watch swap order in Peterson's: setting turn before flag breaks Mutual Exclusion."

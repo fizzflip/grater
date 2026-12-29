@@ -137,8 +137,10 @@ fn migrations_attach_and_readonly_content() {
     for expected in [
         "applied_batches",
         "attempts",
+        "diagnostic_checkpoints",
         "fsrs_states",
         "mock_sessions",
+        "question_bookmarks",
         "sync_events",
         "topic_fsrs_states",
         "user_prefs",
@@ -880,4 +882,298 @@ fn skipped_sure_attempt_does_not_set_false_mastery_flag() {
         )
         .unwrap();
     assert_eq!(fm, 0, "skipped attempt must not trigger false_mastery_flag");
+}
+
+#[test]
+fn bookmarks_notes_and_checkpoints_replay_deterministically() {
+    let (mut dev_a, _da) = temp_engine("ann_a", "dev_a");
+    let (mut dev_b, _db) = temp_engine("ann_b", "dev_b");
+    let ts = 1_766_000_000_000;
+    let events = [
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+            ts,
+            SyncEventPayload::BookmarkSet {
+                item_id: "q1".into(),
+                bookmarked: true,
+            },
+        ),
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FB2",
+            ts + 1000,
+            SyncEventPayload::QuestionNoteSet {
+                item_id: "q1".into(),
+                note_text: "Watch tag bits!".into(),
+            },
+        ),
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FB3",
+            ts + 2000,
+            SyncEventPayload::BookmarkSet {
+                item_id: "q1".into(),
+                bookmarked: false,
+            },
+        ),
+        (
+            "01ARZ3NDEKTSV4RRFFQ69G5FB4",
+            ts + 3000,
+            SyncEventPayload::CheckpointSaved {
+                checkpoint_id: "cp1".into(),
+                label: "Baseline".into(),
+                is_baseline: true,
+                attempts_n: 10,
+                snapshot_json: "{}".into(),
+            },
+        ),
+    ];
+    for (id, t, p) in &events {
+        insert_raw_event(&mut dev_a, id, "dev_a", *t, p);
+    }
+    for (id, t, p) in events.iter().rev() {
+        insert_raw_event(&mut dev_b, id, "dev_b", *t, p);
+    }
+    assert_eq!(dev_a.replay_all_events().unwrap(), 4);
+    assert_eq!(dev_b.replay_all_events().unwrap(), 4);
+
+    let read_state = |e: &StorageEngine| {
+        let bm: (i64, String) = e
+            .conn
+            .query_row(
+                "SELECT is_bookmarked, note_text FROM question_bookmarks WHERE item_id = 'q1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let cp: (String, i64, i64) = e
+            .conn
+            .query_row(
+                "SELECT label, is_baseline, attempts_n FROM diagnostic_checkpoints WHERE checkpoint_id = 'cp1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        (bm, cp)
+    };
+    assert_eq!(
+        read_state(&dev_a),
+        ((0, "Watch tag bits!".into()), ("Baseline".into(), 1, 10))
+    );
+    assert_eq!(read_state(&dev_a), read_state(&dev_b));
+}
+
+#[test]
+fn lww_bookmark_note_and_fsrs_out_of_order_and_single_baseline_guards() {
+    let (mut dev_a, _da) = temp_engine("lww_a", "dev_a");
+    let (mut dev_b, _db) = temp_engine("lww_b", "dev_b");
+    let ts = 1_766_000_000_000;
+
+    // Independent fields on question_bookmarks must not clobber each other when arriving out of order.
+    let bm_old = SyncEventPayload::BookmarkSet {
+        item_id: "q1".into(),
+        bookmarked: true,
+    };
+    let bm_new = SyncEventPayload::BookmarkSet {
+        item_id: "q1".into(),
+        bookmarked: false,
+    };
+    let note_mid = SyncEventPayload::QuestionNoteSet {
+        item_id: "q1".into(),
+        note_text: "Keep me".into(),
+    };
+    insert_raw_event(
+        &mut dev_a,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC1",
+        "dev_a",
+        ts,
+        &bm_old,
+    );
+    insert_raw_event(
+        &mut dev_a,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC2",
+        "dev_a",
+        ts + 1000,
+        &note_mid,
+    );
+    insert_raw_event(
+        &mut dev_a,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC3",
+        "dev_a",
+        ts + 2000,
+        &bm_new,
+    );
+
+    // Reverse arrival order without replay: LWW guards must keep newer bookmark=0 and note="Keep me".
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC3",
+        "dev_b",
+        ts + 2000,
+        &bm_new,
+    );
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC2",
+        "dev_b",
+        ts + 1000,
+        &note_mid,
+    );
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC1",
+        "dev_b",
+        ts,
+        &bm_old,
+    );
+
+    let read_bm = |e: &StorageEngine| {
+        e.conn
+            .query_row(
+                "SELECT is_bookmarked, bookmark_updated_at_ms, note_text, note_updated_at_ms FROM question_bookmarks WHERE item_id = 'q1'",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(read_bm(&dev_a), (0, ts + 2000, "Keep me".into(), ts + 1000));
+    assert_eq!(read_bm(&dev_a), read_bm(&dev_b));
+
+    // Out-of-order attempt projection preserves newer fsrs_states review timestamp while accumulating reps/lapses/fm.
+    let newer = SyncEventPayload::Attempt {
+        attempt_id: "a_new".into(),
+        session_id: None,
+        item_id: "q_ooo".into(),
+        topic_id: "coa.cache_mem".into(),
+        q_type: QuestionType::Mcq,
+        marks: 2,
+        score_delta: 2.0,
+        is_correct: true,
+        is_skipped: false,
+        elapsed_ms: 40_000,
+        expected_ms: 165_000,
+        confidence: ConfidenceLevel::Sure,
+        fsrs_rating: 4,
+        prev_state: None,
+        elapsed_days_f32: 1.0,
+        new_stability: 12.0,
+        new_stability_fast: 9.0,
+        new_difficulty: 4.0,
+        next_due_ms: ts + 900_000,
+    };
+    let older = attempt_payload(
+        "a_old",
+        "q_ooo",
+        ConfidenceLevel::Sure,
+        false,
+        1,
+        ts + 10_000,
+    );
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC5",
+        "dev_b",
+        ts + 5000,
+        &newer,
+    );
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC4",
+        "dev_b",
+        ts,
+        &older,
+    );
+    let (stab, due, last_ms, reps, lapses, fm): (f64, i64, i64, i64, i64, i64) = dev_b
+        .conn
+        .query_row(
+            "SELECT stability, due_at_ms, last_review_ms, reps, lapses, false_mastery_flag FROM fsrs_states WHERE item_id = 'q_ooo'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .unwrap();
+    assert!((stab - 12.0).abs() < 1e-6);
+    assert_eq!(
+        (due, last_ms, reps, lapses, fm),
+        (ts + 900_000, ts + 5000, 2, 1, 1)
+    );
+
+    // Partial unique index enforces at most one baseline checkpoint (ON CONFLICT DO NOTHING).
+    let cp1 = SyncEventPayload::CheckpointSaved {
+        checkpoint_id: "cp_b1".into(),
+        label: "Baseline 1".into(),
+        is_baseline: true,
+        attempts_n: 10,
+        snapshot_json: "{}".into(),
+    };
+    let cp2 = SyncEventPayload::CheckpointSaved {
+        checkpoint_id: "cp_b2".into(),
+        label: "Baseline 2".into(),
+        is_baseline: true,
+        attempts_n: 12,
+        snapshot_json: "{}".into(),
+    };
+    insert_raw_event(&mut dev_b, "01ARZ3NDEKTSV4RRFFQ69G5FC6", "dev_b", ts, &cp1);
+    insert_raw_event(
+        &mut dev_b,
+        "01ARZ3NDEKTSV4RRFFQ69G5FC7",
+        "dev_b",
+        ts + 1000,
+        &cp2,
+    );
+    let baselines: i64 = dev_b
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM diagnostic_checkpoints WHERE is_baseline = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(baselines, 1);
+
+    // Negative attempts_n rejected by CHECK constraint.
+    assert!(
+        dev_b
+            .conn
+            .execute(
+                "INSERT INTO diagnostic_checkpoints (checkpoint_id, label, is_baseline, created_at_ms, attempts_n, snapshot_json)
+                 VALUES ('cp_neg', 'Bad', 0, 1, -1, '{}')",
+                [],
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn repeat_of_constraints_enforced_in_content_schema_v4() {
+    let dir = TempDirGuard::new("repeat_of_v4");
+    let content = dir.path().join("content.db");
+    let conn = StorageEngine::create_content_db(&content, "rep", "v4", 0).unwrap();
+    conn.execute(
+        "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+         VALUES ('coa.cache_mem', 'coa', 'Cache', 3.0, 60, 0)",
+        [],
+    )
+    .unwrap();
+    // Self-reference rejected.
+    assert!(
+        conn.execute(
+            "INSERT INTO questions (
+                id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
+                gradeable, source_label, search_title, year, deprecated_2027, repeat_of,
+                answer_source, prompt_ast, answer_json, solution_ast
+             ) VALUES ('q_self', 'coa.cache_mem', 'MCQ', 1, 0.0, 60, 2, 0, 'S', 'T', 2024, 0, 'q_self', 'DERIVED', '[]', NULL, '[]')",
+            [],
+        )
+        .is_err()
+    );
+    // Dangling FK rejected on commit.
+    assert!(
+        conn.execute(
+            "INSERT INTO questions (
+                id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
+                gradeable, source_label, search_title, year, deprecated_2027, repeat_of,
+                answer_source, prompt_ast, answer_json, solution_ast
+             ) VALUES ('q_dang', 'coa.cache_mem', 'MCQ', 1, 0.0, 60, 2, 0, 'S', 'T', 2024, 0, 'missing', 'DERIVED', '[]', NULL, '[]')",
+            [],
+        )
+        .is_err()
+    );
 }

@@ -149,12 +149,12 @@ pub fn topic_delta_r_at_exam(
     }
 }
 
-/// Incrementally folds new non-skipped `attempts` into `topic_fsrs_states`.
-/// Steady-state calls with zero new attempts perform no SQLite writes.
-pub fn ensure_topic_fsrs_states(
-    conn: &Connection,
-    fsrs: &FSRS,
-) -> Result<HashMap<String, TopicFsrsState>> {
+struct FoldedTopicStates {
+    states: HashMap<String, (TopicFsrsState, String)>,
+    dirty: HashSet<String>,
+}
+
+fn fold_topic_fsrs_states(conn: &Connection, fsrs: &FSRS) -> Result<FoldedTopicStates> {
     let mut states: HashMap<String, (TopicFsrsState, String)> = HashMap::new();
     {
         let mut stmt = conn.prepare_cached(
@@ -205,14 +205,24 @@ pub fn ensure_topic_fsrs_states(
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
 
-    if !deltas.is_empty() {
-        let mut dirty: HashSet<String> = HashSet::new();
-        for (tid, aid, ts, rating, is_correct) in deltas {
-            let prev = states.get(&tid).map(|(st, _)| *st);
-            let next = advance_topic_memory(fsrs, prev, ts, rating, is_correct)?;
-            states.insert(tid.clone(), (next, aid));
-            dirty.insert(tid);
-        }
+    let mut dirty: HashSet<String> = HashSet::new();
+    for (tid, aid, ts, rating, is_correct) in deltas {
+        let prev = states.get(&tid).map(|(st, _)| *st);
+        let next = advance_topic_memory(fsrs, prev, ts, rating, is_correct)?;
+        states.insert(tid.clone(), (next, aid));
+        dirty.insert(tid);
+    }
+    Ok(FoldedTopicStates { states, dirty })
+}
+
+/// Incrementally folds new non-skipped `attempts` into `topic_fsrs_states`.
+/// Steady-state calls with zero new attempts perform no SQLite writes.
+pub fn ensure_topic_fsrs_states(
+    conn: &Connection,
+    fsrs: &FSRS,
+) -> Result<HashMap<String, TopicFsrsState>> {
+    let FoldedTopicStates { states, dirty } = fold_topic_fsrs_states(conn, fsrs)?;
+    if !dirty.is_empty() {
         let tx = conn.unchecked_transaction()?;
         {
             let mut up = tx.prepare_cached(
@@ -253,7 +263,7 @@ pub fn ensure_topic_fsrs_states(
     Ok(states.into_iter().map(|(k, (st, _))| (k, st)).collect())
 }
 
-/// Live FSRS-7 topic retrievabilities at `now_ms` (single source of truth for UI ROI & planner).
+/// Live FSRS-7 topic retrievabilities at `now_ms`, materializing missing deltas.
 pub fn topic_retrievabilities(
     conn: &Connection,
     fsrs: &FSRS,
@@ -263,5 +273,19 @@ pub fn topic_retrievabilities(
     Ok(states
         .into_iter()
         .map(|(tid, st)| (tid, st.retrievability_at(fsrs, now_ms)))
+        .collect())
+}
+
+/// Pure read-only variant of [`topic_retrievabilities`] safe on `SQLITE_OPEN_READ_ONLY`
+/// WAL handles: folds any unmaterialized `attempts` deltas in memory with zero SQLite writes.
+pub fn topic_retrievabilities_readonly(
+    conn: &Connection,
+    fsrs: &FSRS,
+    now_ms: i64,
+) -> Result<HashMap<String, f64>> {
+    let FoldedTopicStates { states, .. } = fold_topic_fsrs_states(conn, fsrs)?;
+    Ok(states
+        .into_iter()
+        .map(|(tid, (st, _))| (tid, st.retrievability_at(fsrs, now_ms)))
         .collect())
 }

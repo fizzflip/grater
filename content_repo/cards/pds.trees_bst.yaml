@@ -1,0 +1,41 @@
+topic_id: pds.trees_bst
+cards:
+  - id: card_pds_trees_bst_reconstruct
+    category: CONCEPT
+    title: "Which traversal pairs uniquely determine a binary tree vs a BST?"
+    recognition_cue: "Questions on reconstructing a tree, counting distinct binary trees, or converting preorder to postorder."
+    formula: 'C_n = \frac{1}{n+1}\binom{2n}{n}'
+    when_to_use: "Use Catalan numbers C_n for distinct unlabelled binary trees or BST shapes from n distinct keys."
+    trap: "Preorder + Postorder uniquely defines a FULL binary tree (0 or 2 children), not an arbitrary binary tree."
+    students_think: "Any two of {preorder, inorder, postorder} uniquely identify every binary tree."
+    actually: "For general binary trees you must include inorder; for a BST, preorder OR postorder alone suffices because sorting gives inorder."
+    compare:
+      - label: "General binary tree"
+        detail: "Needs Inorder + (Preorder or Postorder or Level-order)."
+      - label: "Binary Search Tree (distinct keys)"
+        detail: "Preorder alone or Postorder alone is enough (inorder is sorted keys)."
+    mini_example: "With 4 distinct keys, number of distinct BST structures = C_4 = 14."
+    exam_checklist:
+      - "Check whether keys are distinct before claiming BST uniqueness."
+      - "Verify full vs complete vs almost-complete tree definitions before using 2^h bounds."
+      - "Recall leaf count L = n_2 + 1 for every non-empty binary tree (n_2 = nodes with 2 children)."
+
+  - id: card_pds_trees_avl_bounds
+    category: FORMULA_CLOZE
+    title: "How do AVL height bounds and minimum-node recurrences work?"
+    recognition_cue: "Minimum/maximum nodes in an AVL tree of height h, or worst-case rotations on insert/delete."
+    formula: 'N(h) = N(h - 1) + N(h - 2) + 1, \quad N(0) = 1,\; N(1) = 2'
+    when_to_use: "Plug in the base case carefully: check whether the prompt defines single-node height as 0 (edge count) or 1 (node count)."
+    trap: "AVL insertion needs at most 1 single or double rotation (O(1) rotations), whereas deletion can cascade up to O(log n) rotations."
+    students_think: "Deleting from an AVL tree stops rebalancing after the first rotation just like insertion."
+    actually: "Fixing an imbalance during deletion shrinks the subtree height by 1, which can unbalance ancestors all the way to the root."
+    compare:
+      - label: "AVL insert"
+        detail: "At most 2 pointer rotations total (1 LL/RR or 1 LR/RL double rotation)."
+      - label: "AVL delete"
+        detail: "Up to O(log n) rotations propagating upward to the root."
+    mini_example: "Edge-height convention (N(0)=1, N(1)=2): N(2)=4, N(3)=7, N(4)=12, N(5)=20."
+    exam_checklist:
+      - "Always confirm height convention (edges vs nodes) from the question wording."
+      - "For a BST search path sequence, reject any key that violates ancestor (lo, hi) bounds."
+      - "Compute N(h) directly for small h instead of relying on the 1.44 log2(n) asymptotic bound."

@@ -31,7 +31,7 @@ const kSubjectOptions = [
 /// Corpus display metadata constants (single source of truth across UI).
 const kCorpusYearsLabel = '1991–2026';
 const kCorpusQuestionCountLabel = '3,406';
-const kCorpusPackSizeLabel = '61.0 MB (58.2 MiB)';
+const kCorpusPackSizeLabel = '61.3 MB (58.5 MiB)';
 const kCorpusSummaryLabel =
     '$kCorpusYearsLabel · $kCorpusQuestionCountLabel questions · $kCorpusPackSizeLabel';
 const kCorpusSearchEmptyLabel =

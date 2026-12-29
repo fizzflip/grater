@@ -1,0 +1,61 @@
+topic_id: ga.quant
+cards:
+  - id: card_ga_quant_pct_change
+    category: TRAP
+    title: "How do I combine successive percentage changes without adding them?"
+    recognition_cue: "A value rises by p% and then falls by q% (or increases twice in sequence)."
+    formula: 'F = P \left(1 + \frac{p}{100}\right)\left(1 + \frac{q}{100}\right)'
+    when_to_use: "Use multiplicative factors whenever percentages apply to the running value rather than the original base."
+    trap: "A +20% change followed by a -20% change never returns to the original value; it drops by 4%."
+    students_think: "+x% and -x% cancel out because the magnitudes are equal."
+    actually: "The decrease acts on a larger base, giving a net multiplier of 1 - (x/100)^2."
+    compare:
+      - label: "Successive change"
+        detail: "Multiply factors (1 + p/100)(1 + q/100); net % = p + q + pq/100."
+      - label: "Same-base change"
+        detail: "Add directly only when both percentages refer to the original P."
+    mini_example: "Price 100 -> +25% (125) -> -20% (100). Net factor = 1.25 * 0.80 = 1.00 (0% change)."
+    exam_checklist:
+      - "Identify the base of every percentage before computing."
+      - "Convert 'percentage points' (additive) separately from 'percent increase' (multiplicative)."
+      - "Plug in base 100 to sanity-check small MCQ/NAT traps."
+
+  - id: card_ga_quant_work_rates
+    category: FORMULA_CLOZE
+    title: "How do I turn combined work or pipe problems into linear rates?"
+    recognition_cue: "Two or more agents fill, empty, or complete a job together or in alternating turns."
+    formula: 'R_{\text{net}} = \sum_{i} \frac{1}{T_i} - \sum_{j} \frac{1}{L_j}'
+    when_to_use: "Add completion rates for constructive agents and subtract rates for leaks or drain pipes; use LCM of times to avoid fractions."
+    trap: "Never average completion times; two agents taking 4 h and 6 h together take 2.4 h, not 5 h."
+    students_think: "If one worker finishes in 6 h and another in 3 h, the average time is 4.5 h."
+    actually: "Rates add: 1/6 + 1/3 = 1/2 job/h, so combined time is 2 h."
+    compare:
+      - label: "Parallel work"
+        detail: "Sum individual rates and invert to get total time."
+      - label: "Alternating turns"
+        detail: "Sum one full cycle of work, stop strictly before overflowing the last turn."
+    mini_example: "Total work = LCM(12, 18) = 36 units. Rates are 3 and 2 units/h. Together: 36 / 5 = 7.2 h."
+    exam_checklist:
+      - "Choose total work as LCM of all given times."
+      - "Handle alternating-turn problems cycle by cycle, checking the final partial cycle."
+      - "Watch for units (minutes vs hours) in NAT answers."
+
+  - id: card_ga_quant_count_prob
+    category: CONCEPT
+    title: "When do I use permutations, combinations, or complement counting?"
+    recognition_cue: "Questions asking for 'number of ways', 'at least one', or 'no two adjacent'."
+    formula: 'P(\text{at least one}) = 1 - P(\text{none})'
+    when_to_use: "Use the complement whenever the direct event splits into many overlapping cases; divide out identical-object swaps."
+    trap: "For circular arrangements of n distinct people, fix one seat first: (n - 1)!, and halve only if reflections match."
+    students_think: "Choosing a committee and assigning President/VP both use C(n, r)."
+    actually: "Unlabelled seats use C(n, r); labelled roles use P(n, r) = C(n, r) * r!."
+    compare:
+      - label: "Gap method"
+        detail: "Use for 'no two restricted items adjacent': place free items first, pick gaps."
+      - label: "Bundle method"
+        detail: "Use for 'restricted items always together': tie into one block, permute inside."
+    mini_example: "At least one head in 4 fair coin tosses: 1 - (1/2)^4 = 15/16."
+    exam_checklist:
+      - "Check whether repetition is allowed and whether order changes the outcome."
+      - "Distinguish distinct vs identical boxes/objects before applying stars-and-bars."
+      - "Verify denominator equals numerator space (both ordered or both unordered)."

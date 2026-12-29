@@ -22,7 +22,7 @@ from pathlib import Path
 from _common import sha256_file_with_size
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_SCHEMA_VER = 2
+EXPECTED_SCHEMA_VER = 4
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 _CHUNK_SIZE = 1 << 20
 FTS_DOMAIN_PROBES = (
@@ -61,9 +61,51 @@ def _expected_topic_count(repo: Path, counts: dict[str, object]) -> int | None:
     syllabus_yaml = repo / "syllabus.yaml"
     if syllabus_yaml.is_file():
         text = syllabus_yaml.read_text(encoding="utf-8")
-        return len(re.findall(r"^\s*-\s*\{\s*id:[^\n]+", text, re.MULTILINE))
+        # Support both flow-style `- { id: ... }` and block-style `- id: ...` YAML entries.
+        return len(re.findall(r"^\s*-\s*(?:\{\s*)?id\s*:", text, re.MULTILINE))
     raw = counts.get("topics")
     return raw if isinstance(raw, int) else None
+
+
+def _balanced_tex_braces(tex: str) -> bool:
+    depth = 0
+    escaped = False
+    for ch in tex:
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _expected_card_ids(repo: Path) -> set[str] | None:
+    cards_dir = repo / "cards"
+    if not cards_dir.is_dir():
+        return set()
+    yaml_files = sorted(
+        p for p in cards_dir.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml")
+    )
+    if not yaml_files:
+        return set()
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        return None
+    ids: set[str] = set()
+    for p in yaml_files:
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        for card in data.get("cards") or []:
+            cid = str(card.get("id") or "").strip()
+            if cid:
+                ids.add(cid)
+    return ids
 
 
 def _load_keep_color_asset_ids(
@@ -173,11 +215,13 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         queries = {
             "topics": "SELECT COUNT(*) FROM topics",
             "topic_prereqs": "SELECT COUNT(*) FROM topic_prereqs",
+            "concept_cards": "SELECT COUNT(*) FROM concept_cards",
             "questions": "SELECT COUNT(*) FROM questions",
             "gradeable": "SELECT COUNT(*) FROM questions WHERE gradeable = 1",
             "deprecated_2027": "SELECT COUNT(*) FROM questions WHERE deprecated_2027 = 1",
             "assets": "SELECT COUNT(*) FROM assets",
             "fts": "SELECT COUNT(*) FROM search_fts",
+            "fts_cards": "SELECT COUNT(*) FROM search_fts WHERE entity_type = 'CARD'",
             "positive_neg_marks": "SELECT COUNT(*) FROM questions WHERE neg_marks > 0",
             "gradeable_invariants_bad": """SELECT COUNT(*) FROM questions WHERE gradeable = 1 AND NOT (
                 q_type IN ('MCQ','MSQ','NAT') AND marks IN (1,2)
@@ -191,15 +235,19 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             errors.append(
                 "cannot determine expected topic count: missing syllabus.yaml and manifest counts.topics"
             )
+        expected_cards = _expected_card_ids(repo)
         want: dict[str, int] = {
             "questions": counts["questions"],
             "gradeable": counts["gradeable"],
             "deprecated_2027": counts["deprecated_2027"],
             "assets": counts["assets_unique"],
-            "fts": counts["questions"],
+            "fts": counts["questions"] + got["concept_cards"],
+            "fts_cards": got["concept_cards"],
             "positive_neg_marks": 0,
             "gradeable_invariants_bad": 0,
         }
+        if expected_cards is not None:
+            want["concept_cards"] = len(expected_cards)
         if expected_topics is not None:
             want["topics"] = expected_topics
         for k, expected in want.items():
@@ -295,7 +343,38 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                     f"keep_color_questions.txt assets missing from DB: {missing_keep[:5]}"
                 )
 
-        # AST, answer JSON, crop order, and per-row manifest parity across all questions
+        # Validate concept_cards rows, categories, AST shape, and balanced TeX braces.
+        db_card_ids: set[str] = set()
+        for cid, cat, ast_raw in conn.execute(
+            "SELECT id, card_category, ast_json FROM concept_cards"
+        ):
+            db_card_ids.add(cid)
+            if cat not in ("CONCEPT", "FORMULA_CLOZE", "TRAP"):
+                errors.append(f"concept_card {cid}: invalid category {cat!r}")
+            try:
+                c_blocks = json.loads(ast_raw)
+            except json.JSONDecodeError:
+                errors.append(f"concept_card {cid}: invalid ast_json")
+                continue
+            if not isinstance(c_blocks, list) or not c_blocks:
+                errors.append(f"concept_card {cid}: empty or non-list ast_json")
+                continue
+            for blk in c_blocks:
+                if blk.get("t") == "callout":
+                    for inner in blk.get("blocks", []):
+                        if inner.get("t") == "display_math":
+                            tex = inner.get("tex", "")
+                            if not _balanced_tex_braces(tex):
+                                errors.append(
+                                    f"concept_card {cid}: unbalanced TeX braces in {tex!r}"
+                                )
+        if expected_cards is not None and db_card_ids != expected_cards:
+            errors.append(
+                f"concept_cards IDs diverge from cards/*.yaml: db={len(db_card_ids)} yaml={len(expected_cards)}"
+            )
+
+        # AST, answer JSON, crop order, repeat_of, and per-row manifest parity across all questions
+        all_qids = {row[0] for row in conn.execute("SELECT id FROM questions")}
         crop_refs = 0
         empty_list_items = 0
         expected_modes = {"MCQ": "mcq", "MSQ": "msq", "NAT": "nat"}
@@ -307,17 +386,27 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             neg_marks,
             gradeable,
             source_label,
+            search_title,
             year,
             deprecated_2027,
             answer_source,
+            repeat_of,
             prompt_ast,
             answer_json,
             solution_ast,
         ) in conn.execute(
             """SELECT id, topic_id, q_type, marks, neg_marks, gradeable, source_label,
-                      year, deprecated_2027, answer_source, prompt_ast, answer_json, solution_ast
+                      search_title, year, deprecated_2027, answer_source, repeat_of,
+                      prompt_ast, answer_json, solution_ast
                FROM questions"""
         ):
+            if repeat_of is not None:
+                if repeat_of == qid:
+                    errors.append(f"{qid}: repeat_of references itself")
+                elif repeat_of not in all_qids:
+                    errors.append(f"{qid}: dangling repeat_of target {repeat_of}")
+            if not str(search_title).strip():
+                errors.append(f"{qid}: empty search_title")
             mq = manifest_by_id.get(qid)
             if mq is None:
                 errors.append(f"{qid}: missing from content_repo/manifest.json")
@@ -332,6 +421,7 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                     or year != mq["year"]
                     or bool(deprecated_2027) != mq["deprecated_2027"]
                     or answer_source != mq["answer_source"]
+                    or repeat_of != mq.get("repeat_of")
                 ):
                     errors.append(f"{qid}: row fields diverge from manifest.json")
 
@@ -403,6 +493,31 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             errors.append(
                 f"FTS5 domain coverage too low: {len(domains_hit)} < {min_fts_domains} ({sorted(domains_hit)})"
             )
+
+        ocr_fts_path = repo / "ocr_fts_tokens.json"
+        if ocr_fts_path.is_file():
+            ocr_payload = json.loads(ocr_fts_path.read_text(encoding="utf-8"))
+            if ocr_payload.get("schema_ver") != 1 or not isinstance(
+                ocr_payload.get("tokens_by_question"), dict
+            ):
+                errors.append("ocr_fts_tokens.json: invalid schema_ver or payload")
+            else:
+                fts_q_body = dict(
+                    conn.execute(
+                        "SELECT entity_id, body FROM search_fts WHERE entity_type = 'QUESTION'"
+                    )
+                )
+                for oqid, otext in ocr_payload["tokens_by_question"].items():
+                    if oqid not in all_qids:
+                        errors.append(
+                            f"ocr_fts_tokens.json: unknown question id {oqid}"
+                        )
+                        continue
+                    body_val = fts_q_body.get(oqid, "")
+                    if otext and otext not in body_val:
+                        errors.append(
+                            f"ocr_fts_tokens.json: missing OCR FTS tokens for {oqid}"
+                        )
     finally:
         conn.close()
 
@@ -426,6 +541,7 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         for pm_key, db_key in (
             ("topics", "topics"),
             ("topic_prereqs", "topic_prereqs"),
+            ("concept_cards", "concept_cards"),
             ("questions", "questions"),
             ("gradeable", "gradeable"),
             ("deprecated_2027", "deprecated_2027"),

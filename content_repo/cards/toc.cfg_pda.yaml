@@ -1,0 +1,41 @@
+topic_id: toc.cfg_pda
+cards:
+  - id: card_toc_cfg_dcfl_closure
+    category: TRAP
+    title: "Which closure properties separate Regular, DCFL, CFL, and Recursive languages?"
+    recognition_cue: "MSQ/MCQ asking whether L1 intersection L2, complement(L), or L1 - L2 stays in CFL or DCFL."
+    formula: '\text{CFL} \cap \text{REG} \subseteq \text{CFL}, \qquad \text{DCFL}^c = \text{DCFL}'
+    when_to_use: "Check the exact intersection/complement rule before constructing a PDA or grammar."
+    trap: "CFLs are NOT closed under intersection or complement; DCFLs ARE closed under complement, yet NOT under union or intersection."
+    students_think: "Because DCFL is strictly smaller than CFL, it must be closed under union like regular languages."
+    actually: "Two easy DCFLs {a^i b^i c^j} and {a^i b^j c^j} intersect into non-CFL {a^i b^i c^i}; by De Morgan's law DCFL is also not closed under union."
+    compare:
+      - label: "CFL"
+        detail: "Closed: union, concat, star, reversal, homomorphism, intersect with REG. Not closed: intersection, complement."
+      - label: "DCFL"
+        detail: "Closed: complement, intersect with REG, inverse homomorphism. Not closed: union, intersection, reversal, concat."
+    mini_example: "If L is CFL and R is REG, then L - R = L intersect R^c is guaranteed to be CFL."
+    exam_checklist:
+      - "If a question mixes two classes (CFL and REG), check whether the result shrinks to REG or stays CFL."
+      - "Remember: every unary CFL is actually regular (Parikh's theorem)."
+      - "Non-deterministic PDA strictly exceeds deterministic PDA (e.g., even palindromes ww^R)."
+
+  - id: card_toc_cfg_ambiguity
+    category: CONCEPT
+    title: "How do I test CFG ambiguity, CNF derivation length, and PDA acceptance?"
+    recognition_cue: "Leftmost derivations, parse tree counts, Chomsky Normal Form step counts, or DPDA emptiness."
+    formula: '\text{Steps in CNF for } w \text{ of length } n \ge 1 = 2n - 1'
+    when_to_use: "Convert mental counts to 2n - 1 derivations in CNF (n - 1 binary steps + n terminal steps)."
+    trap: "An ambiguous grammar does NOT imply the language is inherently ambiguous; you only need two distinct leftmost derivations (or parse trees) for one string."
+    students_think: "A left derivation and a right derivation of the same string prove ambiguity."
+    actually: "Almost every unambiguous grammar has distinct leftmost and rightmost derivations of the same tree; compare two leftmost derivations."
+    compare:
+      - label: "Empty-stack vs final-state PDA"
+        detail: "Equivalent in power for NPDA, NOT equivalent for DPDA (empty-stack requires prefix-free property)."
+      - label: "CNF derivation length"
+        detail: "Exact count is 2|w| - 1 for |w| >= 1 (independent of grammar structure)."
+    mini_example: "A string of length 6 in a CNF grammar takes exactly 2(6) - 1 = 11 derivation steps."
+    exam_checklist:
+      - "Verify epsilon is not inside the CNF derivation unless S -> epsilon is explicitly used."
+      - "For a grammar with two recursive choices on the same operator, test w = a + a + a for two parse trees."
+      - "Check whether a DPDA accepts a prefix-free language before converting final-state to empty-stack."

@@ -8,7 +8,9 @@ Nothing here starts before T8 completes and the February exam is over. Each item
 4. **Mistake Notebook UI** — error-tag filters, saved rough-work replay, 1-tap redrill (note: basic offline FTS5 Search tab shipped pre-UI-overhaul; design doc §8 Part 2/4).
 5. **Question Hints UI** — author/populate `questions.hints_ast` (currently `NULL` across all 3,406 upstream questions) and add hint reveal UI in `SprintRunnerScreen`.
 6. **Cloudflare R2 Chunk Sync** — SigV4 `ChunkStore`, `.jsonl.zst` batches, deterministic replay with `fsrs_states` convergence test (design doc §6 Part 2). Alternative: private GitHub repo behind the same `ChunkStore` trait.
-7. **Concept Cards + Cloze Formulas** — atomic 3-minute cards and cloze formulas (note: 2-hop prerequisite question remediation shipped in `gate_scheduler` without `petgraph`).
+7. **Remaining Concept Cards + Cloze Formulas** — expand beyond the initial top-10 high-weight CS topics in `content_repo/cards/` to all 54 active topics (2-hop prerequisite remediation and live-data quick-revision drawer already shipped).
 8. **FSRS-7 Personal Parameter Optimization** — `CardPrefixes` optimizer after ~400 reviews, stored in `user_prefs`.
 9. **Second Paper (DA) / Multi-branch** — reintroduce `scope`, `da_weight`, `papers_mask`, `code_py`; shared-topic credit propagation.
 10. **Optional Online AI / Anki `.apkg` Export / Desktop polish (macOS, iOS, Windows)**.
+11. **Printable / Exportable Last-Day Revision Sheet (A4 HTML / Markdown)** — deferred deliverable combining weak topics, false-mastery watchlist, bookmarks/notes, and `concept_cards` into a print-ready A4 sheet.
+12. **Empirical Question Difficulty Tags** — replace uniform upstream `difficulty = 3` with accuracy/speed-derived bands once enough personal/aggregate attempts exist.

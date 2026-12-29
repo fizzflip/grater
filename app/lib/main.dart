@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_shell.dart';
-import 'bridge/api.dart' as rust_api;
+import 'bridge/bridge.dart' as rust_api;
 import 'bridge/frb_generated.dart';
 import 'core/app_constants.dart';
 import 'features/bootstrap/bootstrap_screens.dart';

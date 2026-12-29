@@ -1,0 +1,41 @@
+topic_id: toc.reg_fa
+cards:
+  - id: card_toc_reg_dfa_states
+    category: CONCEPT
+    title: "How do I count minimum DFA states using equivalence classes (Myhill-Nerode)?"
+    recognition_cue: "Minimal DFA state count for modulo, prefix/suffix, or bounded-length binary languages."
+    formula: '\text{Min DFA states} = \text{number of distinguishable prefix classes } (\equiv_L)'
+    when_to_use: "Group prefixes that have identical future acceptance behavior for every suffix z in Sigma*."
+    trap: "Always remember the dead/trap state when a transition is forbidden; omitting it undercounts the complete DFA by 1."
+    students_think: "If a string fails early, we just stop drawing the arrow instead of counting a state."
+    actually: "A total DFA transition function requires every (state, symbol) pair to go somewhere, adding a dead state."
+    compare:
+      - label: "Starts with w (len k)"
+        detail: "Needs k + 2 states (k match steps, 1 accept self-loop, 1 dead state)."
+      - label: "Contains w (no overlap trap)"
+        detail: "Needs k + 1 states with KMP-style fallback edges on mismatch."
+    mini_example: "Binary strings divisible by 5 (with empty string rejected or accepted): 5 remainder states (plus start if empty excluded)."
+    exam_checklist:
+      - "Test whether epsilon belongs to L before merging the start state with remainder 0."
+      - "Count dead states explicitly when the language forbids a substring or prefix."
+      - "For L1 union/intersection L2, upper-bound by n1 * n2 and check reachable pairs."
+
+  - id: card_toc_reg_nfa_epsilon
+    category: TRAP
+    title: "How do regular expression lengths, NFA sizes, and DFA blow-up relate?"
+    recognition_cue: "Languages like 'k-th symbol from the end is 1' or converting regex <-> NFA <-> DFA."
+    formula: '|Q_{\text{DFA}}| \le 2^{|Q_{\text{NFA}}|}'
+    when_to_use: "Use the k-th-from-end benchmark to spot exponential subset-construction blow-up immediately."
+    trap: "Minimization of an NFA is not unique, and reversing a minimal DFA does not always stay minimal."
+    students_think: "Reversing every arrow of a minimal DFA always yields a minimal DFA."
+    actually: "Reversing every arrow of a minimal DFA D gives an NFA for L^R (not a minimal DFA); taking the reachable states of subset construction on that reversed NFA yields the unique minimal DFA for L^R (Brzozowski's theorem)."
+    compare:
+      - label: "k-th from start is 1"
+        detail: "Min DFA has k + 2 states (deterministic tracking)."
+      - label: "k-th from end is 1"
+        detail: "NFA has k + 1 states; min DFA requires 2^k states."
+    mini_example: "3rd symbol from end over {0,1} is 1: NFA needs 4 states, minimal DFA needs 8 states."
+    exam_checklist:
+      - "Verify alphabet size before claiming a language is finite/regular."
+      - "Remember every finite language is regular, regardless of how complex its description sounds."
+      - "Check Kleene star of empty set: empty-set* = {epsilon}, not empty-set."

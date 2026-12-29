@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/features/analytics/analytics_screen.dart';
+import 'package:grater/features/analytics/analytics_sections.dart';
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
 import 'package:grater/theme/grater_theme.dart';
@@ -242,16 +243,17 @@ void main() {
         -200,
       );
 
-      // Day selector lives in the scrollable body and stays mounted on reload.
+      // Day selector lives in the scrollable body right above Quadrants and stays mounted on reload.
+      final seg = find.byType(GraterSegmentedControl<int>);
       await tester.scrollUntilVisible(
-        find.byType(GraterSegmentedControl<int>),
-        -200,
+        seg,
+        200,
+        scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(seg);
+      await tester.pumpAndSettle();
       expect(
-        find.descendant(
-          of: find.byType(ListView),
-          matching: find.byType(GraterSegmentedControl<int>),
-        ),
+        find.descendant(of: find.byType(ListView), matching: seg),
         findsOneWidget,
       );
       final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
@@ -259,9 +261,9 @@ void main() {
       await tester.tap(find.text('30d'));
       await tester.pump();
       expect(bridge.lastWindowDays, 30);
-      expect(find.byType(GraterSegmentedControl<int>), findsOneWidget);
+      expect(seg, findsOneWidget);
       expect(find.byTooltip('Settings'), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsWidgets);
       reloadGate.complete(bridge.dashboard);
       await tester.pumpAndSettle();
 
@@ -645,10 +647,7 @@ void main() {
       UncontrolledProviderScope(container: container, child: const GraterApp()),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('2 missed questions · 0 completed sprints'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('2 missed · 0 sprints'), findsOneWidget);
   });
 
   testWidgets(
@@ -747,11 +746,14 @@ void main() {
       await tester.pumpAndSettle();
 
       final headerRect = tester.getRect(find.byType(AppBar));
+      final detoxRect = tester.getRect(find.byType(DetoxCalloutSection));
       final selectorRect = tester.getRect(
         find.byType(GraterSegmentedControl<int>),
       );
+      final quadRect = tester.getRect(find.byType(QuadrantsSection));
 
-      expect(selectorRect.top - headerRect.bottom, GraterTokens.pageMargin);
+      expect(detoxRect.top - headerRect.bottom, GraterTokens.pageMargin);
+      expect(selectorRect.bottom, lessThanOrEqualTo(quadRect.top));
       expect(tester.takeException(), isNull);
     },
   );

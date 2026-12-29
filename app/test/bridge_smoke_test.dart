@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as api;
+import 'package:grater/bridge/bridge.dart' as api;
 
 void main() {
   test('generated FRB bindings expose value DTOs and enums', () {

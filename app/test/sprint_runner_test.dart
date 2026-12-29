@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/features/sprint/answer_review_screen.dart';
 import 'package:grater/features/sprint/saved_attempts_review_route.dart';
 import 'package:grater/features/sprint/sprint_models.dart';
@@ -302,7 +302,7 @@ void main() {
     await tester.tap(finishBtn);
     await tester.pumpAndSettle();
     expect(find.text('Sprint complete'), findsOneWidget);
-    await tester.tap(find.text('Close summary'));
+    await tester.tap(find.byTooltip('Close summary'));
     await tester.pumpAndSettle();
     expect(container.read(tabIndexProvider), 0);
     expect(container.read(sprintQueueProvider), isEmpty);
@@ -552,7 +552,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Finish sprint'));
       await tester.pumpAndSettle();
       expect(find.text('Sprint complete'), findsOneWidget);
-      await tester.tap(find.text('Close summary'));
+      await tester.tap(find.byTooltip('Close summary'));
       await tester.pumpAndSettle();
 
       expect(container.read(tabIndexProvider), 3);

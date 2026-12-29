@@ -4,14 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
-import '../../render/ast_model.dart';
+import '../../bridge/bridge.dart' as rust_api;
 import '../../state/providers.dart';
 import '../../state/sprint_launcher.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/feedback_cue.dart';
+import '../../widgets/question_bookmark_note_bar.dart';
 import '../../widgets/question_widgets.dart';
+import '../../widgets/shared_components.dart';
 import 'saved_attempts_review_route.dart';
 import 'sprint_inputs.dart';
 import 'sprint_jump_sheet.dart';
@@ -133,11 +134,16 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
   bool _hasOptionText() => _optionLabels != null && _optionLabels!.isNotEmpty;
 
   void _cacheQuestionAst(rust_api.QuestionDetailDto q) {
-    final split = splitPromptAst(q.promptAst);
-    _promptImages = split.images;
-    _promptText = split.rest;
-    _solutionBlocks = decodeAstBlocks(q.solutionAst);
-    _optionLabels = decodeOptionLabels(q.optionsJson, questionId: q.id);
+    final decoded = decodeQuestionAst(
+      promptAst: q.promptAst,
+      solutionAst: q.solutionAst,
+      optionsJson: q.optionsJson,
+      questionId: q.id,
+    );
+    _promptImages = decoded.promptImages;
+    _promptText = decoded.promptText;
+    _solutionBlocks = decoded.solutionBlocks;
+    _optionLabels = decoded.optionLabels;
   }
 
   Future<void> _loadCurrent() async {
@@ -230,7 +236,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     }
     try {
       await ref.read(bridgeProvider).finishSprintSession(sessionId: sid);
-      ref.invalidate(sprintHistoryProvider);
+      markOrInvalidateTabs(ref, history: true);
     } catch (e) {
       _ctrl.sessionFinished = false;
       if (kDebugMode) {
@@ -438,6 +444,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
             initialIndex: initialIndex,
             questionIds: questionIds,
             backTooltip: backTooltip,
+            originTab: originTab,
             onTag: safeTag,
           ),
         ),
@@ -466,6 +473,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           verdicts: verdicts,
           reviews: reviews,
           elapsedMs: elapsed,
+          totalQuestions: questionIds.length,
           targetRetention: targetRetention,
           scrollController: controller,
           onReviewAnswers: savedList.isEmpty
@@ -615,17 +623,18 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                       }
                                     },
                                   ),
-                                ] else if (_hasOptionText()) ...[
-                                  const SizedBox(height: GraterTokens.lg),
-                                  SprintFullTextOptions(
-                                    qType: q.qType,
-                                    labels: _optionLabels!,
-                                    mcqSelected: _mcqSelected,
-                                    msqMask: _msqMask,
-                                    enabled: !_submitting,
-                                    onSelect: (i) => _selectOption(q, i),
-                                  ),
                                 ],
+                              ],
+                              if (!readOnly && _hasOptionText()) ...[
+                                const SizedBox(height: GraterTokens.lg),
+                                SprintFullTextOptions(
+                                  qType: q.qType,
+                                  labels: _optionLabels!,
+                                  mcqSelected: _mcqSelected,
+                                  msqMask: _msqMask,
+                                  enabled: _verdict == null && !_submitting,
+                                  onSelect: (i) => _selectOption(q, i),
+                                ),
                               ],
                               if (_verdict != null) ...[
                                 const SizedBox(height: GraterTokens.lg),
@@ -645,6 +654,28 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
                                   onToggle: _toggleSolution,
                                   assetLoader: assetLoader,
                                   assetCache: assetCache,
+                                ),
+                                if (q.repeatOf != null) ...[
+                                  const SizedBox(height: GraterTokens.sm),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: RepeatOfBadge(
+                                      repeatQuestionId: q.repeatOf!,
+                                      topicId: q.topicId,
+                                      topicTitle:
+                                          titles[q.topicId] ?? q.topicId,
+                                      originTab: ref.read(
+                                        sprintOriginTabProvider,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: GraterTokens.sm),
+                                QuestionBookmarkNoteBar(itemId: q.id),
+                                const SizedBox(height: GraterTokens.sm),
+                                QuestionActionBar(
+                                  topicId: q.topicId,
+                                  topicTitle: titles[q.topicId] ?? q.topicId,
                                 ),
                               ],
                               if (_error != null)

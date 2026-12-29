@@ -8,7 +8,7 @@ use gate_domain::{
 use gate_storage::{CONTENT_SCHEMA_VERSION, StorageEngine};
 use rusqlite::params;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::str::FromStr;
@@ -16,9 +16,46 @@ use std::str::FromStr;
 use crate::assets::{
     AssetMode, PackOptions, PreparedAsset, RemoveOnDrop, load_keep_color_shas, prepare_asset,
 };
+use crate::cards::{cards_source_sha256, compile_concept_cards};
 use crate::dag::validate_syllabus_dag;
 use crate::manifest::{AssetMeta, PackManifest, PackReport, sha256_file, verify_source_hashes};
 use crate::markdown_ast::compile_blocks;
+
+const OCR_FTS_FILE: &str = "ocr_fts_tokens.json";
+
+#[derive(serde::Deserialize)]
+struct OcrFtsFile {
+    schema_ver: u32,
+    tokens_by_question: HashMap<String, String>,
+}
+
+/// Optional gate-pyq-derived OCR token overlay appended strictly to `search_fts.body`
+/// (never altering WebP prompts or collapsible question transcripts).
+pub(crate) fn load_ocr_fts_tokens(
+    repo: &Path,
+    valid_qids: &HashSet<&str>,
+) -> Result<(HashMap<String, String>, Option<String>)> {
+    let path = repo.join(OCR_FTS_FILE);
+    if !path.is_file() {
+        return Ok((HashMap::new(), None));
+    }
+    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let parsed: OcrFtsFile =
+        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
+    if parsed.schema_ver != 1 {
+        bail!(
+            "unsupported {OCR_FTS_FILE} schema_ver {}",
+            parsed.schema_ver
+        );
+    }
+    for qid in parsed.tokens_by_question.keys() {
+        if !valid_qids.contains(qid.as_str()) {
+            bail!("{OCR_FTS_FILE}: unknown question id {qid}");
+        }
+    }
+    let sha = hex::encode(Sha256::digest(&bytes));
+    Ok((parsed.tokens_by_question, Some(sha)))
+}
 
 pub fn build_pack(repo: &Path, out_db: &Path) -> Result<PackReport> {
     build_pack_with_options(repo, out_db, &PackOptions::default())
@@ -90,12 +127,29 @@ pub fn build_pack_with_gate_pyq_and_options(
     let transform_profile = opts.transform_profile_id();
     let profile = opts.profile_id();
     let built_at_ms = now_ms();
-    let content_ver = manifest
+    let q_ver = manifest
         .source
         .get("questions_sha256")
         .and_then(|s| s.as_deref())
-        .map(|s| s.get(..12).unwrap_or(s).to_string())
-        .unwrap_or_else(|| "unknown".into());
+        .unwrap_or("unknown");
+    let valid_qids: HashSet<&str> = manifest.questions.iter().map(|q| q.id.as_str()).collect();
+    let (ocr_fts_tokens, ocr_fts_sha) = load_ocr_fts_tokens(repo, &valid_qids)?;
+    let cards_sha = cards_source_sha256(repo)?;
+    let content_ver = if cards_sha.is_some() || ocr_fts_sha.is_some() {
+        let mut h = Sha256::new();
+        h.update(q_ver.as_bytes());
+        if let Some(ref csha) = cards_sha {
+            h.update(b":cards:");
+            h.update(csha.as_bytes());
+        }
+        if let Some(ref osha) = ocr_fts_sha {
+            h.update(b":ocr_fts:");
+            h.update(osha.as_bytes());
+        }
+        hex::encode(h.finalize())[..12].to_string()
+    } else {
+        q_ver.get(..12).unwrap_or(q_ver).to_string()
+    };
     let conn =
         StorageEngine::create_content_db(&tmp_db, "gate_cs_2027", &content_ver, built_at_ms)?;
 
@@ -104,6 +158,7 @@ pub fn build_pack_with_gate_pyq_and_options(
         asset_inserts,
         question_inserts,
         fts_inserts,
+        card_inserts,
         assets_bin_bytes,
         assets_bin_sha256,
     ) = {
@@ -229,6 +284,14 @@ pub fn build_pack_with_gate_pyq_and_options(
             if !valid_topics.contains(q.topic_id.as_str()) {
                 bail!("{}: unknown topic_id {}", q.id, q.topic_id);
             }
+            if let Some(ref rep) = q.repeat_of {
+                if rep == &q.id {
+                    bail!("{}: repeat_of references itself", q.id);
+                }
+                if !valid_qids.contains(rep.as_str()) {
+                    bail!("{}: repeat_of target {} not in manifest", q.id, rep);
+                }
+            }
             for sha in &q.crops {
                 if !manifest.assets.contains_key(sha) {
                     bail!("{}: unresolved crop asset {}", q.id, sha);
@@ -286,15 +349,20 @@ pub fn build_pack_with_gate_pyq_and_options(
                 }],
             });
             let solution_ast = compile_blocks(solution);
-            let search_text = format!("{}\n{prompt}\n{solution}", q.search_title);
+            let search_text = match ocr_fts_tokens.get(&q.id) {
+                Some(extra) if !extra.trim().is_empty() => {
+                    format!("{prompt}\n{solution}\n{extra}")
+                }
+                _ => format!("{prompt}\n{solution}"),
+            };
 
             tx.execute(
                 "INSERT INTO questions (
                     id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
-                    gradeable, source_label, year, deprecated_2027, answer_source,
-                    discrepancy_ids, answer_json, prompt_ast, options_json, hints_ast,
+                    gradeable, source_label, search_title, year, deprecated_2027, answer_source,
+                    discrepancy_ids, repeat_of, answer_json, prompt_ast, options_json, hints_ast,
                     solution_ast
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,NULL,NULL,?16)",
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,NULL,NULL,?18)",
                 params![
                     q.id,
                     q.topic_id,
@@ -305,10 +373,12 @@ pub fn build_pack_with_gate_pyq_and_options(
                     q.difficulty,
                     i64::from(q.gradeable),
                     q.source_label,
+                    q.search_title,
                     q.year,
                     i64::from(q.deprecated_2027),
                     q.answer_source,
                     serde_json::to_string(&q.discrepancy_ids)?,
+                    q.repeat_of,
                     answer_json,
                     serde_json::to_string(&prompt_ast)?,
                     serde_json::to_string(&solution_ast)?,
@@ -329,12 +399,15 @@ pub fn build_pack_with_gate_pyq_and_options(
         {
             bail!("compiled gradeable/deprecated counts disagree with manifest");
         }
+        let (card_inserts, card_fts_inserts) = compile_concept_cards(&tx, repo, &valid_topics)?;
+        fts_inserts += card_fts_inserts;
         tx.commit()?;
         (
             prereq_inserts,
             asset_inserts,
             question_inserts,
             fts_inserts,
+            card_inserts,
             assets_bin_bytes,
             assets_bin_sha256,
         )
@@ -370,6 +443,7 @@ pub fn build_pack_with_gate_pyq_and_options(
         deprecated_2027: manifest.counts.deprecated_2027,
         assets: asset_inserts,
         fts_rows: fts_inserts,
+        concept_cards: card_inserts,
     };
     let manifest_out = out_db.with_file_name("pack_manifest.json");
     let tmp_manifest = manifest_out.with_extension("json.tmp");

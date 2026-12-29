@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 const CONTENT_INIT_SQL: &str = include_str!("../migrations/content/001_init.sql");
-pub const CONTENT_SCHEMA_VERSION: i64 = 2;
+pub const CONTENT_SCHEMA_VERSION: i64 = 4;
 
 /// Shared 7-day aggregate metrics query matching [`DetoxMetrics`] field order.
 /// Parameter `?1` is `since_7d_ms`.
@@ -87,6 +87,12 @@ static USER_MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
             "../migrations/user/004_item_attempt_index.sql"
         )),
         M::up(include_str!("../migrations/user/005_topic_fsrs_states.sql")),
+        M::up(include_str!(
+            "../migrations/user/006_bookmarks_notes_checkpoints.sql"
+        )),
+        M::up(include_str!(
+            "../migrations/user/007_lww_bookmarks_and_checkpoint_guards.sql"
+        )),
     ])
 });
 
@@ -172,6 +178,27 @@ impl StorageEngine {
         Ok(conn)
     }
 
+    /// Opens a read-only WAL connection to `user_state.db` with read-only `content.db` attached,
+    /// allowing concurrent user reads and JSON exports without blocking behind writes.
+    pub fn open_user_readonly(user_db_path: &Path, content_db_path: &Path) -> Result<Connection> {
+        let uri = content_ro_uri(user_db_path)?;
+        let conn = Connection::open_with_flags(
+            &uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .with_context(|| format!("opening read-only user db at {}", user_db_path.display()))?;
+        conn.busy_timeout(Duration::from_millis(5_000))?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "cache_size", -4096)?;
+        let content_uri = content_ro_uri(content_db_path)?;
+        conn.execute("ATTACH DATABASE ?1 AS content", params![content_uri])
+            .context("attaching read-only content.db to user_ro reader")?;
+        conn.pragma_update(Some("content"), "mmap_size", content_mmap_bytes())?;
+        conn.set_prepared_statement_cache_capacity(24);
+        verify_schema_ver(&conn, "content.pack_meta", CONTENT_SCHEMA_VERSION)?;
+        Ok(conn)
+    }
+
     /// Rejects attached `content.db` packs missing a `pack_meta` row or whose
     /// `pack_meta.schema_ver` differs from `expected`.
     pub fn verify_content_schema_version(&self, expected: i64) -> Result<()> {
@@ -239,17 +266,22 @@ impl StorageEngine {
         })
     }
 
+    /// Generates a monotonic ULID scoped to this engine instance.
+    pub fn next_event_id(&mut self) -> Result<String> {
+        Ok(self
+            .ulid_gen
+            .generate()
+            .map_err(|e| anyhow::anyhow!("generating monotonic event ULID: {e}"))?
+            .to_string())
+    }
+
     /// Appends a local event and immediately projects it into materialized tables atomically.
     pub fn record_event(
         &mut self,
         created_at_ms: i64,
         payload: &SyncEventPayload,
     ) -> Result<String> {
-        let event_id = self
-            .ulid_gen
-            .generate()
-            .map_err(|e| anyhow::anyhow!("generating monotonic event ULID: {e}"))?
-            .to_string();
+        let event_id = self.next_event_id()?;
         let event_type = payload.event_type();
         let payload_json = serde_json::to_string(payload)?;
 
@@ -358,11 +390,19 @@ impl StorageEngine {
                         due_at_ms, last_review_ms, reps, lapses, false_mastery_flag
                      ) VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?9)
                      ON CONFLICT(item_id) DO UPDATE SET
-                        stability = excluded.stability,
-                        stability_fast = excluded.stability_fast,
-                        difficulty = excluded.difficulty,
-                        due_at_ms = excluded.due_at_ms,
-                        last_review_ms = excluded.last_review_ms,
+                        stability = CASE
+                            WHEN excluded.last_review_ms >= fsrs_states.last_review_ms
+                            THEN excluded.stability ELSE fsrs_states.stability END,
+                        stability_fast = CASE
+                            WHEN excluded.last_review_ms >= fsrs_states.last_review_ms
+                            THEN excluded.stability_fast ELSE fsrs_states.stability_fast END,
+                        difficulty = CASE
+                            WHEN excluded.last_review_ms >= fsrs_states.last_review_ms
+                            THEN excluded.difficulty ELSE fsrs_states.difficulty END,
+                        due_at_ms = CASE
+                            WHEN excluded.last_review_ms >= fsrs_states.last_review_ms
+                            THEN excluded.due_at_ms ELSE fsrs_states.due_at_ms END,
+                        last_review_ms = MAX(fsrs_states.last_review_ms, excluded.last_review_ms),
                         reps = fsrs_states.reps + 1,
                         lapses = fsrs_states.lapses + excluded.lapses,
                         false_mastery_flag = MAX(fsrs_states.false_mastery_flag, excluded.false_mastery_flag)",
@@ -414,6 +454,55 @@ impl StorageEngine {
                     params![created_at_ms, total_score, neg_bleed, session_id],
                 )?;
             }
+            SyncEventPayload::BookmarkSet {
+                item_id,
+                bookmarked,
+            } => {
+                tx.execute(
+                    "INSERT INTO question_bookmarks (
+                        item_id, is_bookmarked, bookmark_updated_at_ms, note_text, note_updated_at_ms
+                     ) VALUES (?1, ?2, ?3, '', 0)
+                     ON CONFLICT(item_id) DO UPDATE SET
+                        is_bookmarked = excluded.is_bookmarked,
+                        bookmark_updated_at_ms = excluded.bookmark_updated_at_ms
+                     WHERE excluded.bookmark_updated_at_ms >= question_bookmarks.bookmark_updated_at_ms",
+                    params![item_id, i64::from(*bookmarked), created_at_ms],
+                )?;
+            }
+            SyncEventPayload::QuestionNoteSet { item_id, note_text } => {
+                tx.execute(
+                    "INSERT INTO question_bookmarks (
+                        item_id, is_bookmarked, bookmark_updated_at_ms, note_text, note_updated_at_ms
+                     ) VALUES (?1, 0, 0, ?2, ?3)
+                     ON CONFLICT(item_id) DO UPDATE SET
+                        note_text = excluded.note_text,
+                        note_updated_at_ms = excluded.note_updated_at_ms
+                     WHERE excluded.note_updated_at_ms >= question_bookmarks.note_updated_at_ms",
+                    params![item_id, note_text, created_at_ms],
+                )?;
+            }
+            SyncEventPayload::CheckpointSaved {
+                checkpoint_id,
+                label,
+                is_baseline,
+                attempts_n,
+                snapshot_json,
+            } => {
+                tx.execute(
+                    "INSERT INTO diagnostic_checkpoints (
+                        checkpoint_id, label, is_baseline, created_at_ms, attempts_n, snapshot_json
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT DO NOTHING",
+                    params![
+                        checkpoint_id,
+                        label,
+                        i64::from(*is_baseline),
+                        created_at_ms,
+                        i64::from(*attempts_n),
+                        snapshot_json
+                    ],
+                )?;
+            }
         }
         Ok(())
     }
@@ -425,7 +514,7 @@ impl StorageEngine {
     pub fn replay_all_events(&mut self) -> Result<usize> {
         let tx = self.conn.transaction()?;
         tx.execute_batch(
-            "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM topic_fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs;",
+            "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM topic_fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs; DELETE FROM question_bookmarks; DELETE FROM diagnostic_checkpoints;",
         )?;
         let mut count = 0usize;
         {

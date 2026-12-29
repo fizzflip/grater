@@ -1,10 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../state/providers.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
+import '../../widgets/question_bookmark_note_bar.dart';
+import '../../widgets/sprint_dialogs.dart';
+import '../../widgets/topic_quick_revision_sheet.dart';
 import 'answer_review_screen.dart';
 import 'sprint_models.dart';
 
@@ -14,6 +17,7 @@ class SavedAttemptsReviewRoute extends ConsumerStatefulWidget {
   final int initialIndex;
   final List<String> questionIds;
   final String backTooltip;
+  final int originTab;
   final Future<void> Function(String itemId, String attemptId, String tag)
   onTag;
 
@@ -23,6 +27,7 @@ class SavedAttemptsReviewRoute extends ConsumerStatefulWidget {
     required this.initialIndex,
     required this.questionIds,
     this.backTooltip = 'Back to question',
+    this.originTab = 0,
     required this.onTag,
   });
 
@@ -157,6 +162,23 @@ class _SavedAttemptsReviewRouteState
       },
       onPrevious: onPrev,
       onNext: onNext,
+      annotationBar: QuestionBookmarkNoteBar(itemId: q.id),
+      onOpenTopicRevision: () => showTopicQuickRevisionSheet(
+        context,
+        topicId: q.topicId,
+        topicTitle: attempt.topicTitle,
+      ),
+      onPracticeSimilar: () async {
+        final launched = await launchSimilarDrillWithFeedback(
+          context,
+          ref,
+          questionId: q.id,
+          originTab: widget.originTab,
+        );
+        if (launched && context.mounted) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+        }
+      },
     );
   }
 }

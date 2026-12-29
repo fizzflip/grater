@@ -20,7 +20,7 @@ Future<void> showSettingsSheet(BuildContext context) {
 }
 
 /// Full Settings screen matching the Stitch HTML spec while preserving real
-/// corpus stats (61.0 MB / 58.2 MiB split pack) and enabled Dark theme mode.
+/// corpus stats (61.3 MB / 58.5 MiB split pack) and enabled Dark theme mode.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -74,8 +74,8 @@ class SettingsScreen extends ConsumerWidget {
       builder: (ctx) => AlertDialog(
         title: const Text('Clear FSRS progress?'),
         content: const Text(
-          'This resets all review intervals, streaks, and mistake tags. Your '
-          'offline GATE CS question corpus will stay intact.',
+          'This resets all review intervals, mistake tags, bookmarks, notes, '
+          'and checkpoints. Your offline GATE CS question corpus will stay intact.',
         ),
         actions: [
           TextButton(
@@ -99,11 +99,16 @@ class SettingsScreen extends ConsumerWidget {
       ref.read(hapticsEnabledProvider.notifier).set(true);
       ref.read(soundEnabledProvider.notifier).set(false);
       ref.read(mistakeTagFilterProvider.notifier).set(null);
+      ref.read(mistakeDueOnlyProvider.notifier).set(false);
       ref.read(dirtyTabsProvider.notifier).clear();
       clearSprintState(ref);
       ref.invalidate(allMistakesProvider);
+      ref.invalidate(dueMistakesProvider);
       ref.invalidate(sprintHistoryProvider);
       ref.invalidate(diagnosticsProvider);
+      ref.invalidate(syllabusProgressProvider);
+      ref.invalidate(checkpointsProvider);
+      ref.invalidate(savedQuestionsProvider);
       ref.invalidate(dailyPlanProvider);
       ref.invalidate(examDateProvider);
       ref.invalidate(userPrefsProvider);

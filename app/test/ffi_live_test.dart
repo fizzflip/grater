@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as api;
+import 'package:grater/bridge/bridge.dart' as api;
 import 'package:grater/bridge/frb_generated.dart';
 
 String _relativeIso(int daysAhead) {

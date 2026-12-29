@@ -26,6 +26,8 @@ pub struct PackReport {
     pub deprecated_2027: usize,
     pub assets: usize,
     pub fts_rows: usize,
+    #[serde(default)]
+    pub concept_cards: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +70,8 @@ pub(crate) struct ManifestQuestion {
     pub(crate) deprecated_2027: bool,
     pub(crate) answer_source: String,
     pub(crate) discrepancy_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) repeat_of: Option<String>,
     pub(crate) answer_raw: Option<String>,
     pub(crate) answer: Option<Value>,
     pub(crate) crops: Vec<String>,

@@ -103,3 +103,41 @@ Future<bool> launchTopicDrillWithFeedback(
       return false;
   }
 }
+
+/// Launches a user-initiated 2–3 question FTS5 BM25 sibling micro-drill
+/// (never auto-massed into `DAILY_SPRINT`).
+Future<bool> launchSimilarDrillWithFeedback(
+  BuildContext context,
+  WidgetRef ref, {
+  required String questionId,
+  required int originTab,
+  int limit = 3,
+}) async {
+  try {
+    final hits = await ref
+        .read(bridgeProvider)
+        .getSimilarQuestions(questionId: questionId, limit: limit);
+    if (!context.mounted) return false;
+    if (hits.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No similar questions found in this topic'),
+        ),
+      );
+      return false;
+    }
+    return await launchSprintQueueWithDialog(
+      context,
+      ref,
+      questionIds: [for (final h in hits) h.entityId],
+      mode: 'TOPIC_DRILL',
+      originTab: originTab,
+    );
+  } catch (e) {
+    if (!context.mounted) return false;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not load similar questions: $e')),
+    );
+    return false;
+  }
+}

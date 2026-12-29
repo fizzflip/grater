@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grater/bridge/api.dart' as rust_api;
+import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/features/search/question_viewer_screen.dart';
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
@@ -109,10 +109,8 @@ void main() {
       container.read(tabIndexProvider.notifier).set(2); // Search tab
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Type keywords to search all 3,406 questions offline.'),
-        findsOneWidget,
-      );
+      expect(find.text('Search offline corpus'), findsOneWidget);
+      expect(find.textContaining('3,406 questions offline'), findsOneWidget);
       expect(find.byTooltip('Clear search'), findsNothing);
       await tester.enterText(find.byType(TextField), 'old');
       await tester.pump();

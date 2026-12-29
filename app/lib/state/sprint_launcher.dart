@@ -83,6 +83,7 @@ Future<SprintLaunchResult> launchSprintQueue(
   if (questionIds.isEmpty) return const SprintLaunchEmpty();
   final currentQueue = ref.read(sprintQueueProvider);
   if (listEquals(currentQueue, questionIds)) {
+    ref.read(sprintSessionModeProvider.notifier).set(mode);
     ref.read(sprintOriginTabProvider.notifier).set(originTab);
     ref.read(sprintStartIndexProvider.notifier).set(startIndex);
     ref.read(tabIndexProvider.notifier).set(1);

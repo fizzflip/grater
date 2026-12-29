@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import 'sprint_models.dart';
 
 /// Pure session state and timer/load-sequence bookkeeping for SprintRunnerScreen.

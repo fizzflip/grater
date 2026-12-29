@@ -981,6 +981,20 @@ fn topic_fsrs_states_incremental_out_of_order_and_lucky_guesses() {
     engine.replay_all_events().unwrap();
     let after_replay = ensure_topic_fsrs_states(&engine.conn, &fsrs).unwrap()["os.vm"];
     assert_eq!(after_ooo, after_replay);
+
+    // Pure read-only handle matches materializing path even with unmaterialized deltas.
+    engine
+        .conn
+        .execute("DELETE FROM topic_fsrs_states", [])
+        .unwrap();
+    let ro = gate_storage::StorageEngine::open_user_readonly(
+        &dir.path().join("user.db"),
+        &dir.path().join("content.db"),
+    )
+    .unwrap();
+    let ro_recalls = topic_retrievabilities_readonly(&ro, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
+    let rw_recalls = topic_retrievabilities(&engine.conn, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
+    assert_eq!(ro_recalls, rw_recalls);
 }
 
 #[test]

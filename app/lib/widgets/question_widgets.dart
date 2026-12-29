@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../bridge/api.dart' as rust_api;
+import '../bridge/bridge.dart' as rust_api;
 import '../core/app_constants.dart';
 import '../render/ast_model.dart';
 import '../render/ast_view.dart';
@@ -143,13 +143,11 @@ class QuestionPromptSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CropPaperFrame(
-          child: AstView(
-            astJson: '',
-            predecodedBlocks: promptImages,
-            assetLoader: assetLoader,
-            assetCache: assetCache,
-          ),
+        AstView(
+          astJson: '',
+          predecodedBlocks: promptImages,
+          assetLoader: assetLoader,
+          assetCache: assetCache,
         ),
         if (promptText != null)
           ExpansionTile(

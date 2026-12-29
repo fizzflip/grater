@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 
 /// Milliseconds in one UTC day; shared by scheduler, analytics and simulations.
 pub const MS_PER_DAY_MS: i64 = 86_400_000;
+/// Maximum UTF-8 character length allowed for a per-question personal revision note.
+pub const MAX_QUESTION_NOTE_CHARS: usize = 500;
+/// Minimum non-skipped attempts before automatically recording the Baseline checkpoint.
+pub const BASELINE_CHECKPOINT_ATTEMPTS: u32 = 10;
+/// Retrievability cutoff for marking an active topic as mastered in Syllabus progress.
+pub const TOPIC_MASTERED_THRESHOLD: f64 = 0.75;
 
 /// Speed-ratio cutoff separating fast from slow attempts (`elapsed_ms / expected_ms`).
 pub const SPEED_RATIO_SLOW_THRESHOLD: f64 = 1.10;
@@ -570,6 +576,24 @@ pub enum SyncEventPayload {
         total_score: f64,
         neg_bleed: f64,
     },
+    #[serde(rename_all = "snake_case")]
+    BookmarkSet {
+        item_id: String,
+        bookmarked: bool,
+    },
+    #[serde(rename_all = "snake_case")]
+    QuestionNoteSet {
+        item_id: String,
+        note_text: String,
+    },
+    #[serde(rename_all = "snake_case")]
+    CheckpointSaved {
+        checkpoint_id: String,
+        label: String,
+        is_baseline: bool,
+        attempts_n: u32,
+        snapshot_json: String,
+    },
 }
 
 impl SyncEventPayload {
@@ -581,6 +605,9 @@ impl SyncEventPayload {
             Self::PrefUpdated { .. } => "PREF",
             Self::SessionStarted { .. } => "SESSION_STARTED",
             Self::SessionFinished { .. } => "SESSION_FINISHED",
+            Self::BookmarkSet { .. } => "BOOKMARK_SET",
+            Self::QuestionNoteSet { .. } => "QUESTION_NOTE_SET",
+            Self::CheckpointSaved { .. } => "CHECKPOINT_SAVED",
         }
     }
 }

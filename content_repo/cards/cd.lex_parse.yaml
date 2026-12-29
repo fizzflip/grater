@@ -1,0 +1,41 @@
+topic_id: cd.lex_parse
+cards:
+  - id: card_cd_ll1_conflicts
+    category: TRAP
+    title: "How do I compute FIRST, FOLLOW, and check if a grammar is LL(1)?"
+    recognition_cue: "Nullable non-terminals, FIRST/FOLLOW sets, left factoring, or LL(1) table conflicts."
+    formula: 'A \to \alpha \mid \beta \text{ is LL(1)} \iff \operatorname{FIRST}(\alpha)\cap\operatorname{FIRST}(\beta)=\emptyset,\; \varepsilon\in\operatorname{FIRST}(\alpha)\Rightarrow\operatorname{FOLLOW}(A)\cap\operatorname{FIRST}(\beta)=\emptyset,\; \varepsilon\in\operatorname{FIRST}(\beta)\Rightarrow\operatorname{FOLLOW}(A)\cap\operatorname{FIRST}(\alpha)=\emptyset'
+    when_to_use: "Check left recursion and common prefixes first; both immediately disqualify LL(1)."
+    trap: "FOLLOW sets never contain epsilon, and a grammar that is ambiguous or left-recursive can never be LL(1)."
+    students_think: "If FIRST(alpha) and FIRST(beta) are disjoint, the grammar is automatically LL(1)."
+    actually: "Whenever either side derives epsilon, its FOLLOW(A) must also be disjoint from the other side's FIRST set."
+    compare:
+      - label: "FIRST(X)"
+        detail: "Terminals beginning strings derived from X (may contain epsilon)."
+      - label: "FOLLOW(A)"
+        detail: "Terminals appearing right after A in some sentential form (contains $, never epsilon)."
+    mini_example: "S -> aAB | b, A -> a | eps, B -> b | eps: check FOLLOW(A) includes FIRST(B) - {eps} union FOLLOW(S)."
+    exam_checklist:
+      - "Seed FOLLOW(S) with '$' before propagating productions."
+      - "Propagate FOLLOW(A) into trailing nullable suffixes, not just the last symbol."
+      - "Verify no two nullable alternatives exist for the same non-terminal (guaranteed LL(1) conflict)."
+
+  - id: card_cd_lr_hierarchy
+    category: CONCEPT
+    title: "How do SLR(1), LALR(1), and CLR(1) compare on state counts and conflicts?"
+    recognition_cue: "Questions on LR(0)/LR(1) item counts, shift-reduce vs reduce-reduce conflicts, or parser power."
+    formula: '\text{LR}(0) \subsetneq \text{SLR}(1) \subsetneq \text{LALR}(1) \subsetneq \text{CLR}(1), \quad \text{LL}(1) \subsetneq \text{CLR}(1)'
+    when_to_use: "Compare lookahead precision whenever a conflict appears after state merging."
+    trap: "Merging CLR(1) states with identical LR(0) cores into LALR(1) can create reduce-reduce conflicts, never new shift-reduce conflicts."
+    students_think: "LALR(1) merging can introduce both shift-reduce and reduce-reduce conflicts."
+    actually: "A shift-reduce conflict in merged LALR(1) implies one original CLR(1) state already had the same shift and reduce on that lookahead."
+    compare:
+      - label: "SLR(1)"
+        detail: "Same states as LR(0); reduces on entire FOLLOW(A)."
+      - label: "LALR(1)"
+        detail: "Same state count as LR(0)/SLR(1); unions CLR(1) lookaheads per core."
+    mini_example: "If CLR(1) has 2 states with identical core [A -> x., a] / [B -> y., b] and [A -> x., b] / [B -> y., a], LALR merge causes R/R on {a, b}."
+    exam_checklist:
+      - "Include the augmented production S' -> S when counting LR(0) states."
+      - "Remember LL(1) is a proper subset of CLR(1) for grammars, yet incomparable with LALR(1), SLR(1), and LR(0)."
+      - "Note that ambiguous grammars belong to none of LL(1), SLR(1), LALR(1), or CLR(1)."

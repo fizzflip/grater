@@ -4,10 +4,13 @@
 //! runtime is guaranteed to be `None` regardless of test scheduling order.
 
 use gate_ffi::api::{
-    export_user_data, finish_sprint_session, get_asset_bytes, get_daily_plan, get_diagnostics,
-    get_exam_date, get_mistakes, get_question_answer, get_question_detail, get_sprint_history,
-    get_topic_question_ids, get_topic_titles, get_user_prefs, reset_progress, search_offline,
-    set_exam_date, set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
+    export_user_data, finish_sprint_session, get_asset_bytes, get_checkpoint_drill_ids,
+    get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date, get_mistakes,
+    get_question_annotation, get_question_answer, get_question_detail, get_saved_questions,
+    get_similar_questions, get_sprint_history, get_syllabus_progress, get_topic_cards,
+    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs, reset_progress,
+    save_checkpoint, search_offline, set_exam_date, set_question_bookmark, set_question_note,
+    set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
 };
 
 #[test]
@@ -41,7 +44,9 @@ fn all_commands_reject_before_init_engine() {
         set_exam_date("2027-02-21".into()).unwrap_err().to_string(),
         get_exam_date().unwrap_err().to_string(),
         get_topic_titles().unwrap_err().to_string(),
-        get_mistakes(14, None, 20).unwrap_err().to_string(),
+        get_mistakes(14, None, false, None, 20)
+            .unwrap_err()
+            .to_string(),
         get_sprint_history(20).unwrap_err().to_string(),
         get_user_prefs().unwrap_err().to_string(),
         set_user_pref("k".into(), "1".into())
@@ -53,8 +58,31 @@ fn all_commands_reject_before_init_engine() {
             .unwrap_err()
             .to_string(),
         finish_sprint_session("s1".into()).unwrap_err().to_string(),
+        get_similar_questions("CS-2026-S1-Q38".into(), 3)
+            .unwrap_err()
+            .to_string(),
+        save_checkpoint("Baseline".into()).unwrap_err().to_string(),
+        get_checkpoints().unwrap_err().to_string(),
+        get_syllabus_progress().unwrap_err().to_string(),
+        get_topic_questions("coa.cache_mem".into(), None, None, true, 50)
+            .unwrap_err()
+            .to_string(),
+        get_checkpoint_drill_ids(10).unwrap_err().to_string(),
+        set_question_bookmark("CS-2026-S1-Q1".into(), true)
+            .unwrap_err()
+            .to_string(),
+        set_question_note("CS-2026-S1-Q1".into(), "note".into())
+            .unwrap_err()
+            .to_string(),
+        get_question_annotation("CS-2026-S1-Q1".into())
+            .unwrap_err()
+            .to_string(),
+        get_saved_questions(None, 20).unwrap_err().to_string(),
+        get_topic_cards("coa.cache_mem".into())
+            .unwrap_err()
+            .to_string(),
     ];
-    assert_eq!(errors.len(), 20);
+    assert_eq!(errors.len(), 31);
     for (idx, msg) in errors.iter().enumerate() {
         assert!(
             msg.contains("engine not initialized"),

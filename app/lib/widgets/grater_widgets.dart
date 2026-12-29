@@ -154,6 +154,7 @@ class GraterSegmentedControl<T> extends StatelessWidget {
                       child: AnimatedContainer(
                         duration: duration,
                         curve: GraterTokens.motionCurve,
+                        constraints: const BoxConstraints(minHeight: 44),
                         padding: const EdgeInsets.symmetric(
                           vertical: GraterTokens.sm,
                           horizontal: GraterTokens.xs,
@@ -302,14 +303,57 @@ class SubjectOptionCard extends StatelessWidget {
 }
 
 /// Black-on-white WebP crop frame; never inverts colors in dark mode.
+/// Supports tap-to-zoom fullscreen inspection via `InteractiveViewer`.
 class CropPaperFrame extends StatelessWidget {
   final Widget child;
-  const CropPaperFrame({super.key, required this.child});
+  final bool enableZoom;
+  const CropPaperFrame({
+    super.key,
+    required this.child,
+    this.enableZoom = true,
+  });
+
+  void _openZoom(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: Colors.black87,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Center(
+                  child: Container(
+                    margin: const EdgeInsets.all(GraterTokens.md),
+                    padding: const EdgeInsets.all(GraterTokens.sm),
+                    color: GraterTokens.cropPaper,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: MediaQuery.paddingOf(ctx).top + GraterTokens.sm,
+              right: GraterTokens.sm,
+              child: IconButton.filled(
+                tooltip: 'Close zoom',
+                onPressed: () => Navigator.pop(ctx),
+                icon: PhosphorIcon(PhosphorIconsRegular.x, size: 20),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
+    final frame = Container(
       padding: const EdgeInsets.all(GraterTokens.sm),
       decoration: BoxDecoration(
         color: GraterTokens.cropPaper,
@@ -317,6 +361,36 @@ class CropPaperFrame extends StatelessWidget {
         border: Border.all(color: cs.outlineVariant),
       ),
       child: child,
+    );
+    if (!enableZoom) return frame;
+    return Semantics(
+      button: true,
+      label: 'Tap to zoom diagram',
+      child: Stack(
+        children: [
+          GestureDetector(onTap: () => _openZoom(context), child: frame),
+          Positioned(
+            right: GraterTokens.xs,
+            bottom: GraterTokens.xs,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(GraterTokens.radiusFull),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: PhosphorIcon(
+                    PhosphorIconsRegular.magnifyingGlassPlus,
+                    size: 14,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

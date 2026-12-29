@@ -20,7 +20,7 @@ pub use schedule::{
 };
 pub use topic_fsrs::{
     TopicFsrsState, advance_topic_memory, delta_r_at_exam, ensure_topic_fsrs_states,
-    topic_delta_r_at_exam, topic_retrievabilities,
+    topic_delta_r_at_exam, topic_retrievabilities, topic_retrievabilities_readonly,
 };
 
 #[cfg(test)]

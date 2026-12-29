@@ -1,12 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/grater_widgets.dart';
 import '../../widgets/question_widgets.dart';
+import '../../widgets/shared_components.dart';
 
+/// Focused verdict card showing only outcome, canonical answer, FSRS interval,
+/// and 1-tap root-cause chips. Neutral bookmark/note/revision actions live
+/// cleanly below `SolutionCard` in `SprintRunnerScreen`.
 class SprintVerdictCard extends StatelessWidget {
   final rust_api.AttemptVerdictDto verdict;
   final Duration elapsed;
@@ -67,14 +71,7 @@ class SprintVerdictCard extends StatelessWidget {
               ),
               if (verdict.falseMastery) ...[
                 const SizedBox(width: GraterTokens.sm),
-                StatusBadge(
-                  label: 'FALSE MASTERY',
-                  background: GraterTokens.warningContainer(dark),
-                  foreground: GraterTokens.onWarningContainer(dark),
-                  border: Border.all(
-                    color: GraterTokens.warning(dark).withValues(alpha: 0.4),
-                  ),
-                ),
+                const FalseMasteryBadge(),
               ],
             ],
           ),

@@ -105,6 +105,7 @@ fn pack_options_profile_ids_and_keep_color_loader() {
         deprecated_2027: false,
         answer_source: "OFFICIAL".into(),
         discrepancy_ids: vec![],
+        repeat_of: None,
         answer_raw: Some("A".into()),
         answer: None,
         crops: vec!["sha_a".into(), "sha_b".into()],
@@ -129,9 +130,151 @@ fn build_pack_compiles_full_corpus() {
     let report = build_pack(&repo, &out).unwrap();
     assert_eq!(report.schema_ver, CONTENT_SCHEMA_VERSION);
     assert_eq!(report.topics, 56);
+    assert_eq!(report.concept_cards, 23);
     assert_eq!(report.questions, 3406);
     assert_eq!(report.gradeable, 1505);
     assert_eq!(report.deprecated_2027, 165);
     assert_eq!(report.assets, 3871);
-    assert_eq!(report.fts_rows, 3406);
+    assert_eq!(report.fts_rows, 3406 + 23);
+}
+
+#[test]
+fn compile_concept_cards_validates_and_emits_callout_table_and_fts() {
+    use crate::cards::compile_concept_cards;
+    use std::collections::HashSet;
+
+    let dir = gate_test_support::TempDirGuard::new("cards_unit");
+    let repo = dir.path().join("repo");
+    let cards_dir = repo.join("cards");
+    std::fs::create_dir_all(&cards_dir).unwrap();
+    let db = dir.path().join("content.db");
+    let mut conn = gate_storage::StorageEngine::create_content_db(&db, "p", "v", 0).unwrap();
+    conn.execute(
+        "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+         VALUES ('coa.cache_mem', 'coa', 'Cache', 3.0, 60, 0)",
+        [],
+    )
+    .unwrap();
+    let valid_topics: HashSet<&str> = ["coa.cache_mem"].into_iter().collect();
+
+    std::fs::write(
+        cards_dir.join("coa.cache_mem.yaml"),
+        "topic_id: coa.cache_mem\ncards:\n  - id: c1\n    category: TRAP\n    title: \"Tag split?\"\n    formula: 'T=A-I-O'\n    trap: \"Shrink index\"\n    students_think: \"Constant\"\n    actually: \"Grows\"\n    compare:\n      - label: \"Direct\"\n        detail: \"k=1\"\n",
+    )
+    .unwrap();
+    let tx = conn.transaction().unwrap();
+    let (n, fts) = compile_concept_cards(&tx, &repo, &valid_topics).unwrap();
+    assert_eq!((n, fts), (1, 1));
+    let ast_json: String = tx
+        .query_row(
+            "SELECT ast_json FROM concept_cards WHERE id = 'c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(ast_json.contains("\"t\":\"callout\""));
+    assert!(ast_json.contains("\"style\":\"formula\""));
+    assert!(ast_json.contains("\"style\":\"trap\""));
+    assert!(ast_json.contains("\"style\":\"intuition\""));
+    assert!(ast_json.contains("\"t\":\"table\""));
+    let fts_type: String = tx
+        .query_row(
+            "SELECT entity_type FROM search_fts WHERE entity_id = 'c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_type, "CARD");
+    drop(tx);
+
+    // Reject unknown category and unknown topic_id.
+    std::fs::write(
+        cards_dir.join("bad.yaml"),
+        "topic_id: coa.cache_mem\ncards:\n  - id: c2\n    category: BOGUS\n    title: \"x\"\n",
+    )
+    .unwrap();
+    let tx = conn.transaction().unwrap();
+    assert!(compile_concept_cards(&tx, &repo, &valid_topics).is_err());
+    drop(tx);
+
+    std::fs::write(
+        cards_dir.join("bad.yaml"),
+        "topic_id: no.such\ncards:\n  - id: c2\n    category: CONCEPT\n    title: \"x\"\n",
+    )
+    .unwrap();
+    let tx = conn.transaction().unwrap();
+    assert!(compile_concept_cards(&tx, &repo, &valid_topics).is_err());
+}
+
+#[test]
+fn strip_tex_for_fts_removes_layout_tokens_and_keeps_math_terms() {
+    use crate::cards::strip_tex_for_fts;
+
+    let stripped = strip_tex_for_fts(
+        r"\text{AMAT} = \operatorname{HIT} + \frac{\bigl(1 - p\bigr)}{2} \quad \left\lfloor \log_2 n \right\rfloor",
+    );
+    assert!(stripped.contains("AMAT"), "got {stripped}");
+    assert!(stripped.contains("HIT"), "got {stripped}");
+    assert!(!stripped.contains("frac"), "got {stripped}");
+    assert!(!stripped.contains("operatorname"), "got {stripped}");
+    assert!(!stripped.contains("bigl"), "got {stripped}");
+    assert!(!stripped.contains("quad"), "got {stripped}");
+    assert!(!stripped.contains("left"), "got {stripped}");
+}
+
+#[test]
+fn cards_source_sha256_changes_when_card_yaml_changes() {
+    use crate::cards::cards_source_sha256;
+
+    let dir = gate_test_support::TempDirGuard::new("cards_sha");
+    let cards_dir = dir.path().join("cards");
+    std::fs::create_dir_all(&cards_dir).unwrap();
+    std::fs::write(cards_dir.join("a.yaml"), "topic_id: a\ncards: []\n").unwrap();
+    let h1 = cards_source_sha256(dir.path()).unwrap();
+    std::fs::write(
+        cards_dir.join("a.yaml"),
+        "topic_id: a\n# changed\ncards: []\n",
+    )
+    .unwrap();
+    let h2 = cards_source_sha256(dir.path()).unwrap();
+    assert_ne!(h1, h2);
+}
+
+#[test]
+fn load_ocr_fts_tokens_validates_schema_and_unknown_qids() {
+    use crate::compiler::load_ocr_fts_tokens;
+    use std::collections::HashSet;
+
+    let dir = gate_test_support::TempDirGuard::new("ocr_fts");
+    let valid: HashSet<&str> = ["Q1"].into_iter().collect();
+    let (empty, sha_none) = load_ocr_fts_tokens(dir.path(), &valid).unwrap();
+    assert!(empty.is_empty() && sha_none.is_none());
+
+    std::fs::write(
+        dir.path().join("ocr_fts_tokens.json"),
+        r#"{"schema_ver":1,"tokens_by_question":{"Q1":"context free subnet"}}"#,
+    )
+    .unwrap();
+    let (map, sha) = load_ocr_fts_tokens(dir.path(), &valid).unwrap();
+    assert_eq!(
+        map.get("Q1").map(String::as_str),
+        Some("context free subnet")
+    );
+    assert!(sha.is_some());
+
+    // Reject unknown question id.
+    std::fs::write(
+        dir.path().join("ocr_fts_tokens.json"),
+        r#"{"schema_ver":1,"tokens_by_question":{"Q_BAD":"foo"}}"#,
+    )
+    .unwrap();
+    assert!(load_ocr_fts_tokens(dir.path(), &valid).is_err());
+
+    // Reject unsupported schema_ver.
+    std::fs::write(
+        dir.path().join("ocr_fts_tokens.json"),
+        r#"{"schema_ver":2,"tokens_by_question":{}}"#,
+    )
+    .unwrap();
+    assert!(load_ocr_fts_tokens(dir.path(), &valid).is_err());
 }

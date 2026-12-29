@@ -1,10 +1,10 @@
 {
   "pack_id": "gate_cs_2027",
-  "schema_ver": 2,
-  "content_ver": "06698fe9714f",
-  "built_at_ms": 1798372557460,
-  "db_bytes": 13955072,
-  "db_sha256": "880fda14c8e7f8b7773843134292fcc46081673c73a88d12f7f3542722f3b42d",
+  "schema_ver": 4,
+  "content_ver": "6ddd89a504a0",
+  "built_at_ms": 1798550105089,
+  "db_bytes": 14299136,
+  "db_sha256": "50ba519a47f429dab5948fa3de18cf0fd2c11e8146c83b2a3653cda10f83980a",
   "assets_bin_bytes": 47046056,
   "assets_bin_sha256": "0d6854dfd22f646979d1efa617f733a3509a747f2fafa664b8d68e589e1be41a",
   "asset_profile": "hybrid_gray_l15_86_p6_vp8l",
@@ -14,5 +14,6 @@
   "gradeable": 1505,
   "deprecated_2027": 165,
   "assets": 3871,
-  "fts_rows": 3406
+  "fts_rows": 3429,
+  "concept_cards": 23
 }

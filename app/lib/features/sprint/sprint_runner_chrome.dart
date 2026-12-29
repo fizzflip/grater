@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/api.dart' as rust_api;
+import '../../bridge/bridge.dart' as rust_api;
 import '../../core/formatters.dart';
 import '../../state/providers.dart';
 import '../../theme/app_icons.dart';
@@ -71,12 +71,15 @@ class SprintRunnerHeader extends StatelessWidget {
                 onTap: onOpenJumpSheet,
                 borderRadius: BorderRadius.circular(9999),
                 child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: GraterTokens.sm,
-                    vertical: GraterTokens.xs,
+                    horizontal: GraterTokens.md,
+                    vertical: GraterTokens.sm,
                   ),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(9999),
+                    borderRadius: BorderRadius.circular(
+                      GraterTokens.radiusFull,
+                    ),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                   child: Row(

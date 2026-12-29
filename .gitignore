@@ -35,6 +35,11 @@ app/android/app/src/main/jniLibs/
 
 # Read-only upstream fixture copied into this folder (not part of grater's git history)
 /gate-pyq/
+# Local-only parity audit data & isolated OCR toolchain/caches (Option A — never commit)
+/clean/
+/.indra-venv/
+/.hf-cache/
+/target/parity-report/
 
 # Local AppImage build artifacts
 AppDir/

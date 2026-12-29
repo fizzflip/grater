@@ -20,6 +20,9 @@
     ".cache/**",
     "target/**",
     ".devenv/**",
-    ".direnv/**"
+    ".direnv/**",
+    ".indra-venv/**",
+    ".hf-cache/**",
+    "clean/**"
   ]
 }

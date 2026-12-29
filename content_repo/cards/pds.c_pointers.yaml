@@ -1,0 +1,55 @@
+topic_id: pds.c_pointers
+cards:
+  - id: card_pds_c_array_decay
+    category: TRAP
+    title: "When does a C array decay to a pointer, and how does pointer arithmetic scale?"
+    recognition_cue: "sizeof(a), &a + 1, or passing int a[3][4] to a function."
+    formula: '\text{addr}(p + k) = \text{addr}(p) + k \cdot \text{sizeof}(*p)'
+    when_to_use: "Check the exact pointee type before multiplying any pointer increment or subtraction."
+    trap: "&a + 1 advances by the size of the entire array, whereas a + 1 advances by one element."
+    students_think: "a and &a behave identically in arithmetic because they print the same numeric address."
+    actually: "a has type T* (decays to first element); &a has type T(*)[N] (pointer to whole array)."
+    compare:
+      - label: "sizeof(a) in declaring scope"
+        detail: "Returns N * sizeof(T); does not decay."
+      - label: "sizeof(a) in function parameter"
+        detail: "Parameter decays to T*, so sizeof returns pointer width (4 or 8)."
+    mini_example: "For int a[5] (4-byte int): (int*)(&a + 1) - a == 5, while (&a + 1) - &a == 1."
+    exam_checklist:
+      - "Track the exact declared type of every expression, especially (*p)[N] vs *p[N]."
+      - "Remember pointer subtraction yields element count, not raw bytes."
+      - "Check 2D row stride: a[i][j] equals *(*(a + i) + j)."
+    code_c: |
+      int a[4] = {10, 20, 30, 40};
+      int *p = (int *)(&a + 1);
+      printf("%d\n", *(p - 1)); /* prints 40 */
+
+  - id: card_pds_c_static_storage
+    category: CONCEPT
+    title: "How do static locals, const pointers, and evaluation order behave in C?"
+    recognition_cue: "Recursive or looped functions containing static int x = ... or string literals."
+    formula: '\text{static local lifetime} = \text{entire program run}'
+    when_to_use: "Draw a single shared global box for each static local variable across all recursive frames."
+    trap: "A static initializer runs exactly once, before subsequent calls; it does not reset per invocation."
+    students_think: "Each recursive call gets its own copy of static int c = 0."
+    actually: "All frames read and mutate the same storage slot, so post-recursion code sees the final mutated value."
+    compare:
+      - label: "char s[] = \"abc\""
+        detail: "Writable stack array of 4 bytes including '\\0'; sizeof(s) == 4."
+      - label: "char *s = \"abc\""
+        detail: "Pointer to read-only literal; modifying s[0] is undefined behavior."
+      - label: "const int *p vs int *const p"
+        detail: "const int *p forbids writing *p (pointer may move); int *const p forbids reassigning p (pointee may change)."
+    mini_example: "If f() has static int x = 1; x++; return x;, calling f() + f() is indeterminately sequenced (never interleaved in C11+), so the sum is always 5 — order only shows up for non-commutative ops like f() - f() or I/O."
+    exam_checklist:
+      - "Separate stack frames (automatic locals) from shared static boxes on scratch paper."
+      - "Count '\\0' in sizeof(literal) but exclude '\\0' in strlen(literal)."
+      - "Read pointer declarations right-to-left (const int *p vs int *const p) and watch ++x vs x++ sequence points."
+    code_c: |
+      int f(int n) {
+          static int k = 1;
+          if (n <= 0) return k;
+          k += n;
+          int sub = f(n - 1); /* sequenced before reading k */
+          return sub + k;
+      }

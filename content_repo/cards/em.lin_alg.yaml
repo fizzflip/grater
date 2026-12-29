@@ -1,0 +1,41 @@
+topic_id: em.lin_alg
+cards:
+  - id: card_em_lin_alg_rank_nullity
+    category: FORMULA_CLOZE
+    title: "How do Rank-Nullity and matrix properties solve Ax = b consistency?"
+    recognition_cue: "Rank of m x n matrix, dimension of null space, or number of solutions to Ax = b."
+    formula: '\operatorname{rank}(A) + \operatorname{nullity}(A) = n'
+    when_to_use: "Always pair with the augmented matrix [A | b] to classify zero, unique, or infinite solutions."
+    trap: "n is the number of columns (variables), never the number of rows (equations)."
+    students_think: "If an m x n matrix has full row rank m, then Ax = 0 has only the trivial solution."
+    actually: "Full row rank guarantees existence for every b; uniqueness requires full column rank (rank == n)."
+    compare:
+      - label: "rank(A) < rank([A|b])"
+        detail: "Inconsistent (0 solutions)."
+      - label: "rank(A) == rank([A|b]) < n"
+        detail: "Consistent with infinitely many solutions (n - rank free parameters)."
+    mini_example: "3 x 5 matrix with rank 3: nullity = 5 - 3 = 2; Ax = b is always consistent with 2 free vars."
+    exam_checklist:
+      - "Check rank(AB) <= min(rank(A), rank(B))."
+      - "For outer product u v^T (nonzero vectors), rank is always 1."
+      - "For real matrices, rank(A^T A) == rank(A A^T) == rank(A)."
+
+  - id: card_em_lin_alg_eigen
+    category: FORMULA_CLOZE
+    title: "Which eigenvalue shortcuts let me avoid expanding the characteristic polynomial?"
+    recognition_cue: "Trace, determinant, A^k, matrix inverse, symmetric/orthogonal/idempotent matrices."
+    formula: '\sum_{i=1}^{n} \lambda_i = \operatorname{tr}(A), \qquad \prod_{i=1}^{n} \lambda_i = \det(A)'
+    when_to_use: "Check trace, determinant, row sums, and repeated rows before touching det(A - lambda I)."
+    trap: "Repeated eigenvalues do not prevent invertibility; only lambda = 0 does. They also only threaten diagonalizability if GM < AM."
+    students_think: "All symmetric or invertible matrices must have distinct eigenvalues."
+    actually: "Real symmetric matrices are always orthogonally diagonalizable even with repeated eigenvalues (e.g., I)."
+    compare:
+      - label: "Constant row sum s"
+        detail: "s is guaranteed to be an eigenvalue with eigenvector [1, 1, ..., 1]^T."
+      - label: "Rank-1 matrix u v^T"
+        detail: "Eigenvalues are v^T u (once) and 0 (multiplicity n - 1)."
+    mini_example: "3x3 matrix with all rows summing to 6, trace 10, det 12: lambda1=6 -> lambda2+lambda3=4, lambda2*lambda3=2."
+    exam_checklist:
+      - "For A^k, eigenvalues are lambda^k; for A^-1, eigenvalues are 1/lambda."
+      - "Idempotent (A^2=A): eigenvalues in {0, 1}. Orthogonal: |lambda| = 1."
+      - "Skew-symmetric real matrix: eigenvalues are 0 or purely imaginary."

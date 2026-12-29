@@ -333,6 +333,7 @@ fn frb_dart_binding_contract_matches_api_rs() {
     let root = repo_root(env!("CARGO_MANIFEST_DIR"));
     let api_rs = std::fs::read_to_string(root.join("crates/gate_ffi/src/api.rs")).unwrap();
     let api_dart = std::fs::read_to_string(root.join("app/lib/bridge/api.dart")).unwrap();
+    let dto_dart = std::fs::read_to_string(root.join("app/lib/bridge/dto.dart")).unwrap();
 
     let mut rust_cmds = Vec::new();
     for line in api_rs.lines() {
@@ -345,7 +346,7 @@ fn frb_dart_binding_contract_matches_api_rs() {
     }
     assert_eq!(
         rust_cmds.len(),
-        21,
+        32,
         "unexpected command list: {rust_cmds:?}"
     );
     for cmd in &rust_cmds {
@@ -356,7 +357,7 @@ fn frb_dart_binding_contract_matches_api_rs() {
         );
     }
     assert!(
-        api_dart.contains("final PlatformInt64? marks;"),
-        "app/lib/bridge/api.dart QuestionDetailDto.marks must be nullable (Option<i64>)"
+        dto_dart.contains("final PlatformInt64? marks;"),
+        "app/lib/bridge/dto.dart QuestionDetailDto.marks must be nullable (Option<i64>)"
     );
 }

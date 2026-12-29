@@ -1,6 +1,8 @@
 /// Pure non-UI formatting helpers shared across screens and widgets.
 library;
 
+import 'app_constants.dart';
+
 String formatConfidenceLabel(String raw) => switch (raw) {
   'SURE' => 'Sure',
   'FIFTY' => '50-50',
@@ -80,3 +82,11 @@ String formatIsoDate(DateTime date) =>
 
 /// Estimated questions per day at the default 5 minutes/question pace.
 int estimatedQuestionsPerDay(int budgetMins) => (budgetMins / 5).round();
+
+/// Human-readable domain title derived from `kSubjectOptions` (single source of truth).
+String formatDomainLabel(String domain) {
+  for (final (code, title, _) in kSubjectOptions) {
+    if (code == domain) return title;
+  }
+  return domain.toUpperCase();
+}
