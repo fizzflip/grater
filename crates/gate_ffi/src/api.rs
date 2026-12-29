@@ -31,8 +31,9 @@ use crate::content_queries::{
 pub use crate::dto::*;
 use crate::mistakes::get_mistakes_inner;
 use crate::runtime::{
-    export_user_data_inner, get_exam_date_inner, get_user_prefs_inner, init_engine_inner,
-    reset_progress_inner, set_exam_date_inner, set_user_pref_inner, with_rw, with_user_ro_fsrs,
+    export_user_data_inner, get_exam_date_inner, get_user_prefs_inner, import_user_data_inner,
+    init_engine_inner, reset_progress_inner, set_exam_date_inner, set_user_pref_inner, with_rw,
+    with_user_ro_fsrs,
 };
 use crate::sessions::{
     finish_sprint_session_inner, get_sprint_history_inner, start_sprint_session_inner,
@@ -296,10 +297,16 @@ pub fn set_user_pref(key: String, val_json: String) -> Result<()> {
     set_user_pref_inner(key, val_json)
 }
 
-/// Local JSON snapshot of FSRS state, attempts, sessions, annotations, checkpoints,
-/// and preferences (offline export).
+/// Local JSON snapshot of the immutable `sync_events` log plus readable projections
+/// (FSRS state, attempts, sessions, annotations, checkpoints, preferences; format v4).
 pub fn export_user_data() -> Result<String> {
     export_user_data_inner()
+}
+
+/// Validates and atomically imports a version-4 backup JSON snapshot into `sync_events`,
+/// replaying deterministically in causal order (`merge` when `replace_existing` is false).
+pub fn import_user_data(backup_json: String, replace_existing: bool) -> Result<ImportSummaryDto> {
+    import_user_data_inner(backup_json, replace_existing)
 }
 
 /// Clears local review history and mistake tags in a single atomic transaction

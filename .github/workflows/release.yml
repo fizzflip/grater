@@ -242,16 +242,58 @@ jobs:
         with:
           flutter-version-file: .fvmrc
           cache: true
+      - name: Configure persistent Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "FAIL: missing required GitHub secret $var" >&2
+              exit 1
+            fi
+          done
+          ks_path="${RUNNER_TEMP}/grater-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
+          chmod 600 "$ks_path"
+          umask 077
+          python3 - "$ks_path" <<'PY'
+          import os, pathlib, sys
+          def esc(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+          props = "\n".join([
+              f"storeFile={esc(sys.argv[1])}",
+              f"storePassword={esc(os.environ['ANDROID_KEYSTORE_PASSWORD'])}",
+              f"keyAlias={esc(os.environ['ANDROID_KEY_ALIAS'])}",
+              f"keyPassword={esc(os.environ['ANDROID_KEY_PASSWORD'])}",
+              "",
+          ])
+          pathlib.Path("app/android/key.properties").write_text(props, encoding="utf-8")
+          PY
       - run: flutter build apk --release --target-platform android-arm64
         working-directory: app
+        env:
+          GRATER_REQUIRE_RELEASE_SIGNING: "true"
       - name: Verify APK contents and copy release artifact
+        env:
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
-          python3 tools/check_apk.py \
-            --apk app/build/app/outputs/flutter-apk/app-release.apk \
-            --expected-db app/assets/content.db \
+          args=(
+            --apk app/build/app/outputs/flutter-apk/app-release.apk
+            --expected-db app/assets/content.db
             --expected-assets-bin app/assets/assets.bin
+          )
+          if [ -n "$ANDROID_CERT_SHA256" ]; then
+            args+=(--expected-cert-sha256 "$ANDROID_CERT_SHA256")
+          fi
+          python3 tools/check_apk.py "${args[@]}"
           VERSION="${TAG#v}"
           cp app/build/app/outputs/flutter-apk/app-release.apk "grater-${VERSION}-arm64-v8a.apk"
+      - name: Clean up release keystore material
+        if: always()
+        run: rm -f app/android/key.properties "${RUNNER_TEMP}/grater-release.jks"
       - uses: actions/upload-artifact@v7
         with:
           name: android

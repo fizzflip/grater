@@ -1,11 +1,25 @@
-//! Offline JSON snapshot export serialization.
+//! Offline JSON snapshot export and validated lossless event-log import (`version: 4`).
 
-use anyhow::Result;
-use gate_domain::now_ms;
+use anyhow::{Context, Result, bail};
+use gate_domain::{SyncEventPayload, now_ms};
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::date::parse_exam_date_ms;
 use crate::dto::CheckpointSnapshot;
+use crate::runtime::EXAM_DATE_PREF_KEY;
+
+pub(crate) const BACKUP_FORMAT_VERSION: u32 = 4;
+pub(crate) const MAX_BACKUP_JSON_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ExportSyncEventRow {
+    pub(crate) event_id: String,
+    pub(crate) device_id: String,
+    pub(crate) event_type: String,
+    pub(crate) payload_json: String,
+    pub(crate) created_at_ms: i64,
+}
 
 #[derive(Serialize)]
 struct ExportFsrsRow {
@@ -73,6 +87,7 @@ struct ExportCheckpointRow {
 struct ExportSnapshot {
     version: u32,
     exported_at_ms: i64,
+    sync_events: Vec<ExportSyncEventRow>,
     prefs: Vec<(String, String)>,
     fsrs_states: Vec<ExportFsrsRow>,
     attempts: Vec<ExportAttemptRow>,
@@ -81,10 +96,97 @@ struct ExportSnapshot {
     checkpoints: Vec<ExportCheckpointRow>,
 }
 
+#[derive(Deserialize)]
+struct ImportBackupPayload {
+    version: u32,
+    sync_events: Vec<ExportSyncEventRow>,
+}
+
+/// Strictly validates a backup JSON blob before any database lock or transaction is opened.
+pub(crate) fn parse_and_validate_backup(json: &str) -> Result<Vec<ExportSyncEventRow>> {
+    if json.len() > MAX_BACKUP_JSON_BYTES {
+        bail!(
+            "backup file exceeds {} MiB limit",
+            MAX_BACKUP_JSON_BYTES / (1024 * 1024)
+        );
+    }
+    let parsed: ImportBackupPayload =
+        serde_json::from_str(json).context("invalid backup JSON format")?;
+    if parsed.version != BACKUP_FORMAT_VERSION {
+        bail!(
+            "unsupported backup version {}; expected version {BACKUP_FORMAT_VERSION} (v1-v3 snapshots omit sync_events and cannot be restored losslessly)",
+            parsed.version
+        );
+    }
+    for (idx, ev) in parsed.sync_events.iter().enumerate() {
+        if ev.event_id.trim().is_empty() {
+            bail!("sync_events[{idx}] has empty event_id");
+        }
+        if ev.device_id.trim().is_empty() {
+            bail!("sync_events[{idx}] has empty device_id");
+        }
+        if ev.created_at_ms < 0 {
+            bail!(
+                "sync_events[{idx}] has negative created_at_ms {}",
+                ev.created_at_ms
+            );
+        }
+        let payload: SyncEventPayload = serde_json::from_str(&ev.payload_json)
+            .with_context(|| format!("sync_events[{idx}] invalid payload_json"))?;
+        if payload.event_type() != ev.event_type {
+            bail!(
+                "sync_events[{idx}] event_type mismatch: row={} payload={}",
+                ev.event_type,
+                payload.event_type()
+            );
+        }
+        match &payload {
+            SyncEventPayload::PrefUpdated { key, val_json } if key == EXAM_DATE_PREF_KEY => {
+                let val: serde_json::Value = serde_json::from_str(val_json)
+                    .with_context(|| format!("sync_events[{idx}] invalid exam_date_iso JSON"))?;
+                let iso = val
+                    .as_str()
+                    .with_context(|| format!("sync_events[{idx}] exam_date_iso must be string"))?;
+                parse_exam_date_ms(iso)
+                    .with_context(|| format!("sync_events[{idx}] invalid exam_date_iso"))?;
+            }
+            SyncEventPayload::CheckpointSaved {
+                snapshot_json,
+                checkpoint_id,
+                ..
+            } => {
+                let _: CheckpointSnapshot =
+                    serde_json::from_str(snapshot_json).with_context(|| {
+                        format!("sync_events[{idx}] invalid checkpoint snapshot {checkpoint_id}")
+                    })?;
+            }
+            _ => {}
+        }
+    }
+    Ok(parsed.sync_events)
+}
+
 pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
     // Mutex<Connection> ensures exclusive access on the read-only WAL handle;
     // a deferred transaction gives a consistent MVCC snapshot across all tables.
     let tx = conn.unchecked_transaction()?;
+    let sync_events: Vec<ExportSyncEventRow> = {
+        let mut stmt = tx.prepare_cached(
+            "SELECT event_id, device_id, event_type, payload_json, created_at_ms
+             FROM sync_events
+             ORDER BY created_at_ms ASC, event_id ASC",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(ExportSyncEventRow {
+                event_id: r.get(0)?,
+                device_id: r.get(1)?,
+                event_type: r.get(2)?,
+                payload_json: r.get(3)?,
+                created_at_ms: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
     let prefs: Vec<(String, String)> = {
         let mut stmt =
             tx.prepare_cached("SELECT key, val_json FROM user_prefs ORDER BY key ASC")?;
@@ -210,8 +312,9 @@ pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
     };
     drop(tx);
     Ok(serde_json::to_string_pretty(&ExportSnapshot {
-        version: 3,
+        version: BACKUP_FORMAT_VERSION,
         exported_at_ms: now_ms(),
+        sync_events,
         prefs,
         fsrs_states,
         attempts,

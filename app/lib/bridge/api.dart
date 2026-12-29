@@ -217,10 +217,20 @@ Future<List<UserPrefDto>> getUserPrefs() =>
 Future<void> setUserPref({required String key, required String valJson}) =>
     RustLib.instance.api.crateApiSetUserPref(key: key, valJson: valJson);
 
-/// Local JSON snapshot of FSRS state, attempts, sessions, annotations, checkpoints,
-/// and preferences (offline export).
+/// Local JSON snapshot of the immutable `sync_events` log plus readable projections
+/// (FSRS state, attempts, sessions, annotations, checkpoints, preferences; format v4).
 Future<String> exportUserData() =>
     RustLib.instance.api.crateApiExportUserData();
+
+/// Validates and atomically imports a version-4 backup JSON snapshot into `sync_events`,
+/// replaying deterministically in causal order (`merge` when `replace_existing` is false).
+Future<ImportSummaryDto> importUserData({
+  required String backupJson,
+  required bool replaceExisting,
+}) => RustLib.instance.api.crateApiImportUserData(
+  backupJson: backupJson,
+  replaceExisting: replaceExisting,
+);
 
 /// Clears local review history and mistake tags in a single atomic transaction
 /// while preserving the offline corpus, exam date, and onboarding completion flag.

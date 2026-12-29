@@ -507,12 +507,11 @@ impl StorageEngine {
         Ok(())
     }
 
-    /// Clears materialized projections and replays every event in deterministic causal order:
-    /// `(created_at_ms ASC, event_id ASC)`. ULID alone is unsafe across devices because a
-    /// later-generated ULID can carry an earlier `created_at_ms`.
-    /// Guarantees convergence regardless of the order peer chunks arrived.
-    pub fn replay_all_events(&mut self) -> Result<usize> {
-        let tx = self.conn.transaction()?;
+    /// Clears materialized projections and replays every event inside `tx` in
+    /// deterministic causal order: `(created_at_ms ASC, event_id ASC)`.
+    /// ULID alone is unsafe across devices because a later-generated ULID can
+    /// carry an earlier `created_at_ms`.
+    pub fn replay_in_tx(tx: &Transaction<'_>) -> Result<usize> {
         tx.execute_batch(
             "DELETE FROM attempts; DELETE FROM fsrs_states; DELETE FROM topic_fsrs_states; DELETE FROM mock_sessions; DELETE FROM user_prefs; DELETE FROM question_bookmarks; DELETE FROM diagnostic_checkpoints;",
         )?;
@@ -527,10 +526,18 @@ impl StorageEngine {
                 let ts: i64 = row.get(0)?;
                 let json: String = row.get(1)?;
                 let payload: SyncEventPayload = serde_json::from_str(&json)?;
-                Self::project_event(&tx, ts, &payload)?;
+                Self::project_event(tx, ts, &payload)?;
                 count += 1;
             }
         }
+        Ok(count)
+    }
+
+    /// Clears materialized projections and replays every event atomically.
+    /// Guarantees convergence regardless of the order peer chunks arrived.
+    pub fn replay_all_events(&mut self) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let count = Self::replay_in_tx(&tx)?;
         tx.commit()?;
         Ok(count)
     }

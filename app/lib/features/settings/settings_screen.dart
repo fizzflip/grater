@@ -46,6 +46,40 @@ class SettingsScreen extends ConsumerWidget {
     }
   }
 
+  void _syncPrefsAndInvalidateAfterChange(
+    WidgetRef ref,
+    Map<String, String> prefs,
+  ) {
+    final budget = int.tryParse(prefs['budget_mins'] ?? '') ?? 60;
+    ref.read(budgetMinsProvider.notifier).set(budget);
+    ref
+        .read(themeModeProvider.notifier)
+        .set(parseThemeModePref(prefs['theme_mode']));
+    ref
+        .read(showStopwatchProvider.notifier)
+        .set(prefs['show_stopwatch'] != 'false');
+    ref
+        .read(hapticsEnabledProvider.notifier)
+        .set(prefs['haptics_enabled'] != 'false');
+    ref
+        .read(soundEnabledProvider.notifier)
+        .set(prefs['sound_enabled'] == 'true');
+    ref.read(mistakeTagFilterProvider.notifier).set(null);
+    ref.read(mistakeDueOnlyProvider.notifier).set(false);
+    ref.read(dirtyTabsProvider.notifier).clear();
+    clearSprintState(ref);
+    ref.invalidate(allMistakesProvider);
+    ref.invalidate(dueMistakesProvider);
+    ref.invalidate(sprintHistoryProvider);
+    ref.invalidate(diagnosticsProvider);
+    ref.invalidate(syllabusProgressProvider);
+    ref.invalidate(checkpointsProvider);
+    ref.invalidate(savedQuestionsProvider);
+    ref.invalidate(dailyPlanProvider);
+    ref.invalidate(examDateProvider);
+    ref.invalidate(userPrefsProvider);
+  }
+
   Future<void> _export(BuildContext context, WidgetRef ref) async {
     try {
       final json = await ref.read(bridgeProvider).exportUserData();
@@ -54,16 +88,70 @@ class SettingsScreen extends ConsumerWidget {
           .read(platformServicesProvider)
           .backupStorage
           .saveJsonBackup(fileName: 'grater-backup-$ts.json', json: json);
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Saved backup to $savedPath')));
-      }
+      if (savedPath == null || !context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Saved backup to $savedPath')));
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+      }
+    }
+  }
+
+  Future<void> _import(BuildContext context, WidgetRef ref) async {
+    final replaceExisting = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Import JSON backup?'),
+        content: const Text(
+          'Merge combines the backup event log with local history safely '
+          '(recommended; duplicates are skipped). Replace clears local history '
+          'and restores the backup verbatim.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Replace all'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Merge'),
+          ),
+        ],
+      ),
+    );
+    if (replaceExisting == null || !context.mounted) return;
+    try {
+      final rawJson = await ref
+          .read(platformServicesProvider)
+          .backupStorage
+          .pickJsonBackup();
+      if (rawJson == null || !context.mounted) return;
+      final bridge = ref.read(bridgeProvider);
+      final summary = await bridge.importUserData(
+        backupJson: rawJson,
+        replaceExisting: replaceExisting,
+      );
+      final rows = await bridge.getUserPrefs();
+      final prefMap = {for (final row in rows) row.key: row.valJson};
+      if (!context.mounted) return;
+      _syncPrefsAndInvalidateAfterChange(ref, prefMap);
+      final msg = summary.replacedExisting
+          ? 'Restored ${summary.importedEvents} events'
+          : 'Merged ${summary.importedEvents} events (${summary.skippedDuplicates} duplicates skipped)';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
     }
   }
@@ -92,31 +180,12 @@ class SettingsScreen extends ConsumerWidget {
     if (confirmed != true || !context.mounted) return;
     try {
       await ref.read(bridgeProvider).resetProgress();
+      if (!context.mounted) return;
       // Keep in-memory settings in sync with wiped user_prefs.
-      ref.read(budgetMinsProvider.notifier).set(60);
-      ref.read(themeModeProvider.notifier).set(ThemeMode.system);
-      ref.read(showStopwatchProvider.notifier).set(true);
-      ref.read(hapticsEnabledProvider.notifier).set(true);
-      ref.read(soundEnabledProvider.notifier).set(false);
-      ref.read(mistakeTagFilterProvider.notifier).set(null);
-      ref.read(mistakeDueOnlyProvider.notifier).set(false);
-      ref.read(dirtyTabsProvider.notifier).clear();
-      clearSprintState(ref);
-      ref.invalidate(allMistakesProvider);
-      ref.invalidate(dueMistakesProvider);
-      ref.invalidate(sprintHistoryProvider);
-      ref.invalidate(diagnosticsProvider);
-      ref.invalidate(syllabusProgressProvider);
-      ref.invalidate(checkpointsProvider);
-      ref.invalidate(savedQuestionsProvider);
-      ref.invalidate(dailyPlanProvider);
-      ref.invalidate(examDateProvider);
-      ref.invalidate(userPrefsProvider);
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Progress cleared')));
-      }
+      _syncPrefsAndInvalidateAfterChange(ref, const {});
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Progress cleared')));
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(
@@ -401,29 +470,37 @@ class SettingsScreen extends ConsumerWidget {
                     ],
                   ),
                   const Divider(height: GraterTokens.lg),
-                  Row(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Study backup', style: tt.titleSmall),
-                            const SizedBox(height: GraterTokens.xs),
-                            Text(
-                              'Save FSRS intervals & error tags locally',
-                              style: tt.bodySmall,
-                            ),
-                          ],
-                        ),
+                      Text('Study backup', style: tt.titleSmall),
+                      const SizedBox(height: GraterTokens.xs),
+                      Text(
+                        'Lossless v4 backup of your event log, FSRS intervals & notes',
+                        style: tt.bodySmall,
                       ),
-                      const SizedBox(width: GraterTokens.md),
-                      OutlinedButton.icon(
-                        onPressed: () => _export(context, ref),
-                        icon: PhosphorIcon(
-                          PhosphorIconsRegular.downloadSimple,
-                          size: 18,
-                        ),
-                        label: const Text('Export JSON'),
+                      const SizedBox(height: GraterTokens.sm),
+                      Wrap(
+                        spacing: GraterTokens.sm,
+                        runSpacing: GraterTokens.sm,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: () => _export(context, ref),
+                            icon: PhosphorIcon(
+                              PhosphorIconsRegular.downloadSimple,
+                              size: 18,
+                            ),
+                            label: const Text('Export JSON'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => _import(context, ref),
+                            icon: PhosphorIcon(
+                              PhosphorIconsRegular.arrowsClockwise,
+                              size: 18,
+                            ),
+                            label: const Text('Import JSON'),
+                          ),
+                        ],
                       ),
                     ],
                   ),

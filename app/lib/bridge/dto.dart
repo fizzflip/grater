@@ -310,6 +310,37 @@ class DiagnosticDashboardDto {
           sprintsCount == other.sprintsCount;
 }
 
+class ImportSummaryDto {
+  final int importedEvents;
+  final int skippedDuplicates;
+  final int totalEvents;
+  final bool replacedExisting;
+
+  const ImportSummaryDto({
+    required this.importedEvents,
+    required this.skippedDuplicates,
+    required this.totalEvents,
+    required this.replacedExisting,
+  });
+
+  @override
+  int get hashCode =>
+      importedEvents.hashCode ^
+      skippedDuplicates.hashCode ^
+      totalEvents.hashCode ^
+      replacedExisting.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportSummaryDto &&
+          runtimeType == other.runtimeType &&
+          importedEvents == other.importedEvents &&
+          skippedDuplicates == other.skippedDuplicates &&
+          totalEvents == other.totalEvents &&
+          replacedExisting == other.replacedExisting;
+}
+
 class MistakeRowDto {
   final String attemptId;
   final String itemId;

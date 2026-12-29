@@ -5,9 +5,10 @@ use gate_ffi::api::{
     get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date, get_mistakes,
     get_question_annotation, get_question_answer, get_question_detail, get_saved_questions,
     get_similar_questions, get_sprint_history, get_syllabus_progress, get_topic_cards,
-    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs, init_engine,
-    reset_progress, save_checkpoint, search_offline, set_exam_date, set_question_bookmark,
-    set_question_note, set_user_pref, start_sprint_session, submit_attempt, tag_attempt_error,
+    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs,
+    import_user_data, init_engine, reset_progress, save_checkpoint, search_offline, set_exam_date,
+    set_question_bookmark, set_question_note, set_user_pref, start_sprint_session, submit_attempt,
+    tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{
@@ -896,10 +897,11 @@ fn phase1_and_phase2_commands_end_to_end() {
     set_user_pref("exam_date_iso".into(), "\"2027-02-14\"".into()).unwrap();
     assert_eq!(get_exam_date().unwrap().as_deref(), Some("2027-02-14"));
 
-    // Structured export v3: checkpoint snapshot is an object, not double-encoded JSON string.
+    // Structured export v4: includes sync_events log + object checkpoint snapshots.
     let exported = export_user_data().unwrap();
     let exported_val: serde_json::Value = serde_json::from_str(&exported).unwrap();
-    assert_eq!(exported_val["version"], 3);
+    assert_eq!(exported_val["version"], 4);
+    assert!(exported_val["sync_events"].is_array());
     assert!(exported_val["checkpoints"][0]["snapshot"].is_object());
     assert!(exported.contains("\"bookmarks\""));
     assert!(exported.contains("Check index bits"));
@@ -945,4 +947,117 @@ fn phase1_and_phase2_commands_end_to_end() {
     reset_progress().unwrap();
     assert!(get_saved_questions(None, 50).unwrap().is_empty());
     assert!(get_checkpoints().unwrap().is_empty());
+}
+
+#[test]
+fn export_and_import_backup_roundtrip_merge_replace_and_rejects_corrupt() {
+    let _guard = lock_runtime();
+    let dir = TempDirGuard::new("ffi_backup_roundtrip");
+    let content_path = dir.path().join("content.db");
+    let assets_path = seed_edge_content_db(&content_path);
+    let user_a = dir.path().join("user_a.db");
+    let user_b = dir.path().join("user_b.db");
+    let content_s = content_path.to_string_lossy().into_owned();
+
+    // Seed Device A with prefs, session, attempt, error tag, bookmark, note, checkpoint.
+    init_engine(
+        user_a.to_string_lossy().into_owned(),
+        content_s.clone(),
+        assets_path.clone(),
+        0,
+        -1,
+        "dev_a".into(),
+        "2027-02-07".into(),
+    )
+    .unwrap();
+    set_user_pref("theme_mode".into(), "\"dark\"".into()).unwrap();
+    let sid = start_sprint_session("DAILY_SPRINT".into()).unwrap();
+    let v = submit_attempt(
+        Some(sid.clone()),
+        "q_mcq".into(),
+        r#"{"mode":"mcq","idx":0}"#.into(),
+        "SURE".into(),
+        5_000,
+    )
+    .unwrap();
+    tag_attempt_error(v.attempt_id, "CONCEPT_GAP".into()).unwrap();
+    finish_sprint_session(sid).unwrap();
+    set_question_bookmark("q_mcq".into(), true).unwrap();
+    set_question_note("q_mcq".into(), "Backup note".into()).unwrap();
+    let _cp = save_checkpoint("Week 1".into()).unwrap();
+
+    let backup_a = export_user_data().unwrap();
+    let parsed_a: serde_json::Value = serde_json::from_str(&backup_a).unwrap();
+    assert_eq!(parsed_a["version"], 4);
+    assert!(parsed_a["sync_events"].as_array().unwrap().len() >= 7);
+
+    // Seed Device B with a distinct bookmark and exam date, then MERGE backup_a.
+    init_engine(
+        user_b.to_string_lossy().into_owned(),
+        content_s,
+        assets_path,
+        0,
+        -1,
+        "dev_b".into(),
+        "2027-02-21".into(),
+    )
+    .unwrap();
+    set_question_bookmark("q_legacy_null".into(), true).unwrap();
+    let saved_before = get_saved_questions(None, 50).unwrap();
+    assert_eq!(saved_before.len(), 1);
+
+    // Corrupt / unsupported backups fail cleanly without mutating Device B.
+    assert!(
+        import_user_data(r#"{"version":3,"sync_events":[]}"#.into(), false)
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported backup version 3")
+    );
+    assert!(
+        import_user_data(
+            r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"ERROR_TAG","payload_json":"{\"type\":\"PrefUpdated\",\"key\":\"k\",\"val_json\":\"1\"}","created_at_ms":1}]}"#.into(),
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        import_user_data(
+            r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"PREF","payload_json":"{\"type\":\"PrefUpdated\",\"key\":\"exam_date_iso\",\"val_json\":\"\\\"not-a-date\\\"\"}","created_at_ms":1}]}"#.into(),
+            true
+        )
+        .is_err()
+    );
+    assert_eq!(get_saved_questions(None, 50).unwrap().len(), 1);
+
+    // Merge import adds Device A events while keeping Device B's q_legacy_null bookmark.
+    let s1 = import_user_data(backup_a.clone(), false).unwrap();
+    assert!(!s1.replaced_existing);
+    assert!(s1.imported_events >= 7);
+    assert_eq!(s1.skipped_duplicates, 0);
+    assert_eq!(get_saved_questions(None, 50).unwrap().len(), 2);
+    assert_eq!(get_checkpoints().unwrap().len(), 1);
+    assert_eq!(get_sprint_history(10).unwrap().len(), 1);
+    assert_eq!(
+        get_mistakes(30, Some("CONCEPT_GAP".into()), false, None, 20)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Re-importing the exact same backup is idempotent (all duplicates skipped).
+    let s2 = import_user_data(backup_a.clone(), false).unwrap();
+    assert_eq!(s2.imported_events, 0);
+    assert_eq!(s2.skipped_duplicates, s1.imported_events);
+    assert_eq!(s2.total_events, s1.total_events);
+
+    // Replace import wipes Device B's q_legacy_null bookmark and restores Device A verbatim.
+    let s3 = import_user_data(backup_a, true).unwrap();
+    assert!(s3.replaced_existing);
+    assert_eq!(s3.imported_events, s1.imported_events);
+    assert_eq!(s3.skipped_duplicates, 0);
+    let saved_after = get_saved_questions(None, 50).unwrap();
+    assert_eq!(saved_after.len(), 1);
+    assert_eq!(saved_after[0].item_id, "q_mcq");
+    assert_eq!(saved_after[0].note_text, "Backup note");
+    assert_eq!(get_exam_date().unwrap().as_deref(), Some("2027-02-07"));
 }

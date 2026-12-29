@@ -1,8 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val keystorePropsFile = rootProject.file("key.properties")
+val keystoreProps = Properties()
+val hasReleaseSigning = keystorePropsFile.isFile
+if (hasReleaseSigning) {
+    keystorePropsFile.inputStream().use { keystoreProps.load(it) }
+}
+val requireReleaseSigning = System.getenv("GRATER_REQUIRE_RELEASE_SIGNING") == "true"
+
+fun requireKeystoreProp(name: String): String =
+    keystoreProps.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("Missing or blank '$name' in ${keystorePropsFile.path}")
 
 android {
     namespace = "com.grater.grater"
@@ -31,10 +45,34 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            val storePath = requireKeystoreProp("storeFile")
+            val resolvedStore = rootProject.file(storePath)
+            if (!resolvedStore.isFile) {
+                throw GradleException("Keystore file not found: ${resolvedStore.path}")
+            }
+            create("release") {
+                storeFile = resolvedStore
+                storePassword = requireKeystoreProp("storePassword")
+                keyAlias = requireKeystoreProp("keyAlias")
+                keyPassword = requireKeystoreProp("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Debug signing is intentional for personal T8 sideloading.
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (requireReleaseSigning) {
+                throw GradleException(
+                    "GRATER_REQUIRE_RELEASE_SIGNING=true but ${keystorePropsFile.path} is missing",
+                )
+            } else {
+                // Local dev sideloading falls back to ~/.android/debug.keystore.
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

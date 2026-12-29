@@ -7,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_shell.dart';
 import 'bridge/bridge.dart' as rust_api;
 import 'bridge/frb_generated.dart';
-import 'core/app_constants.dart';
 import 'features/bootstrap/bootstrap_screens.dart';
 import 'features/onboarding/onboarding_flow.dart';
 import 'platform/platform_services.dart';
@@ -51,12 +50,7 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
     super.dispose();
   }
 
-  ThemeMode _parseThemeMode(String? raw) => switch (decodeJsonStringPref(raw)) {
-    'light' => ThemeMode.light,
-    'dark' => ThemeMode.dark,
-    'system' => ThemeMode.system,
-    _ => ThemeMode.system,
-  };
+  ThemeMode _parseThemeMode(String? raw) => parseThemeModePref(raw);
 
   Future<void> _bootstrap() async {
     try {

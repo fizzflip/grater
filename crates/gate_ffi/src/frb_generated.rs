@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2058426265;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1669721422;
 
 // Section: executor
 
@@ -801,6 +801,43 @@ fn wire__crate__api__get_user_prefs_impl(
         },
     )
 }
+fn wire__crate__api__import_user_data_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "import_user_data",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_backup_json = <String>::sse_decode(&mut deserializer);
+            let api_replace_existing = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok =
+                            crate::api::import_user_data(api_backup_json, api_replace_existing)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__init_app_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1470,6 +1507,22 @@ impl SseDecode for i64 {
     }
 }
 
+impl SseDecode for crate::dto::ImportSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_importedEvents = <u32>::sse_decode(deserializer);
+        let mut var_skippedDuplicates = <u32>::sse_decode(deserializer);
+        let mut var_totalEvents = <u32>::sse_decode(deserializer);
+        let mut var_replacedExisting = <bool>::sse_decode(deserializer);
+        return crate::dto::ImportSummaryDto {
+            imported_events: var_importedEvents,
+            skipped_duplicates: var_skippedDuplicates,
+            total_events: var_totalEvents,
+            replaced_existing: var_replacedExisting,
+        };
+    }
+}
+
 impl SseDecode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2121,18 +2174,19 @@ fn pde_ffi_dispatcher_primary_impl(
         19 => wire__crate__api__get_topic_questions_impl(port, ptr, rust_vec_len, data_len),
         20 => wire__crate__api__get_topic_titles_impl(port, ptr, rust_vec_len, data_len),
         21 => wire__crate__api__get_user_prefs_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__save_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__set_question_bookmark_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__set_question_note_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__start_sprint_session_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__import_user_data_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__save_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__set_question_bookmark_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__set_question_note_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__start_sprint_session_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2331,6 +2385,26 @@ impl flutter_rust_bridge::IntoIntoDart<crate::dto::DiagnosticDashboardDto>
     for crate::dto::DiagnosticDashboardDto
 {
     fn into_into_dart(self) -> crate::dto::DiagnosticDashboardDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::ImportSummaryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.imported_events.into_into_dart().into_dart(),
+            self.skipped_duplicates.into_into_dart().into_dart(),
+            self.total_events.into_into_dart().into_dart(),
+            self.replaced_existing.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::ImportSummaryDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::ImportSummaryDto>
+    for crate::dto::ImportSummaryDto
+{
+    fn into_into_dart(self) -> crate::dto::ImportSummaryDto {
         self
     }
 }
@@ -2838,6 +2912,16 @@ impl SseEncode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_i64::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for crate::dto::ImportSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.imported_events, serializer);
+        <u32>::sse_encode(self.skipped_duplicates, serializer);
+        <u32>::sse_encode(self.total_events, serializer);
+        <bool>::sse_encode(self.replaced_existing, serializer);
     }
 }
 

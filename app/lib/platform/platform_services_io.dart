@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +13,13 @@ const _contentShaPrefKey = 'content_db_sha256';
 const _contentLenPrefKey = 'content_db_bytes';
 const _contentChannel = MethodChannel('com.grater.grater/content_asset');
 const _audioChannel = MethodChannel('com.grater.grater/audio');
+const _backupChannel = MethodChannel('com.grater.grater/backup');
+const _maxImportBytes = 64 * 1024 * 1024;
+const _jsonTypeGroup = XTypeGroup(
+  label: 'JSON backups',
+  extensions: ['json'],
+  mimeTypes: ['application/json'],
+);
 
 void _tryDelete(File? file) {
   if (file == null) return;
@@ -218,14 +226,27 @@ class _IoBackupStorage implements BackupStorage {
   const _IoBackupStorage();
 
   @override
-  Future<String> saveJsonBackup({
+  Future<String?> saveJsonBackup({
     required String fileName,
     required String json,
   }) async {
-    final dir = await getApplicationDocumentsDirectory();
-    await dir.create(recursive: true);
-    final dst = File('${dir.path}/$fileName');
-    final tmp = File('${dir.path}/.$fileName.tmp');
+    if (Platform.isAndroid) {
+      return _backupChannel.invokeMethod<String>('saveJson', {
+        'fileName': fileName,
+        'content': json,
+      });
+    }
+    final docsDir = await getApplicationDocumentsDirectory();
+    await docsDir.create(recursive: true);
+    final loc = await getSaveLocation(
+      suggestedName: fileName,
+      initialDirectory: docsDir.path,
+      acceptedTypeGroups: const [_jsonTypeGroup],
+    );
+    if (loc == null) return null;
+    final dst = File(loc.path);
+    await dst.parent.create(recursive: true);
+    final tmp = File('${dst.path}.tmp');
     try {
       await tmp.writeAsString(json, flush: true);
       await tmp.rename(dst.path);
@@ -234,6 +255,24 @@ class _IoBackupStorage implements BackupStorage {
       _tryDelete(tmp);
       rethrow;
     }
+  }
+
+  @override
+  Future<String?> pickJsonBackup() async {
+    if (Platform.isAndroid) {
+      return _backupChannel.invokeMethod<String>('openJson');
+    }
+    final docsDir = await getApplicationDocumentsDirectory();
+    final xfile = await openFile(
+      initialDirectory: docsDir.existsSync() ? docsDir.path : null,
+      acceptedTypeGroups: const [_jsonTypeGroup],
+    );
+    if (xfile == null) return null;
+    final len = await xfile.length();
+    if (len > _maxImportBytes) {
+      throw const FormatException('Backup file exceeds 64 MiB limit');
+    }
+    return xfile.readAsString();
   }
 }
 

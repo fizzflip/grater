@@ -43,12 +43,16 @@ abstract interface class FeedbackService {
   Future<void> playSound(String name);
 }
 
-/// Platform-agnostic interface for exporting JSON backups locally.
+/// Platform-agnostic interface for lossless JSON backup export and import.
 abstract interface class BackupStorage {
-  Future<String> saveJsonBackup({
+  /// Writes `json` to a user-selected location; returns `null` if cancelled.
+  Future<String?> saveJsonBackup({
     required String fileName,
     required String json,
   });
+
+  /// Prompts the user to pick a JSON backup file; returns `null` if cancelled.
+  Future<String?> pickJsonBackup();
 }
 
 /// Bundle of platform-specific services injected via Riverpod so all screens

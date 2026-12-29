@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use crate::asset_store::AssetStore;
 use crate::date::parse_exam_date_ms;
-use crate::dto::UserPrefDto;
-use crate::export::build_export_json;
+use crate::dto::{ImportSummaryDto, UserPrefDto};
+use crate::export::{build_export_json, parse_and_validate_backup};
 use crate::sessions::finalize_orphaned_sessions;
 
 pub(crate) const EXAM_DATE_PREF_KEY: &str = "exam_date_iso";
@@ -244,6 +244,61 @@ pub(crate) fn set_user_pref_inner(key: String, val_json: String) -> Result<()> {
 
 pub(crate) fn export_user_data_inner() -> Result<String> {
     with_user_ro(build_export_json)
+}
+
+pub(crate) fn import_user_data_inner(
+    backup_json: String,
+    replace_existing: bool,
+) -> Result<ImportSummaryDto> {
+    let events = parse_and_validate_backup(&backup_json)?;
+    with_rw(move |rt| {
+        let tx = rt.storage.conn.transaction()?;
+        if replace_existing {
+            tx.execute("DELETE FROM sync_events", [])?;
+        }
+        let mut imported_events = 0usize;
+        let mut skipped_duplicates = 0usize;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO sync_events (event_id, device_id, event_type, payload_json, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(event_id) DO NOTHING",
+            )?;
+            for ev in &events {
+                let changed = stmt.execute(params![
+                    ev.event_id,
+                    ev.device_id,
+                    ev.event_type,
+                    ev.payload_json,
+                    ev.created_at_ms
+                ])?;
+                if changed > 0 {
+                    imported_events += 1;
+                } else {
+                    skipped_duplicates += 1;
+                }
+            }
+        }
+        let total_events = StorageEngine::replay_in_tx(&tx)?;
+        tx.commit()?;
+
+        rt.exam_ms = match read_exam_date_pref(&rt.storage.conn)? {
+            Some(iso) => parse_exam_date_ms(&iso)?,
+            None => i64::MAX,
+        };
+        let (baseline_ms, last_checkpoint_ms) = load_checkpoint_cache(&rt.storage.conn)?;
+        rt.baseline_ms = baseline_ms;
+        rt.last_checkpoint_ms = last_checkpoint_ms;
+        let _ = ensure_topic_fsrs_states(&rt.storage.conn, &rt.fsrs)?;
+
+        Ok(ImportSummaryDto {
+            imported_events: u32::try_from(imported_events).context("imported_events overflow")?,
+            skipped_duplicates: u32::try_from(skipped_duplicates)
+                .context("skipped_duplicates overflow")?,
+            total_events: u32::try_from(total_events).context("total_events overflow")?,
+            replaced_existing: replace_existing,
+        })
+    })
 }
 
 pub(crate) fn reset_progress_inner() -> Result<()> {

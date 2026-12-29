@@ -400,3 +400,11 @@ pub struct ConceptCardDto {
     pub title: String,
     pub ast_json: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportSummaryDto {
+    pub imported_events: u32,
+    pub skipped_duplicates: u32,
+    pub total_events: u32,
+    pub replaced_existing: bool,
+}

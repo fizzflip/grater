@@ -308,6 +308,26 @@ class TestCheckApk(unittest.TestCase):
                 any("lib/arm64-v8a/libgate_ffi.so" in e for e in errs), errs
             )
 
+    def test_signer_cert_sha256_match_mismatch_and_missing(self) -> None:
+        digest = "ab" * 32
+        colon_digest = ":".join("AB" for _ in range(32))
+        output = f"Signer #1 certificate SHA-256 digest: {digest}\n"
+
+        errs: list[str] = []
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            check_apk._check_signer_cert(output, colon_digest, errs)
+        self.assertEqual(errs, [])
+        self.assertIn(f"APK signer SHA-256: {digest}", stdout.getvalue())
+
+        errs = []
+        check_apk._check_signer_cert(output, "cd" * 32, errs)
+        self.assertTrue(any("mismatch" in e for e in errs), errs)
+
+        errs = []
+        check_apk._check_signer_cert("no digest here\n", digest, errs)
+        self.assertTrue(any("missing Signer #1" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

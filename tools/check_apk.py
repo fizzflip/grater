@@ -124,7 +124,42 @@ def _find_readelf(sdk_root: Path) -> Path | None:
     return devenv_readelf if devenv_readelf.is_file() else None
 
 
-def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> None:
+def _normalize_hex_digest(raw: str) -> str:
+    return re.sub(r"[^0-9a-fA-F]", "", raw).lower()
+
+
+def _check_signer_cert(
+    apksigner_stdout: str,
+    expected_cert_sha256: str | None,
+    errors: list[str],
+) -> None:
+    m = re.search(
+        r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F:\s]+)",
+        apksigner_stdout,
+    )
+    if not m:
+        if expected_cert_sha256:
+            errors.append(
+                "apksigner --print-certs output missing Signer #1 SHA-256 digest"
+            )
+        return
+    actual = _normalize_hex_digest(m.group(1))
+    print(f"APK signer SHA-256: {actual}")
+    if expected_cert_sha256:
+        expected = _normalize_hex_digest(expected_cert_sha256)
+        if not expected or actual != expected:
+            errors.append(
+                f"APK signer SHA-256 mismatch: got {actual}, expected {expected}"
+            )
+
+
+def _check_sdk_tools(
+    apk: Path,
+    allowed_abis: set[str],
+    errors: list[str],
+    *,
+    expected_cert_sha256: str | None = None,
+) -> None:
     aapt2 = _find_latest_build_tool("aapt2")
     if aapt2 is None:
         print("WARN: aapt2 not found; skipping manifest/badging checks")
@@ -189,9 +224,9 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
         print("WARN: apksigner or java not found; skipping APK signature verification")
     else:
         cmd = (
-            [str(apksigner), "verify", str(apk)]
+            [str(apksigner), "verify", "--print-certs", str(apk)]
             if apksigner.suffix.lower() == ".bat"
-            else ["bash", str(apksigner), "verify", str(apk)]
+            else ["bash", str(apksigner), "verify", "--print-certs", str(apk)]
         )
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
@@ -199,6 +234,8 @@ def _check_sdk_tools(apk: Path, allowed_abis: set[str], errors: list[str]) -> No
                 "unknown"
             ]
             errors.append(f"apksigner verify failed: {detail[0]}")
+        else:
+            _check_signer_cert(proc.stdout, expected_cert_sha256, errors)
 
 
 def _check_elf_needed_and_frb_hash(
@@ -285,6 +322,7 @@ def verify_apk(
     allowed_abis: set[str] | None = None,
     expected_db: Path | None = None,
     expected_assets_bin: Path | None = None,
+    expected_cert_sha256: str | None = None,
     frb_dart: Path | None = None,
     skip_sdk_tools: bool = False,
 ) -> list[str]:
@@ -406,7 +444,9 @@ def verify_apk(
             )
 
     if not skip_sdk_tools:
-        _check_sdk_tools(apk, allowed, errors)
+        _check_sdk_tools(
+            apk, allowed, errors, expected_cert_sha256=expected_cert_sha256
+        )
     # Inspect only libgate_ffi.so entries extracted from the APK (never fall back to disk).
     for abi, so_bytes in sorted(apk_gate_ffi_by_abi.items()):
         with tempfile.TemporaryDirectory() as tmp:
@@ -425,6 +465,7 @@ def main() -> int:
     )
     ap.add_argument("--expected-db", type=Path, default=ROOT / "out/content.db")
     ap.add_argument("--expected-assets-bin", type=Path, default=ROOT / "out/assets.bin")
+    ap.add_argument("--expected-cert-sha256", type=str, default=None)
     ap.add_argument(
         "--frb-dart",
         type=Path,
@@ -442,6 +483,7 @@ def main() -> int:
         expected_assets_bin=(
             args.expected_assets_bin if args.expected_assets_bin.is_file() else None
         ),
+        expected_cert_sha256=args.expected_cert_sha256,
         frb_dart=args.frb_dart,
         skip_sdk_tools=args.skip_sdk_tools,
     )

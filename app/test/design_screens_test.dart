@@ -96,8 +96,20 @@ void main() {
       addTearDown(tester.view.reset);
 
       final bridge = FakeGraterBridge();
+      final basePlatform = createDefaultPlatformServices();
+      final fakeBackup = _FakeBackupStorage(() => null);
       final container = ProviderContainer(
-        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        overrides: [
+          bridgeProvider.overrideWithValue(bridge),
+          platformServicesProvider.overrideWithValue(
+            PlatformServices(
+              extractor: basePlatform.extractor,
+              feedback: const NoopFeedbackService(),
+              backupStorage: fakeBackup,
+              resolveDbPaths: basePlatform.resolveDbPaths,
+            ),
+          ),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -118,14 +130,93 @@ void main() {
       expect(container.read(themeModeProvider), ThemeMode.dark);
       expect(bridge.userPrefs['theme_mode'], '"dark"');
 
+      await tester.ensureVisible(find.text('Sound effects'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Sound effects'));
       await tester.pumpAndSettle();
       expect(bridge.userPrefs['sound_enabled'], 'true');
 
       await tester.scrollUntilVisible(find.text('Export JSON'), 300);
+      await tester.ensureVisible(find.text('Export JSON'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Export JSON'));
       await tester.pumpAndSettle();
+      expect(fakeBackup.lastSavedJson, contains('"version":4'));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Settings import JSON merges prefs, handles cancel, and rejects old versions',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      String? nextPicked;
+      final fakeBackup = _FakeBackupStorage(() => nextPicked);
+      final basePlatform = createDefaultPlatformServices();
+      final bridge = FakeGraterBridge();
+      final container = ProviderContainer(
+        overrides: [
+          bridgeProvider.overrideWithValue(bridge),
+          platformServicesProvider.overrideWithValue(
+            PlatformServices(
+              extractor: basePlatform.extractor,
+              feedback: const NoopFeedbackService(),
+              backupStorage: fakeBackup,
+              resolveDbPaths: basePlatform.resolveDbPaths,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: SettingsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Import JSON'), 300);
+      await tester.ensureVisible(find.text('Import JSON'));
+      await tester.pumpAndSettle();
+
+      // Cancel in picker shows no snackbar and leaves prefs untouched.
+      nextPicked = null;
+      await tester.tap(find.text('Import JSON'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Merge'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+
+      // Unsupported v3 backup surfaces explicit error.
+      nextPicked = '{"version":3,"sync_events":[]}';
+      await tester.tap(find.text('Import JSON'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Merge'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Import failed:'), findsOneWidget);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(SettingsScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      // Valid v4 backup merges events and updates live theme pref immediately.
+      nextPicked = jsonEncode({
+        'version': 4,
+        'sync_events': [
+          {'event_id': 'e1'},
+        ],
+        'prefs': {'theme_mode': '"dark"'},
+      });
+      await tester.tap(find.text('Import JSON'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Merge'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Merged 1 events'), findsOneWidget);
+      expect(container.read(themeModeProvider), ThemeMode.dark);
     },
   );
 
@@ -980,4 +1071,23 @@ class _OnboardingHostState extends State<_OnboardingHost> {
         ? const AppShell()
         : OnboardingFlow(onFinished: () => setState(() => _done = true));
   }
+}
+
+class _FakeBackupStorage implements BackupStorage {
+  final String? Function() _nextPicked;
+  String? lastSavedJson;
+
+  _FakeBackupStorage(this._nextPicked);
+
+  @override
+  Future<String?> saveJsonBackup({
+    required String fileName,
+    required String json,
+  }) async {
+    lastSavedJson = json;
+    return '/tmp/$fileName';
+  }
+
+  @override
+  Future<String?> pickJsonBackup() async => _nextPicked();
 }

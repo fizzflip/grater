@@ -1177,3 +1177,177 @@ fn repeat_of_constraints_enforced_in_content_schema_v4() {
         .is_err()
     );
 }
+
+#[test]
+fn upgrades_populated_v010_user_db_to_latest() {
+    let dir = TempDirGuard::new("upgrade_v010_to_v020");
+    let content_path = dir.path().join("content.db");
+    let _ = StorageEngine::create_content_db(&content_path, "mig", "v4", 0).unwrap();
+    let user_path = dir.path().join("user.db");
+
+    // Seed a realistic v0.1.0 database (migrations 001..005, user_version = 5).
+    {
+        let mut conn = Connection::open(&user_path).unwrap();
+        let v010_migrations = rusqlite_migration::Migrations::new(vec![
+            rusqlite_migration::M::up(include_str!("../migrations/user/001_init.sql")),
+            rusqlite_migration::M::up(include_str!("../migrations/user/002_session_events.sql")),
+            rusqlite_migration::M::up(include_str!("../migrations/user/003_perf_indexes.sql")),
+            rusqlite_migration::M::up(include_str!(
+                "../migrations/user/004_item_attempt_index.sql"
+            )),
+            rusqlite_migration::M::up(include_str!("../migrations/user/005_topic_fsrs_states.sql")),
+        ]);
+        v010_migrations.to_latest(&mut conn).unwrap();
+        let ver: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, 5);
+
+        let ts = 1_760_000_000_000i64;
+        let events = [
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5GA1",
+                ts,
+                SyncEventPayload::PrefUpdated {
+                    key: "exam_date_iso".into(),
+                    val_json: "\"2027-02-07\"".into(),
+                },
+            ),
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5GA2",
+                ts + 1000,
+                SyncEventPayload::SessionStarted {
+                    session_id: "s_v010".into(),
+                    mode: "DAILY_SPRINT".into(),
+                },
+            ),
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5GA3",
+                ts + 2000,
+                attempt_payload(
+                    "a_v010",
+                    "q_v010",
+                    ConfidenceLevel::Sure,
+                    false,
+                    1,
+                    ts + 86_400_000,
+                ),
+            ),
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5GA4",
+                ts + 3000,
+                SyncEventPayload::ErrorTag {
+                    attempt_id: "a_v010".into(),
+                    tag: ErrorCategory::ConceptGap,
+                },
+            ),
+            (
+                "01ARZ3NDEKTSV4RRFFQ69G5GA5",
+                ts + 4000,
+                SyncEventPayload::SessionFinished {
+                    session_id: "s_v010".into(),
+                    total_score: -0.66,
+                    neg_bleed: 0.66,
+                },
+            ),
+        ];
+        let tx = conn.transaction().unwrap();
+        for (eid, ev_ts, payload) in &events {
+            let json = serde_json::to_string(payload).unwrap();
+            tx.execute(
+                "INSERT INTO sync_events (event_id, device_id, event_type, payload_json, created_at_ms)
+                 VALUES (?1, 'dev_v010', ?2, ?3, ?4)",
+                params![eid, payload.event_type(), json, ev_ts],
+            )
+            .unwrap();
+            StorageEngine::project_event(&tx, *ev_ts, payload).unwrap();
+        }
+        tx.execute(
+            "INSERT INTO topic_fsrs_states (
+                topic_id, stability, stability_fast, difficulty,
+                last_review_ms, last_attempt_id, reps, lapses, real_correct_n
+             ) VALUES ('coa.cache_mem', 1.5, 1.5, 5.0, ?1, 'a_v010', 1, 1, 0)",
+            params![ts + 2000],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    // Open with production v0.2.0 StorageEngine::open (runs 006 + 007 automatically).
+    let mut engine = StorageEngine::open(&user_path, &content_path, "dev_v020".into()).unwrap();
+    let ver: i64 = engine
+        .conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, 7);
+    for (tbl, expected) in [
+        ("sync_events", 5i64),
+        ("attempts", 1),
+        ("fsrs_states", 1),
+        ("mock_sessions", 1),
+        ("user_prefs", 1),
+        ("topic_fsrs_states", 1),
+    ] {
+        let got: i64 = engine
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {tbl}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(got, expected, "table {tbl}");
+    }
+
+    // New event types write cleanly into widened CHECK constraint and replay deterministically.
+    let ts_new = 1_760_100_000_000i64;
+    engine
+        .record_event(
+            ts_new,
+            &SyncEventPayload::BookmarkSet {
+                item_id: "q_v010".into(),
+                bookmarked: true,
+            },
+        )
+        .unwrap();
+    engine
+        .record_event(
+            ts_new + 10,
+            &SyncEventPayload::QuestionNoteSet {
+                item_id: "q_v010".into(),
+                note_text: "Review cache split".into(),
+            },
+        )
+        .unwrap();
+    engine
+        .record_event(
+            ts_new + 20,
+            &SyncEventPayload::CheckpointSaved {
+                checkpoint_id: "cp_after_upgrade".into(),
+                label: "Post-upgrade".into(),
+                is_baseline: true,
+                attempts_n: 1,
+                snapshot_json: "{}".into(),
+            },
+        )
+        .unwrap();
+    let before = dump_projection(&engine);
+    assert_eq!(engine.replay_all_events().unwrap(), 8);
+    assert_eq!(before, dump_projection(&engine));
+    drop(engine);
+
+    // Re-opening is an idempotent no-op.
+    let reopened = StorageEngine::open(&user_path, &content_path, "dev_v020".into()).unwrap();
+    let ver2: i64 = reopened
+        .conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver2, 7);
+    let bookmarks: i64 = reopened
+        .conn
+        .query_row("SELECT COUNT(*) FROM question_bookmarks", [], |r| r.get(0))
+        .unwrap();
+    let checkpoints: i64 = reopened
+        .conn
+        .query_row("SELECT COUNT(*) FROM diagnostic_checkpoints", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!((bookmarks, checkpoints), (1, 1));
+}

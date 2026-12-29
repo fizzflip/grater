@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../bridge/bridge.dart' as rust_api;
+import '../core/app_constants.dart';
 import '../platform/platform_services.dart';
 import '../render/ast_model.dart';
 
@@ -90,6 +91,10 @@ abstract interface class GraterBridge {
   Future<List<rust_api.UserPrefDto>> getUserPrefs();
   Future<void> setUserPref({required String key, required String valJson});
   Future<String> exportUserData();
+  Future<rust_api.ImportSummaryDto> importUserData({
+    required String backupJson,
+    required bool replaceExisting,
+  });
   Future<void> resetProgress();
   Future<String> startSprintSession({required String mode});
   Future<void> finishSprintSession({required String sessionId});
@@ -259,6 +264,15 @@ class RustGraterBridge implements GraterBridge {
 
   @override
   Future<String> exportUserData() => rust_api.exportUserData();
+
+  @override
+  Future<rust_api.ImportSummaryDto> importUserData({
+    required String backupJson,
+    required bool replaceExisting,
+  }) => rust_api.importUserData(
+    backupJson: backupJson,
+    replaceExisting: replaceExisting,
+  );
 
   @override
   Future<void> resetProgress() => rust_api.resetProgress();
@@ -460,6 +474,14 @@ final userPrefsProvider = FutureProvider<Map<String, String>>((ref) async {
   final rows = await ref.watch(bridgeProvider).getUserPrefs();
   return {for (final row in rows) row.key: row.valJson};
 });
+
+/// Parses the JSON string stored under `user_prefs['theme_mode']`.
+ThemeMode parseThemeModePref(String? raw) =>
+    switch (decodeJsonStringPref(raw)) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
 
 /// Parses the JSON array stored under `user_prefs['focus_subjects']`.
 List<String> decodeFocusSubjects(String? rawFocus) {

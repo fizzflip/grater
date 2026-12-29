@@ -461,7 +461,37 @@ class FakeGraterBridge implements GraterBridge {
 
   @override
   Future<String> exportUserData() async =>
-      '{"version":1,"prefs":${jsonEncode(userPrefs)}}';
+      jsonEncode({'version': 4, 'sync_events': <Object>[], 'prefs': userPrefs});
+
+  @override
+  Future<rust_api.ImportSummaryDto> importUserData({
+    required String backupJson,
+    required bool replaceExisting,
+  }) async {
+    final decoded = jsonDecode(backupJson) as Map<String, dynamic>;
+    final ver = decoded['version'];
+    if (ver != 4) {
+      throw StateError('unsupported backup version $ver');
+    }
+    final events = decoded['sync_events'] as List<dynamic>? ?? const [];
+    final prefs = decoded['prefs'];
+    if (prefs is Map) {
+      if (replaceExisting) {
+        userPrefs = {for (final e in prefs.entries) '${e.key}': '${e.value}'};
+      } else {
+        userPrefs = {
+          ...userPrefs,
+          for (final e in prefs.entries) '${e.key}': '${e.value}',
+        };
+      }
+    }
+    return rust_api.ImportSummaryDto(
+      importedEvents: events.length,
+      skippedDuplicates: 0,
+      totalEvents: events.length,
+      replacedExisting: replaceExisting,
+    );
+  }
 
   @override
   Future<void> resetProgress() async {
