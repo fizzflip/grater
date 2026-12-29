@@ -227,7 +227,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk@4.1.2
@@ -235,65 +235,71 @@ jobs:
         run: |
           SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"
           { yes || true; } | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: bash tools/build_rust_ffi.sh release android
       - uses: subosito/flutter-action@v2
         with:
           flutter-version-file: .fvmrc
           cache: true
-      - name: Configure persistent Android release keystore
+      - name: Configure persistent PQC hybrid Android signing material
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CLASSICAL_LINEAGE_BASE64: ${{ secrets.ANDROID_CLASSICAL_LINEAGE_BASE64 }}
+          ANDROID_PQC_LINEAGE_BASE64: ${{ secrets.ANDROID_PQC_LINEAGE_BASE64 }}
         run: |
-          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_CLASSICAL_LINEAGE_BASE64 ANDROID_PQC_LINEAGE_BASE64; do
             if [ -z "${!var}" ]; then
               echo "FAIL: missing required GitHub secret $var" >&2
               exit 1
             fi
           done
-          ks_path="${RUNNER_TEMP}/grater-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
-          chmod 600 "$ks_path"
           umask 077
-          python3 - "$ks_path" <<'PY'
-          import os, pathlib, sys
-          def esc(val: str) -> str:
-              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
-          props = "\n".join([
-              f"storeFile={esc(sys.argv[1])}",
-              f"storePassword={esc(os.environ['ANDROID_KEYSTORE_PASSWORD'])}",
-              f"keyAlias={esc(os.environ['ANDROID_KEY_ALIAS'])}",
-              f"keyPassword={esc(os.environ['ANDROID_KEY_PASSWORD'])}",
-              "",
-          ])
-          pathlib.Path("app/android/key.properties").write_text(props, encoding="utf-8")
-          PY
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/grater-release-pqc.jks"
+          printf '%s' "$ANDROID_CLASSICAL_LINEAGE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/grater-classical-lineage"
+          printf '%s' "$ANDROID_PQC_LINEAGE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/grater-pqc-lineage"
+          chmod 600 "${RUNNER_TEMP}/grater-release-pqc.jks" "${RUNNER_TEMP}/grater-classical-lineage" "${RUNNER_TEMP}/grater-pqc-lineage"
       - run: flutter build apk --release --target-platform android-arm64
         working-directory: app
         env:
-          GRATER_REQUIRE_RELEASE_SIGNING: "true"
-      - name: Verify APK contents and copy release artifact
+          GRATER_EXTERNAL_SIGNING: "true"
+      - name: Sign release APK with hybrid PQC APK Signature Scheme v3.2
+        env:
+          GRATER_KS_PATH: ${{ runner.temp }}/grater-release-pqc.jks
+          GRATER_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          GRATER_CLASSICAL_LINEAGE: ${{ runner.temp }}/grater-classical-lineage
+          GRATER_PQC_LINEAGE: ${{ runner.temp }}/grater-pqc-lineage
+          GRATER_STANDALONE_ALIAS: ${{ vars.ANDROID_STANDALONE_ALIAS }}
+          GRATER_HYBRID_CLASSICAL_ALIAS: ${{ vars.ANDROID_HYBRID_CLASSICAL_ALIAS }}
+          GRATER_HYBRID_PQC_ALIAS: ${{ vars.ANDROID_HYBRID_PQC_ALIAS }}
+        run: |
+          VERSION="${TAG#v}"
+          INPUT_APK="app/build/app/outputs/apk/release/app-release-unsigned.apk" \
+          OUTPUT_APK="grater-${VERSION}-arm64-v8a.apk" \
+            bash tools/sign_apk_pqc.sh
+      - name: Verify APK contents and hybrid PQC v3.2 signature
         env:
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          ANDROID_PQC_CERT_SHA256: ${{ vars.ANDROID_PQC_CERT_SHA256 }}
         run: |
+          VERSION="${TAG#v}"
           args=(
-            --apk app/build/app/outputs/flutter-apk/app-release.apk
+            --apk "grater-${VERSION}-arm64-v8a.apk"
             --expected-db app/assets/content.db
             --expected-assets-bin app/assets/assets.bin
+            --require-pqc-v32
           )
           if [ -n "$ANDROID_CERT_SHA256" ]; then
             args+=(--expected-cert-sha256 "$ANDROID_CERT_SHA256")
           fi
+          if [ -n "$ANDROID_PQC_CERT_SHA256" ]; then
+            args+=(--expected-pqc-cert-sha256 "$ANDROID_PQC_CERT_SHA256")
+          fi
           python3 tools/check_apk.py "${args[@]}"
-          VERSION="${TAG#v}"
-          cp app/build/app/outputs/flutter-apk/app-release.apk "grater-${VERSION}-arm64-v8a.apk"
-      - name: Clean up release keystore material
+      - name: Clean up release keystore and lineage material
         if: always()
-        run: rm -f app/android/key.properties "${RUNNER_TEMP}/grater-release.jks"
+        run: rm -f app/android/key.properties "${RUNNER_TEMP}/grater-release-pqc.jks" "${RUNNER_TEMP}/grater-classical-lineage" "${RUNNER_TEMP}/grater-pqc-lineage"
       - uses: actions/upload-artifact@v7
         with:
           name: android

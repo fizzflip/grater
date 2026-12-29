@@ -13,6 +13,7 @@ if (hasReleaseSigning) {
     keystorePropsFile.inputStream().use { keystoreProps.load(it) }
 }
 val requireReleaseSigning = System.getenv("GRATER_REQUIRE_RELEASE_SIGNING") == "true"
+val externalSigning = System.getenv("GRATER_EXTERNAL_SIGNING") == "true"
 
 fun requireKeystoreProp(name: String): String =
     keystoreProps.getProperty(name)?.takeIf { it.isNotBlank() }
@@ -63,7 +64,10 @@ android {
 
     buildTypes {
         release {
-            if (hasReleaseSigning) {
+            if (externalSigning) {
+                // Emits app-release-unsigned.apk for tools/sign_apk_pqc.sh (APK v3.2 hybrid PQC).
+                signingConfig = null
+            } else if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             } else if (requireReleaseSigning) {
                 throw GradleException(

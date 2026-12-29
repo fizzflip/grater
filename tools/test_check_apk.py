@@ -326,7 +326,55 @@ class TestCheckApk(unittest.TestCase):
 
         errs = []
         check_apk._check_signer_cert("no digest here\n", digest, errs)
-        self.assertTrue(any("missing Signer #1" in e for e in errs), errs)
+        self.assertTrue(any("missing standalone/Signer #1" in e for e in errs), errs)
+
+    def test_pqc_v32_hybrid_signer_verification(self) -> None:
+        standalone = "76" * 32
+        hybrid_c = "c1" * 32
+        pqc = "ef" * 32
+        sample = (
+            "Verifies\n"
+            "Verified using v3.2 scheme (APK Signature Scheme v3.2): true\n"
+            f"V3.2 Hybrid Classical Signer: (minSdkVersion=36, maxSdkVersion=2147483647) certificate SHA-256 digest: {hybrid_c}\n"
+            f"V3.2 Hybrid PQC Signer: (minSdkVersion=36, maxSdkVersion=2147483647) certificate SHA-256 digest: {pqc}\n"
+            f"V3.0 Signer: certificate SHA-256 digest: {standalone}\n"
+        )
+        errs: list[str] = []
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            check_apk._check_signer_cert(
+                sample,
+                standalone,
+                errs,
+                require_pqc_v32=True,
+                expected_pqc_cert_sha256=":".join("EF" for _ in range(32)),
+            )
+        self.assertEqual(errs, [])
+        out = stdout.getvalue()
+        self.assertIn(f"APK signer SHA-256: {standalone}", out)
+        self.assertIn(f"APK v3.2 classical SHA-256: {hybrid_c}", out)
+        self.assertIn(f"APK v3.2 PQC SHA-256: {pqc}", out)
+
+        errs = []
+        check_apk._check_signer_cert(
+            sample,
+            standalone,
+            errs,
+            require_pqc_v32=True,
+            expected_pqc_cert_sha256="00" * 32,
+        )
+        self.assertTrue(any("PQC SHA-256 mismatch" in e for e in errs), errs)
+
+        errs = []
+        check_apk._check_signer_cert(
+            "Verified using v3.2 scheme (APK Signature Scheme v3.2): false\n",
+            None,
+            errs,
+            require_pqc_v32=True,
+        )
+        self.assertTrue(
+            any("v3.2 (hybrid PQC) is not verified" in e for e in errs), errs
+        )
 
 
 if __name__ == "__main__":

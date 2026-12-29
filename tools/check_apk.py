@@ -132,24 +132,74 @@ def _check_signer_cert(
     apksigner_stdout: str,
     expected_cert_sha256: str | None,
     errors: list[str],
+    *,
+    require_pqc_v32: bool = False,
+    expected_pqc_cert_sha256: str | None = None,
 ) -> None:
-    m = re.search(
-        r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F:\s]+)",
+    v32_verified = bool(
+        re.search(
+            r"Verified using v3\.2 scheme \(APK Signature Scheme v3\.2\):\s*true\b",
+            apksigner_stdout,
+        )
+    )
+    standalone_m = re.search(
+        r"(?:V3\.0 Signer:|Signer #1)\s*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
         apksigner_stdout,
     )
-    if not m:
-        if expected_cert_sha256:
-            errors.append(
-                "apksigner --print-certs output missing Signer #1 SHA-256 digest"
-            )
-        return
-    actual = _normalize_hex_digest(m.group(1))
-    print(f"APK signer SHA-256: {actual}")
+    hybrid_classical_m = re.search(
+        r"V3\.2 Hybrid Classical Signer:[^\n]*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
+        apksigner_stdout,
+    )
+    pqc_m = re.search(
+        r"V3\.2 Hybrid PQC Signer:[^\n]*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
+        apksigner_stdout,
+    )
+
+    standalone_actual = (
+        _normalize_hex_digest(standalone_m.group(1)) if standalone_m else None
+    )
+    hybrid_classical_actual = (
+        _normalize_hex_digest(hybrid_classical_m.group(1))
+        if hybrid_classical_m
+        else None
+    )
+    pqc_actual = _normalize_hex_digest(pqc_m.group(1)) if pqc_m else None
+
+    if standalone_actual:
+        print(f"APK signer SHA-256: {standalone_actual}")
+    if hybrid_classical_actual:
+        print(f"APK v3.2 classical SHA-256: {hybrid_classical_actual}")
+    if pqc_actual:
+        print(f"APK v3.2 PQC SHA-256: {pqc_actual}")
+
+    if require_pqc_v32:
+        if not v32_verified:
+            errors.append("APK Signature Scheme v3.2 (hybrid PQC) is not verified")
+        if not hybrid_classical_actual:
+            errors.append("apksigner output missing V3.2 Hybrid Classical Signer")
+        if not pqc_actual:
+            errors.append("apksigner output missing V3.2 Hybrid PQC Signer")
+
     if expected_cert_sha256:
         expected = _normalize_hex_digest(expected_cert_sha256)
-        if not expected or actual != expected:
+        if not standalone_actual:
             errors.append(
-                f"APK signer SHA-256 mismatch: got {actual}, expected {expected}"
+                "apksigner --print-certs output missing standalone/Signer #1 SHA-256 digest"
+            )
+        elif not expected or standalone_actual != expected:
+            errors.append(
+                f"APK signer SHA-256 mismatch: got {standalone_actual}, expected {expected}"
+            )
+
+    if expected_pqc_cert_sha256:
+        expected_pqc = _normalize_hex_digest(expected_pqc_cert_sha256)
+        if not pqc_actual:
+            errors.append(
+                "apksigner --print-certs output missing V3.2 Hybrid PQC SHA-256 digest"
+            )
+        elif not expected_pqc or pqc_actual != expected_pqc:
+            errors.append(
+                f"APK v3.2 PQC SHA-256 mismatch: got {pqc_actual}, expected {expected_pqc}"
             )
 
 
@@ -159,6 +209,8 @@ def _check_sdk_tools(
     errors: list[str],
     *,
     expected_cert_sha256: str | None = None,
+    require_pqc_v32: bool = False,
+    expected_pqc_cert_sha256: str | None = None,
 ) -> None:
     aapt2 = _find_latest_build_tool("aapt2")
     if aapt2 is None:
@@ -224,9 +276,9 @@ def _check_sdk_tools(
         print("WARN: apksigner or java not found; skipping APK signature verification")
     else:
         cmd = (
-            [str(apksigner), "verify", "--print-certs", str(apk)]
+            [str(apksigner), "verify", "-v", "--print-certs", str(apk)]
             if apksigner.suffix.lower() == ".bat"
-            else ["bash", str(apksigner), "verify", "--print-certs", str(apk)]
+            else ["bash", str(apksigner), "verify", "-v", "--print-certs", str(apk)]
         )
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
@@ -235,7 +287,13 @@ def _check_sdk_tools(
             ]
             errors.append(f"apksigner verify failed: {detail[0]}")
         else:
-            _check_signer_cert(proc.stdout, expected_cert_sha256, errors)
+            _check_signer_cert(
+                proc.stdout,
+                expected_cert_sha256,
+                errors,
+                require_pqc_v32=require_pqc_v32,
+                expected_pqc_cert_sha256=expected_pqc_cert_sha256,
+            )
 
 
 def _check_elf_needed_and_frb_hash(
@@ -323,6 +381,8 @@ def verify_apk(
     expected_db: Path | None = None,
     expected_assets_bin: Path | None = None,
     expected_cert_sha256: str | None = None,
+    require_pqc_v32: bool = False,
+    expected_pqc_cert_sha256: str | None = None,
     frb_dart: Path | None = None,
     skip_sdk_tools: bool = False,
 ) -> list[str]:
@@ -445,7 +505,12 @@ def verify_apk(
 
     if not skip_sdk_tools:
         _check_sdk_tools(
-            apk, allowed, errors, expected_cert_sha256=expected_cert_sha256
+            apk,
+            allowed,
+            errors,
+            expected_cert_sha256=expected_cert_sha256,
+            require_pqc_v32=require_pqc_v32,
+            expected_pqc_cert_sha256=expected_pqc_cert_sha256,
         )
     # Inspect only libgate_ffi.so entries extracted from the APK (never fall back to disk).
     for abi, so_bytes in sorted(apk_gate_ffi_by_abi.items()):
@@ -466,6 +531,8 @@ def main() -> int:
     ap.add_argument("--expected-db", type=Path, default=ROOT / "out/content.db")
     ap.add_argument("--expected-assets-bin", type=Path, default=ROOT / "out/assets.bin")
     ap.add_argument("--expected-cert-sha256", type=str, default=None)
+    ap.add_argument("--require-pqc-v32", action="store_true")
+    ap.add_argument("--expected-pqc-cert-sha256", type=str, default=None)
     ap.add_argument(
         "--frb-dart",
         type=Path,
@@ -484,6 +551,8 @@ def main() -> int:
             args.expected_assets_bin if args.expected_assets_bin.is_file() else None
         ),
         expected_cert_sha256=args.expected_cert_sha256,
+        require_pqc_v32=args.require_pqc_v32,
+        expected_pqc_cert_sha256=args.expected_pqc_cert_sha256,
         frb_dart=args.frb_dart,
         skip_sdk_tools=args.skip_sdk_tools,
     )

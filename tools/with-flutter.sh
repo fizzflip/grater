@@ -26,6 +26,7 @@ SDK_PACKAGES=(
   "platform-tools"
   "platforms;android-36"
   "build-tools;36.0.0"
+  "build-tools;37.0.0"
   "cmake;3.22.1"
   "ndk;${NDK_VERSION}"
 )
@@ -47,7 +48,7 @@ let
   nixLibPath = lib.concatMapStringsSep ":" (p: "${p}/lib") nixLibs;
 in mkShell {
   packages = [
-    fvm unzip sdkmanager cargo-ndk jdk17 sccache patchelf
+    fvm unzip sdkmanager cargo-ndk jdk25 sccache patchelf
     gtk3 cmake ninja pkg-config clang
     rustToolchain
   ];
