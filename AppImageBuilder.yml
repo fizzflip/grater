@@ -20,7 +20,7 @@ AppDir:
     id: com.grater.grater
     name: grater
     icon: grater
-    version: 0.1.0
+    version: 0.2.0
     exec: usr/lib/grater/grater
     exec_args: $@
   apt:

@@ -6,13 +6,13 @@ No account, no network at runtime, no LLM. Everything lives in SQLite on your de
 
 ## Downloads
 
-Built by CI on `v*` tags: [v0.1.0](https://github.com/fizzflip/grater/releases/tag/v0.1.0).
+Built by CI on `v*` tags: [v0.2.0](https://github.com/fizzflip/grater/releases/tag/v0.2.0).
 
 | Platform | File | How to run |
 |---|---|---|
-| Linux x86_64 | `grater-0.1.0-x86_64.AppImage` | `chmod +x` and run |
-| Windows x64 | `grater-0.1.0-windows-x64.zip` | Extract, run `grater.exe` |
-| Android arm64-v8a | `grater-0.1.0-arm64-v8a.apk` | Install on device |
+| Linux x86_64 | `grater-0.2.0-x86_64.AppImage` | `chmod +x` and run |
+| Windows x64 | `grater-0.2.0-windows-x64.zip` | Extract, run `grater.exe` |
+| Android arm64-v8a | `grater-0.2.0-arm64-v8a.apk` | Install on device |
 
 The compiled 61 MB pack (`content.db` + `assets.bin`, 3,406 questions and 3,871 unique cropped WebP images) is committed under `app/assets/`, so a clone builds without the upstream corpus.
 
