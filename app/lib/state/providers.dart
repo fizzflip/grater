@@ -91,8 +91,13 @@ abstract interface class GraterBridge {
   Future<List<rust_api.UserPrefDto>> getUserPrefs();
   Future<void> setUserPref({required String key, required String valJson});
   Future<String> exportUserData();
+  Future<void> exportUserDataToFile({required String destPath});
   Future<rust_api.ImportSummaryDto> importUserData({
     required String backupJson,
+    required bool replaceExisting,
+  });
+  Future<rust_api.ImportSummaryDto> importUserDataFromFile({
+    required String sourcePath,
     required bool replaceExisting,
   });
   Future<void> resetProgress();
@@ -266,11 +271,24 @@ class RustGraterBridge implements GraterBridge {
   Future<String> exportUserData() => rust_api.exportUserData();
 
   @override
+  Future<void> exportUserDataToFile({required String destPath}) =>
+      rust_api.exportUserDataToFile(destPath: destPath);
+
+  @override
   Future<rust_api.ImportSummaryDto> importUserData({
     required String backupJson,
     required bool replaceExisting,
   }) => rust_api.importUserData(
     backupJson: backupJson,
+    replaceExisting: replaceExisting,
+  );
+
+  @override
+  Future<rust_api.ImportSummaryDto> importUserDataFromFile({
+    required String sourcePath,
+    required bool replaceExisting,
+  }) => rust_api.importUserDataFromFile(
+    srcPath: sourcePath,
     replaceExisting: replaceExisting,
   );
 
@@ -333,6 +351,22 @@ final dirtyTabsProvider = NotifierProvider<DirtyTabsNotifier, Set<int>>(
   DirtyTabsNotifier.new,
 );
 
+/// Invalidates all backing providers for a top-level tab on a [ProviderContainer]
+/// so async flows remain safe even if their originating widget unmounts.
+void invalidateTabDataForContainer(ProviderContainer container, int tab) {
+  if (tab == 0) {
+    container.invalidate(dailyPlanProvider);
+    container.invalidate(checkpointsProvider);
+  } else if (tab == 3) {
+    container.invalidate(diagnosticsProvider);
+    container.invalidate(allMistakesProvider);
+    container.invalidate(dueMistakesProvider);
+    container.invalidate(syllabusProgressProvider);
+    container.invalidate(checkpointsProvider);
+    container.invalidate(sprintHistoryProvider);
+  }
+}
+
 /// Invalidates all backing providers for a top-level tab when it becomes active
 /// or when mutations happen while it is already visible.
 void invalidateTabData(WidgetRef ref, int tab) {
@@ -346,6 +380,31 @@ void invalidateTabData(WidgetRef ref, int tab) {
     ref.invalidate(syllabusProgressProvider);
     ref.invalidate(checkpointsProvider);
     ref.invalidate(sprintHistoryProvider);
+  }
+}
+
+/// Marks tab `0` (Today) and/or tab `3` (Progress) stale on a [ProviderContainer].
+void markOrInvalidateTabsForContainer(
+  ProviderContainer container, {
+  bool today = false,
+  bool analytics = false,
+  bool history = false,
+}) {
+  final currentTab = container.read(tabIndexProvider);
+  final dirty = container.read(dirtyTabsProvider.notifier);
+  if (today) {
+    if (currentTab == 0) {
+      invalidateTabDataForContainer(container, 0);
+    } else {
+      dirty.mark(0);
+    }
+  }
+  if (analytics || history) {
+    if (currentTab == 3) {
+      invalidateTabDataForContainer(container, 3);
+    } else {
+      dirty.mark(3);
+    }
   }
 }
 

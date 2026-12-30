@@ -235,7 +235,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       icon: PhosphorIconsRegular.magnifyingGlass,
                       title: 'Search offline corpus',
                       subtitle:
-                          '$kCorpusSearchEmptyLabel · 11 subjects · 23 Pattern Cards',
+                          '$kCorpusSearchEmptyLabel · 11 subjects · Pattern Cards',
                     )
                   : visibleHits.isEmpty && !_loading
                   ? EmptyStateView(

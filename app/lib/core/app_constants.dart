@@ -44,7 +44,7 @@ String? decodeJsonStringPref(String? raw) {
   try {
     final decoded = jsonDecode(raw);
     if (decoded is String) return decoded;
-  } catch (_) {
+  } on FormatException {
     // Fall back to raw value for legacy unquoted prefs.
   }
   return raw;

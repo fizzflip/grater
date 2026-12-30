@@ -256,12 +256,9 @@ void main() {
     await tester.pumpAndSettle();
     final frameFinder = find.ancestor(
       of: find.byType(Image),
-      matching: find.byType(Container),
+      matching: find.byType(Material),
     );
-    final box =
-        tester.widget<Container>(frameFinder.first).decoration
-            as BoxDecoration?;
-    expect(box?.color, Colors.white);
+    expect(tester.widget<Material>(frameFinder.first).color, Colors.white);
     expect(tester.takeException(), isNull);
   });
 }

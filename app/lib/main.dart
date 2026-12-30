@@ -33,6 +33,7 @@ class GraterBootstrapApp extends StatefulWidget {
 class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   final PlatformServices _platform = createDefaultPlatformServices();
   bool _ready = false;
+  bool _bootstrapping = false;
   bool _showOnboarding = false;
   String? _error;
   AppDbPaths? _paths;
@@ -53,6 +54,8 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
   ThemeMode _parseThemeMode(String? raw) => parseThemeModePref(raw);
 
   Future<void> _bootstrap() async {
+    if (_bootstrapping) return;
+    _bootstrapping = true;
     try {
       if (_error != null && mounted) setState(() => _error = null);
       // Overlap independent native init, path resolution, and SharedPreferences load.
@@ -146,6 +149,8 @@ class _GraterBootstrapAppState extends State<GraterBootstrapApp> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
+    } finally {
+      _bootstrapping = false;
     }
   }
 

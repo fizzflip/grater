@@ -74,8 +74,11 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final windowDays = ref.watch(diagnosticsWindowProvider);
+    final dueOnly = ref.watch(mistakeDueOnlyProvider);
     final unfilteredMistakesCount = ref.watch(
-      allMistakesProvider.select((a) => a.value?.length ?? 0),
+      (dueOnly ? dueMistakesProvider : allMistakesProvider).select(
+        (a) => a.value?.length ?? 0,
+      ),
     );
     final sprintsCount = ref.watch(
       sprintHistoryProvider.select((a) => a.value?.length ?? 0),
@@ -85,7 +88,10 @@ class _MistakesHistoryScreenState extends ConsumerState<MistakesHistoryScreen> {
     );
 
     final subtitle = switch (_tab) {
-      0 => '$unfilteredMistakesCount logged in ${windowDays}d',
+      0 =>
+        dueOnly
+            ? '$unfilteredMistakesCount due for re-attempt'
+            : '$unfilteredMistakesCount logged in ${windowDays}d',
       1 => '$sprintsCount completed sprints',
       _ => '$savedCount bookmarked or noted',
     };

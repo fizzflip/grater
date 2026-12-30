@@ -43,16 +43,26 @@ abstract interface class FeedbackService {
   Future<void> playSound(String name);
 }
 
-/// Platform-agnostic interface for lossless JSON backup export and import.
+/// Selected backup file path plus ownership flag so callers only delete
+/// temporary staged copies (e.g. Android SAF cache files), never user files.
+typedef PickedBackupFile = ({String path, bool isTemp});
+
+/// Platform-agnostic interface for streaming file-based JSON backup export and import.
 abstract interface class BackupStorage {
-  /// Writes `json` to a user-selected location; returns `null` if cancelled.
-  Future<String?> saveJsonBackup({
+  /// Allocates a writable temp file path for Rust to stream an export JSON into.
+  Future<String> createTempExportPath({required String fileName});
+
+  /// Copies backup file at `sourcePath` to a user-selected location; returns `null` if cancelled.
+  Future<String?> saveBackupFile({
     required String fileName,
-    required String json,
+    required String sourcePath,
   });
 
   /// Prompts the user to pick a JSON backup file; returns `null` if cancelled.
-  Future<String?> pickJsonBackup();
+  Future<PickedBackupFile?> pickBackupFile();
+
+  /// Best-effort deletion for temp files allocated by this service.
+  Future<void> deleteTempFile(String path);
 }
 
 /// Bundle of platform-specific services injected via Riverpod so all screens

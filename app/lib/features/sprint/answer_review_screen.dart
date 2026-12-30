@@ -22,6 +22,7 @@ class AnswerReviewScreen extends StatefulWidget {
   final int total;
   final String topicTitle;
   final String backTooltip;
+  final int originTab;
   final AstAssetLoader assetLoader;
   final AstAssetCache assetCache;
   final Future<void> Function(String) onTag;
@@ -29,7 +30,7 @@ class AnswerReviewScreen extends StatefulWidget {
   final VoidCallback? onNext;
   final Widget? annotationBar;
   final VoidCallback? onOpenTopicRevision;
-  final VoidCallback? onPracticeSimilar;
+  final Future<void> Function()? onPracticeSimilar;
 
   const AnswerReviewScreen({
     super.key,
@@ -43,6 +44,7 @@ class AnswerReviewScreen extends StatefulWidget {
     required this.total,
     required this.topicTitle,
     this.backTooltip = 'Back to question',
+    this.originTab = 0,
     required this.assetLoader,
     required this.assetCache,
     required this.onTag,
@@ -67,6 +69,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
   List<String>? _optionLabels;
   bool _solutionExpanded = true;
   bool _busySimilar = false;
+  int _tagSeq = 0;
 
   void _syncDecodedAst() {
     final decoded = decodeQuestionAst(
@@ -96,20 +99,24 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
       _showPrompt = false;
       _taggedError = widget.taggedError;
       _tagError = null;
+      _busySimilar = false;
+      _tagSeq++;
       _syncDecodedAst();
     }
   }
 
   Future<void> _selectTag(String code) async {
+    final targetId = widget.question.id;
+    final seq = ++_tagSeq;
     try {
       await widget.onTag(code);
-      if (!mounted) return;
+      if (!mounted || seq != _tagSeq || widget.question.id != targetId) return;
       setState(() {
         _taggedError = code;
         _tagError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _tagSeq || widget.question.id != targetId) return;
       setState(() => _tagError = 'Failed to tag error: $e');
     }
   }
@@ -354,7 +361,7 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                   repeatQuestionId: widget.question.repeatOf!,
                   topicId: widget.question.topicId,
                   topicTitle: widget.topicTitle,
-                  originTab: 3,
+                  originTab: widget.originTab,
                 ),
               ),
             ],
@@ -430,11 +437,11 @@ class _AnswerReviewScreenState extends State<AnswerReviewScreen> {
                 busySimilar: _busySimilar,
                 onPracticeSimilar: widget.onPracticeSimilar == null
                     ? null
-                    : () {
+                    : () async {
                         if (_busySimilar) return;
                         setState(() => _busySimilar = true);
                         try {
-                          widget.onPracticeSimilar!();
+                          await widget.onPracticeSimilar!();
                         } finally {
                           if (mounted) setState(() => _busySimilar = false);
                         }

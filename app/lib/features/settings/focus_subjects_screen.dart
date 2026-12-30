@@ -51,15 +51,16 @@ class _FocusSubjectsScreenState extends ConsumerState<FocusSubjectsScreen> {
   Future<void> _save() async {
     if (!_loaded || _saving) return;
     setState(() => _saving = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
-      await ref
+      await container
           .read(bridgeProvider)
           .setUserPref(
             key: 'focus_subjects',
             valJson: jsonEncode(_selected.toList()..sort()),
           );
-      ref.invalidate(userPrefsProvider);
-      ref.invalidate(dailyPlanProvider);
+      container.invalidate(userPrefsProvider);
+      container.invalidate(dailyPlanProvider);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;

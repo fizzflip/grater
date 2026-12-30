@@ -25,6 +25,15 @@ final class SprintLaunchError extends SprintLaunchResult {
   const SprintLaunchError(this.error);
 }
 
+/// Resets all in-memory sprint providers on a [ProviderContainer].
+void clearSprintStateForContainer(ProviderContainer container) {
+  container.read(sprintQueueProvider.notifier).set(const []);
+  container.read(sprintStartIndexProvider.notifier).set(0);
+  container.read(sprintOriginTabProvider.notifier).set(0);
+  container.read(sprintSessionModeProvider.notifier).set('DAILY_SPRINT');
+  container.read(activeSprintSessionProvider.notifier).set(null);
+}
+
 /// Resets all in-memory sprint providers back to their idle defaults.
 void clearSprintState(WidgetRef ref) {
   ref.read(sprintQueueProvider.notifier).set(const []);
@@ -43,28 +52,37 @@ void exitSprintToTab(WidgetRef ref, {int? targetTab}) {
   ref.read(tabIndexProvider.notifier).set(dest);
 }
 
+Future<void> _finishActiveForContainer(
+  ProviderContainer container, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final active = container.read(activeSprintSessionProvider);
+  if (active == null) return;
+  final bridge = container.read(bridgeProvider);
+  container.read(activeSprintSessionProvider.notifier).set(null);
+  try {
+    await bridge
+        .finishSprintSession(sessionId: active.sessionId)
+        .timeout(timeout);
+  } catch (e) {
+    if (kDebugMode) {
+      debugPrint('Failed to finish active sprint ${active.sessionId}: $e');
+    }
+    return;
+  }
+  markOrInvalidateTabsForContainer(container, history: true);
+}
+
 /// Finalizes the currently active sprint session in SQLite (if any) and clears
 /// [activeSprintSessionProvider] atomically so callers never double-finalize or
 /// leave stale session references across exit paths.
 Future<void> finishActiveSprintSession(
   WidgetRef ref, {
   Duration timeout = const Duration(seconds: 2),
-}) async {
-  final active = ref.read(activeSprintSessionProvider);
-  if (active == null) return;
-  ref.read(activeSprintSessionProvider.notifier).set(null);
-  try {
-    await ref
-        .read(bridgeProvider)
-        .finishSprintSession(sessionId: active.sessionId)
-        .timeout(timeout);
-    markOrInvalidateTabs(ref, history: true);
-  } catch (e) {
-    if (kDebugMode) {
-      debugPrint('Failed to finish active sprint ${active.sessionId}: $e');
-    }
-  }
-}
+}) => _finishActiveForContainer(
+  ProviderScope.containerOf(ref.context, listen: false),
+  timeout: timeout,
+);
 
 /// Launches or switches into a Sprint queue safely without UI dependencies.
 ///
@@ -81,29 +99,30 @@ Future<SprintLaunchResult> launchSprintQueue(
   Future<bool> Function(ActiveSprintSession active)? confirmReplace,
 }) async {
   if (questionIds.isEmpty) return const SprintLaunchEmpty();
-  final currentQueue = ref.read(sprintQueueProvider);
+  final container = ProviderScope.containerOf(ref.context, listen: false);
+  final currentQueue = container.read(sprintQueueProvider);
   if (listEquals(currentQueue, questionIds)) {
-    ref.read(sprintSessionModeProvider.notifier).set(mode);
-    ref.read(sprintOriginTabProvider.notifier).set(originTab);
-    ref.read(sprintStartIndexProvider.notifier).set(startIndex);
-    ref.read(tabIndexProvider.notifier).set(1);
+    container.read(sprintSessionModeProvider.notifier).set(mode);
+    container.read(sprintOriginTabProvider.notifier).set(originTab);
+    container.read(sprintStartIndexProvider.notifier).set(startIndex);
+    container.read(tabIndexProvider.notifier).set(1);
     return const SprintLaunched();
   }
 
-  final active = ref.read(activeSprintSessionProvider);
+  final active = container.read(activeSprintSessionProvider);
   if (active != null) {
     final replace = confirmReplace == null
         ? true
         : await confirmReplace(active);
     if (!replace) return const SprintLaunchCancelled();
-    await finishActiveSprintSession(ref);
+    await _finishActiveForContainer(container);
   }
 
-  ref.read(sprintSessionModeProvider.notifier).set(mode);
-  ref.read(sprintOriginTabProvider.notifier).set(originTab);
-  ref.read(sprintStartIndexProvider.notifier).set(startIndex);
-  ref.read(sprintQueueProvider.notifier).set(questionIds);
-  ref.read(tabIndexProvider.notifier).set(1);
+  container.read(sprintSessionModeProvider.notifier).set(mode);
+  container.read(sprintOriginTabProvider.notifier).set(originTab);
+  container.read(sprintStartIndexProvider.notifier).set(startIndex);
+  container.read(sprintQueueProvider.notifier).set(questionIds);
+  container.read(tabIndexProvider.notifier).set(1);
   return const SprintLaunched();
 }
 
@@ -119,8 +138,9 @@ Future<SprintLaunchResult> launchTopicDrill(
   int limit = 8,
   Future<bool> Function(ActiveSprintSession active)? confirmReplace,
 }) async {
+  final container = ProviderScope.containerOf(ref.context, listen: false);
   try {
-    final fetched = await ref
+    final fetched = await container
         .read(bridgeProvider)
         .getTopicQuestionIds(topicId: topicId, limit: limit);
     final seen = <String>{};
@@ -133,6 +153,7 @@ Future<SprintLaunchResult> launchTopicDrill(
       if (seen.add(id)) ordered.add(id);
     }
     if (ordered.isEmpty) return const SprintLaunchEmpty();
+    if (!ref.context.mounted) return const SprintLaunchCancelled();
     return await launchSprintQueue(
       ref,
       questionIds: ordered,

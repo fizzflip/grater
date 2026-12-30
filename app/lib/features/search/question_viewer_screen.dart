@@ -364,7 +364,7 @@ class _QuestionViewerScreenState extends ConsumerState<QuestionViewerScreen> {
                   onPressed: _launchingDrill ? null : _practiceTopic,
                   icon: PhosphorIcon(PhosphorIconsRegular.lightning, size: 18),
                   label: Text(
-                    'Practice ${widget.topicTitle} drill',
+                    'Practice $resolvedTopicTitle drill',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

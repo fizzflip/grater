@@ -69,6 +69,7 @@ class SprintSummarySheet extends StatelessWidget {
     final calibration = <String, int>{'SURE': 0, 'FIFTY': 0, 'GUESS': 0};
     final calibrationCorrect = <String, int>{'SURE': 0, 'FIFTY': 0, 'GUESS': 0};
     for (final r in reviews) {
+      if (r.verdict.isSkipped) continue;
       calibration[r.confidence] = (calibration[r.confidence] ?? 0) + 1;
       if (r.verdict.isCorrect) {
         calibrationCorrect[r.confidence] =
@@ -79,7 +80,7 @@ class SprintSummarySheet extends StatelessWidget {
     final calCorrect = calibrationCorrect.values.fold<int>(0, (a, b) => a + b);
     final alignedText = calTotal == 0
         ? 'No data'
-        : '${((calCorrect / calTotal) * 100).round()}% aligned';
+        : '${((calCorrect / calTotal) * 100).round()}% accuracy';
 
     return Column(
       mainAxisSize: MainAxisSize.min,

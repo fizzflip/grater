@@ -32,15 +32,16 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
   Future<void> _finish({bool savePrefs = true}) async {
     if (_saving) return;
     setState(() => _saving = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
-      final bridge = ref.read(bridgeProvider);
+      final bridge = container.read(bridgeProvider);
       // Keep choices already made before Skip; Skip omits focus subjects.
       if (_examDate != null) {
         await bridge.setExamDate(examDateIso: _examDate!);
       }
       await bridge.setUserPref(
         key: 'budget_mins',
-        valJson: '${ref.read(budgetMinsProvider)}',
+        valJson: '${container.read(budgetMinsProvider)}',
       );
       if (savePrefs) {
         await bridge.setUserPref(
@@ -49,11 +50,11 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
         );
       }
       await bridge.setUserPref(key: 'onboarding_done', valJson: 'true');
-      ref.invalidate(examDateProvider);
-      ref.invalidate(userPrefsProvider);
-      ref.invalidate(dailyPlanProvider);
+      container.invalidate(examDateProvider);
+      container.invalidate(userPrefsProvider);
+      container.invalidate(dailyPlanProvider);
       if (!mounted) return;
-      ref.read(tabIndexProvider.notifier).set(0);
+      container.read(tabIndexProvider.notifier).set(0);
       final done = widget.onFinished;
       if (done != null) {
         done();

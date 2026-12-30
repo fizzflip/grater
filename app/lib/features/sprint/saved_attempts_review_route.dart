@@ -6,6 +6,7 @@ import '../../state/providers.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
 import '../../widgets/question_bookmark_note_bar.dart';
+import '../../widgets/shared_components.dart';
 import '../../widgets/sprint_dialogs.dart';
 import '../../widgets/topic_quick_revision_sheet.dart';
 import 'answer_review_screen.dart';
@@ -38,7 +39,9 @@ class SavedAttemptsReviewRoute extends ConsumerStatefulWidget {
 
 class _SavedAttemptsReviewRouteState
     extends ConsumerState<SavedAttemptsReviewRoute> {
-  late int _pos = widget.initialIndex.clamp(0, widget.attempts.length - 1);
+  late int _pos = widget.attempts.isEmpty
+      ? 0
+      : widget.initialIndex.clamp(0, widget.attempts.length - 1);
   late final List<SavedAttempt> _attempts = List.of(widget.attempts);
   final Map<String, rust_api.QuestionDetailDto> _details = {};
   int _loadSeq = 0;
@@ -47,10 +50,13 @@ class _SavedAttemptsReviewRouteState
   @override
   void initState() {
     super.initState();
-    _loadCurrent();
+    if (_attempts.isNotEmpty) {
+      _loadCurrent();
+    }
   }
 
   Future<void> _loadCurrent() async {
+    if (_attempts.isEmpty) return;
     final attempt = _attempts[_pos];
     if (_details.containsKey(attempt.itemId)) return;
     final seq = ++_loadSeq;
@@ -74,6 +80,23 @@ class _SavedAttemptsReviewRouteState
 
   @override
   Widget build(BuildContext context) {
+    if (_attempts.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: widget.backTooltip,
+            icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: const Text('Answer Review'),
+        ),
+        body: const EmptyStateView(
+          icon: PhosphorIconsRegular.cards,
+          title: 'No attempts to review',
+          subtitle: 'Answer or skip a question in a sprint to review it here.',
+        ),
+      );
+    }
     final attempt = _attempts[_pos];
     final q = _details[attempt.itemId];
     final queueIdx = widget.questionIds.indexOf(attempt.itemId);
@@ -151,13 +174,21 @@ class _SavedAttemptsReviewRouteState
       total: total,
       topicTitle: attempt.topicTitle,
       backTooltip: widget.backTooltip,
+      originTab: widget.originTab,
       assetLoader: assetLoader,
       assetCache: assetCache,
       onTag: (tag) async {
-        await widget.onTag(attempt.itemId, attempt.verdict.attemptId, tag);
-        if (!mounted) return;
+        final idx = _pos;
+        final itemId = attempt.itemId;
+        final attemptId = attempt.verdict.attemptId;
+        await widget.onTag(itemId, attemptId, tag);
+        if (!mounted ||
+            idx >= _attempts.length ||
+            _attempts[idx].itemId != itemId) {
+          return;
+        }
         setState(() {
-          _attempts[_pos] = _attempts[_pos].copyWith(taggedError: tag);
+          _attempts[idx] = _attempts[idx].copyWith(taggedError: tag);
         });
       },
       onPrevious: onPrev,

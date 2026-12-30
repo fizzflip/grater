@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/bridge.dart' as rust_api;
@@ -1076,18 +1077,46 @@ class _OnboardingHostState extends State<_OnboardingHost> {
 class _FakeBackupStorage implements BackupStorage {
   final String? Function() _nextPicked;
   String? lastSavedJson;
+  final List<String> deletedTempPaths = [];
+  final Set<String> _ownedTempDirs = {};
 
   _FakeBackupStorage(this._nextPicked);
 
   @override
-  Future<String?> saveJsonBackup({
+  Future<String> createTempExportPath({required String fileName}) async {
+    final dir = Directory.systemTemp.createTempSync('grater-test-export-');
+    _ownedTempDirs.add(dir.path);
+    return '${dir.path}${Platform.pathSeparator}$fileName';
+  }
+
+  @override
+  Future<String?> saveBackupFile({
     required String fileName,
-    required String json,
+    required String sourcePath,
   }) async {
-    lastSavedJson = json;
+    lastSavedJson = File(sourcePath).readAsStringSync();
     return '/tmp/$fileName';
   }
 
   @override
-  Future<String?> pickJsonBackup() async => _nextPicked();
+  Future<PickedBackupFile?> pickBackupFile() async {
+    final raw = _nextPicked();
+    if (raw == null) return null;
+    final dir = Directory.systemTemp.createTempSync('grater-test-import-');
+    _ownedTempDirs.add(dir.path);
+    final file = File('${dir.path}${Platform.pathSeparator}picked.json')
+      ..writeAsStringSync(raw);
+    return (path: file.path, isTemp: true);
+  }
+
+  @override
+  Future<void> deleteTempFile(String path) async {
+    deletedTempPaths.add(path);
+    final file = File(path);
+    if (file.existsSync()) file.deleteSync();
+    final parent = file.parent;
+    if (_ownedTempDirs.remove(parent.path) && parent.existsSync()) {
+      parent.deleteSync(recursive: true);
+    }
+  }
 }

@@ -306,10 +306,12 @@ class SubjectOptionCard extends StatelessWidget {
 /// Supports tap-to-zoom fullscreen inspection via `InteractiveViewer`.
 class CropPaperFrame extends StatelessWidget {
   final Widget child;
+  final Widget? zoomChild;
   final bool enableZoom;
   const CropPaperFrame({
     super.key,
     required this.child,
+    this.zoomChild,
     this.enableZoom = true,
   });
 
@@ -330,7 +332,7 @@ class CropPaperFrame extends StatelessWidget {
                     margin: const EdgeInsets.all(GraterTokens.md),
                     padding: const EdgeInsets.all(GraterTokens.sm),
                     color: GraterTokens.cropPaper,
-                    child: child,
+                    child: zoomChild ?? child,
                   ),
                 ),
               ),
@@ -353,11 +355,12 @@ class CropPaperFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final br = BorderRadius.circular(GraterTokens.radius);
     final frame = Container(
       padding: const EdgeInsets.all(GraterTokens.sm),
       decoration: BoxDecoration(
-        color: GraterTokens.cropPaper,
-        borderRadius: BorderRadius.circular(GraterTokens.radius),
+        color: enableZoom ? null : GraterTokens.cropPaper,
+        borderRadius: br,
         border: Border.all(color: cs.outlineVariant),
       ),
       child: child,
@@ -368,7 +371,16 @@ class CropPaperFrame extends StatelessWidget {
       label: 'Tap to zoom diagram',
       child: Stack(
         children: [
-          GestureDetector(onTap: () => _openZoom(context), child: frame),
+          Material(
+            color: GraterTokens.cropPaper,
+            borderRadius: br,
+            child: InkWell(
+              onTap: () => _openZoom(context),
+              mouseCursor: SystemMouseCursors.zoomIn,
+              borderRadius: br,
+              child: frame,
+            ),
+          ),
           Positioned(
             right: GraterTokens.xs,
             bottom: GraterTokens.xs,

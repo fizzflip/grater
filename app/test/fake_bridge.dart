@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:grater/bridge/bridge.dart' as rust_api;
@@ -464,6 +465,12 @@ class FakeGraterBridge implements GraterBridge {
       jsonEncode({'version': 4, 'sync_events': <Object>[], 'prefs': userPrefs});
 
   @override
+  Future<void> exportUserDataToFile({required String destPath}) async {
+    final json = await exportUserData();
+    File(destPath).writeAsStringSync(json, flush: true);
+  }
+
+  @override
   Future<rust_api.ImportSummaryDto> importUserData({
     required String backupJson,
     required bool replaceExisting,
@@ -491,6 +498,15 @@ class FakeGraterBridge implements GraterBridge {
       totalEvents: events.length,
       replacedExisting: replaceExisting,
     );
+  }
+
+  @override
+  Future<rust_api.ImportSummaryDto> importUserDataFromFile({
+    required String sourcePath,
+    required bool replaceExisting,
+  }) async {
+    final raw = File(sourcePath).readAsStringSync();
+    return importUserData(backupJson: raw, replaceExisting: replaceExisting);
   }
 
   @override

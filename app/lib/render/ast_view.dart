@@ -404,7 +404,8 @@ class _CompressedAssetImageState extends State<_CompressedAssetImage> {
   void didUpdateWidget(covariant _CompressedAssetImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.assetId != widget.assetId ||
-        oldWidget.cache != widget.cache) {
+        oldWidget.cache != widget.cache ||
+        oldWidget.loader != widget.loader) {
       _resolve();
     }
   }
@@ -449,6 +450,22 @@ class _CompressedAssetImageState extends State<_CompressedAssetImage> {
                 : GraterTokens.readingMaxWidth;
             final cacheWidth = (maxLogical * dpr).round().clamp(1, 2048);
             return CropPaperFrame(
+              zoomChild: Image.memory(
+                bytes,
+                semanticLabel: widget.alt,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                errorBuilder: (errCtx, _, _) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    '[image unavailable: ${widget.alt}]',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(errCtx).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
               child: Image.memory(
                 bytes,
                 semanticLabel: widget.alt,

@@ -24,17 +24,25 @@ class _StubBackupStorage implements BackupStorage {
   const _StubBackupStorage();
 
   @override
-  Future<String?> saveJsonBackup({
+  Future<String> createTempExportPath({required String fileName}) async {
+    throw UnsupportedError('Local file backup requires a dart:io platform.');
+  }
+
+  @override
+  Future<String?> saveBackupFile({
     required String fileName,
-    required String json,
+    required String sourcePath,
   }) async {
     throw UnsupportedError('Local file backup requires a dart:io platform.');
   }
 
   @override
-  Future<String?> pickJsonBackup() async {
+  Future<PickedBackupFile?> pickBackupFile() async {
     throw UnsupportedError('Local file import requires a dart:io platform.');
   }
+
+  @override
+  Future<void> deleteTempFile(String path) async {}
 }
 
 PlatformServices createDefaultPlatformServices() => PlatformServices(

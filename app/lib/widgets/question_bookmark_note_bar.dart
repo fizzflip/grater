@@ -45,6 +45,7 @@ class _QuestionBookmarkNoteBarState
     extends ConsumerState<QuestionBookmarkNoteBar> {
   final TextEditingController _noteCtrl = TextEditingController();
   int _loadSeq = 0;
+  int _writeSeq = 0;
   bool _loading = true;
   bool _saving = false;
   bool _bookmarked = false;
@@ -63,6 +64,8 @@ class _QuestionBookmarkNoteBarState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.itemId != widget.itemId) {
       _editingNote = false;
+      _saving = false;
+      _writeSeq++;
       _error = null;
       _load();
     }
@@ -103,6 +106,9 @@ class _QuestionBookmarkNoteBarState
 
   Future<void> _toggleBookmark() async {
     if (_saving || _loading) return;
+    final targetId = widget.itemId;
+    final loadSeq = _loadSeq;
+    final writeSeq = ++_writeSeq;
     final next = !_bookmarked;
     setState(() {
       _saving = true;
@@ -111,15 +117,25 @@ class _QuestionBookmarkNoteBarState
     try {
       await ref
           .read(bridgeProvider)
-          .setQuestionBookmark(itemId: widget.itemId, bookmarked: next);
-      if (!mounted) return;
+          .setQuestionBookmark(itemId: targetId, bookmarked: next);
+      if (!mounted ||
+          loadSeq != _loadSeq ||
+          writeSeq != _writeSeq ||
+          widget.itemId != targetId) {
+        return;
+      }
       setState(() {
         _bookmarked = next;
         _saving = false;
       });
       ref.invalidate(savedQuestionsProvider);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          loadSeq != _loadSeq ||
+          writeSeq != _writeSeq ||
+          widget.itemId != targetId) {
+        return;
+      }
       setState(() {
         _error = 'Could not update bookmark: $e';
         _saving = false;
@@ -129,6 +145,9 @@ class _QuestionBookmarkNoteBarState
 
   Future<void> _saveNote() async {
     if (_saving || _loading) return;
+    final targetId = widget.itemId;
+    final loadSeq = _loadSeq;
+    final writeSeq = ++_writeSeq;
     final text = _noteCtrl.text.trim();
     if (text.runes.length > 500) {
       setState(() => _error = 'Note must be 500 characters or fewer.');
@@ -141,8 +160,13 @@ class _QuestionBookmarkNoteBarState
     try {
       await ref
           .read(bridgeProvider)
-          .setQuestionNote(itemId: widget.itemId, noteText: text);
-      if (!mounted) return;
+          .setQuestionNote(itemId: targetId, noteText: text);
+      if (!mounted ||
+          loadSeq != _loadSeq ||
+          writeSeq != _writeSeq ||
+          widget.itemId != targetId) {
+        return;
+      }
       setState(() {
         _savedNote = text;
         _editingNote = false;
@@ -150,7 +174,12 @@ class _QuestionBookmarkNoteBarState
       });
       ref.invalidate(savedQuestionsProvider);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          loadSeq != _loadSeq ||
+          writeSeq != _writeSeq ||
+          widget.itemId != targetId) {
+        return;
+      }
       setState(() {
         _error = 'Could not save note: $e';
         _saving = false;

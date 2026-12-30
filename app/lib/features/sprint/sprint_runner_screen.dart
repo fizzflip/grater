@@ -39,11 +39,16 @@ class SprintRunnerScreen extends ConsumerStatefulWidget {
   ConsumerState<SprintRunnerScreen> createState() => _SprintRunnerScreenState();
 }
 
+class _StaleSessionException implements Exception {
+  const _StaleSessionException();
+}
+
 class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     with WidgetsBindingObserver {
   final SprintSessionController _ctrl = SprintSessionController();
   final TextEditingController _natCtrl = TextEditingController();
   int _index = 0;
+  int _tagSeq = 0;
   rust_api.QuestionDetailDto? _q;
   List<Map<String, dynamic>>? _promptImages;
   List<Map<String, dynamic>>? _promptText;
@@ -213,11 +218,21 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     sound: ref.read(soundEnabledProvider),
   );
 
-  Future<String> _ensureSessionId() async {
+  Future<String> _ensureSessionId(int seq) async {
     final existing = _ctrl.activeSessionId;
     if (existing != null && !_ctrl.sessionFinished) return existing;
+    final bridge = ref.read(bridgeProvider);
     final mode = ref.read(sprintSessionModeProvider) ?? 'DAILY_SPRINT';
-    final sid = await ref.read(bridgeProvider).startSprintSession(mode: mode);
+    final sid = await bridge.startSprintSession(mode: mode);
+    if (!mounted || !_ctrl.isCurrentSeq(seq)) {
+      // Finalize orphaned empty session created for a superseded queue load.
+      bridge.finishSprintSession(sessionId: sid).catchError((Object e) {
+        if (kDebugMode) {
+          debugPrint('Failed to close stale sprint session $sid: $e');
+        }
+      });
+      throw const _StaleSessionException();
+    }
     _ctrl.activeSessionId = sid;
     _ctrl.sessionFinished = false;
     return sid;
@@ -270,7 +285,8 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     });
     final seq = _ctrl.currentLoadSeq;
     try {
-      final sessionId = await _ensureSessionId();
+      final sessionId = await _ensureSessionId(seq);
+      if (!mounted || !_ctrl.isCurrentSeq(seq)) return;
       final verdict = await ref
           .read(bridgeProvider)
           .submitAttempt(
@@ -314,6 +330,8 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
       });
       _cueSuccess();
       markOrInvalidateTabs(ref, today: true, analytics: true);
+    } on _StaleSessionException {
+      return;
     } catch (e) {
       if (!mounted || !_ctrl.isCurrentSeq(seq)) return;
       setState(() {
@@ -332,17 +350,20 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     String attemptId,
     String tag,
   ) async {
+    final seq = ++_tagSeq;
     await ref
         .read(bridgeProvider)
         .tagAttemptError(attemptId: attemptId, errorTag: tag);
     _ctrl.updateTaggedError(itemId, tag);
-    if (mounted && _q?.id == itemId) {
+    if (mounted && seq == _tagSeq && _q?.id == itemId) {
       setState(() {
         _taggedError = tag;
         _error = null;
       });
     }
-    markOrInvalidateTabs(ref, analytics: true);
+    if (mounted) {
+      markOrInvalidateTabs(ref, analytics: true);
+    }
   }
 
   Future<void> _tagError(String tag) async {
@@ -558,11 +579,12 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
           ),
           Expanded(
             child: q == null
-                ? Center(
-                    child: _error == null
-                        ? const CircularProgressIndicator()
-                        : Text('Error: $_error'),
-                  )
+                ? _error == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : AsyncErrorRetryView(
+                          message: 'Failed to load question: $_error',
+                          onRetry: _loadCurrent,
+                        )
                 : ListView(
                     padding: const EdgeInsets.all(GraterTokens.pageMargin),
                     children: [

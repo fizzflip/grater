@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/platform/platform_services_io.dart';
+import 'package:grater/platform/sha256.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAssetBundle extends CachingAssetBundle {
@@ -31,9 +32,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const channel = MethodChannel('com.grater.grater/content_asset_test');
-  const expectedSha =
-      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   final payload = Uint8List.fromList(utf8.encode('sqlite-db-bytes-1234'));
+  final expectedSha = sha256Hex(payload);
   final manifestJson = jsonEncode({
     'db_sha256': expectedSha,
     'db_bytes': payload.length,
@@ -266,6 +266,55 @@ void main() {
       expect(contentDb.readAsBytesSync(), payload);
       expect(prefs.getString('content_db_sha256'), expectedSha);
       expect(prefs.getInt('content_db_bytes'), payload.length);
+    },
+  );
+
+  test('Sha256Sink matches FIPS 180-4 test vectors', () {
+    expect(
+      sha256Hex(const []),
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    );
+    expect(
+      sha256Hex(utf8.encode('abc')),
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+    expect(
+      sha256Hex(
+        utf8.encode(
+          'abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno'
+          'ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu',
+        ),
+      ),
+      'cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1',
+    );
+  });
+
+  test(
+    'desktop bundledAssetFile rejects SHA-256 mismatch and deletes tmp file',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final corrupt = Uint8List.fromList(utf8.encode('corrupt-db-bytes-999'));
+      final src = File('${tmpDir.path}/corrupt_content.db')
+        ..writeAsBytesSync(corrupt);
+      final contentDb = File('${tmpDir.path}/content.db');
+      final bundle = _FakeAssetBundle(
+        manifestJson: manifestJson,
+        contentBytes: payload,
+      );
+
+      await expectLater(
+        ensureContentDbExtracted(
+          contentDb,
+          prefs,
+          bundle: bundle,
+          channel: channel,
+          useAndroidChannel: false,
+          bundledAssetFile: src,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(File('${contentDb.path}.tmp').existsSync(), isFalse);
+      expect(contentDb.existsSync(), isFalse);
     },
   );
 }

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_constants.dart';
 import '../../core/formatters.dart';
+import '../../platform/platform_services.dart';
 import '../../state/providers.dart';
 import '../../state/sprint_launcher.dart';
 import '../../theme/app_icons.dart';
@@ -21,25 +22,31 @@ Future<void> showSettingsSheet(BuildContext context) {
 
 /// Full Settings screen matching the Stitch HTML spec while preserving real
 /// corpus stats (61.3 MB / 58.5 MiB split pack) and enabled Dark theme mode.
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  bool _busyExport = false;
+  bool _busyImport = false;
+  bool _busyReset = false;
+
   Future<void> _savePref(
-    BuildContext context,
-    WidgetRef ref,
     String key,
     Object value, {
     required VoidCallback rollback,
   }) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final bridge = container.read(bridgeProvider);
     try {
-      await ref
-          .read(bridgeProvider)
-          .setUserPref(key: key, valJson: jsonEncode(value));
-      if (!context.mounted) return;
-      ref.invalidate(userPrefsProvider);
+      await bridge.setUserPref(key: key, valJson: jsonEncode(value));
+      container.invalidate(userPrefsProvider);
     } catch (e) {
-      if (!context.mounted) return;
       rollback();
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Failed to save setting: $e')));
@@ -47,61 +54,79 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   void _syncPrefsAndInvalidateAfterChange(
-    WidgetRef ref,
+    ProviderContainer container,
     Map<String, String> prefs,
   ) {
     final budget = int.tryParse(prefs['budget_mins'] ?? '') ?? 60;
-    ref.read(budgetMinsProvider.notifier).set(budget);
-    ref
+    container.read(budgetMinsProvider.notifier).set(budget);
+    container
         .read(themeModeProvider.notifier)
         .set(parseThemeModePref(prefs['theme_mode']));
-    ref
+    container
         .read(showStopwatchProvider.notifier)
         .set(prefs['show_stopwatch'] != 'false');
-    ref
+    container
         .read(hapticsEnabledProvider.notifier)
         .set(prefs['haptics_enabled'] != 'false');
-    ref
+    container
         .read(soundEnabledProvider.notifier)
         .set(prefs['sound_enabled'] == 'true');
-    ref.read(mistakeTagFilterProvider.notifier).set(null);
-    ref.read(mistakeDueOnlyProvider.notifier).set(false);
-    ref.read(dirtyTabsProvider.notifier).clear();
-    clearSprintState(ref);
-    ref.invalidate(allMistakesProvider);
-    ref.invalidate(dueMistakesProvider);
-    ref.invalidate(sprintHistoryProvider);
-    ref.invalidate(diagnosticsProvider);
-    ref.invalidate(syllabusProgressProvider);
-    ref.invalidate(checkpointsProvider);
-    ref.invalidate(savedQuestionsProvider);
-    ref.invalidate(dailyPlanProvider);
-    ref.invalidate(examDateProvider);
-    ref.invalidate(userPrefsProvider);
+    container.read(mistakeTagFilterProvider.notifier).set(null);
+    container.read(mistakeDueOnlyProvider.notifier).set(false);
+    container.read(dirtyTabsProvider.notifier).clear();
+    clearSprintStateForContainer(container);
+    container.invalidate(allMistakesProvider);
+    container.invalidate(dueMistakesProvider);
+    container.invalidate(sprintHistoryProvider);
+    container.invalidate(diagnosticsProvider);
+    container.invalidate(syllabusProgressProvider);
+    container.invalidate(checkpointsProvider);
+    container.invalidate(savedQuestionsProvider);
+    container.invalidate(dailyPlanProvider);
+    container.invalidate(examDateProvider);
+    container.invalidate(userPrefsProvider);
   }
 
-  Future<void> _export(BuildContext context, WidgetRef ref) async {
+  Future<void> _export() async {
+    if (_busyExport || _busyImport || _busyReset) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final bridge = container.read(bridgeProvider);
+    final storage = container.read(platformServicesProvider).backupStorage;
+    setState(() => _busyExport = true);
+    String? tempPath;
     try {
-      final json = await ref.read(bridgeProvider).exportUserData();
       final ts = DateTime.now().toIso8601String().replaceAll(':', '-');
-      final savedPath = await ref
-          .read(platformServicesProvider)
-          .backupStorage
-          .saveJsonBackup(fileName: 'grater-backup-$ts.json', json: json);
-      if (savedPath == null || !context.mounted) return;
+      final fileName = 'grater-backup-$ts.json';
+      tempPath = await storage.createTempExportPath(fileName: fileName);
+      await bridge.exportUserDataToFile(destPath: tempPath);
+      if (!mounted) return;
+      final savedPath = await storage.saveBackupFile(
+        fileName: fileName,
+        sourcePath: tempPath,
+      );
+      if (savedPath == null || !mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Saved backup to $savedPath')));
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
       }
+    } finally {
+      if (tempPath != null) {
+        await storage.deleteTempFile(tempPath);
+      }
+      if (mounted) setState(() => _busyExport = false);
     }
   }
 
-  Future<void> _import(BuildContext context, WidgetRef ref) async {
+  Future<void> _import() async {
+    if (_busyExport || _busyImport || _busyReset) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final bridge = container.read(bridgeProvider);
+    final storage = container.read(platformServicesProvider).backupStorage;
     final replaceExisting = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -127,36 +152,57 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (replaceExisting == null || !context.mounted) return;
+    if (replaceExisting == null || !mounted) return;
+    setState(() => _busyImport = true);
+    PickedBackupFile? picked;
     try {
-      final rawJson = await ref
-          .read(platformServicesProvider)
-          .backupStorage
-          .pickJsonBackup();
-      if (rawJson == null || !context.mounted) return;
-      final bridge = ref.read(bridgeProvider);
-      final summary = await bridge.importUserData(
-        backupJson: rawJson,
+      picked = await storage.pickBackupFile();
+      if (picked == null) return;
+      final summary = await bridge.importUserDataFromFile(
+        sourcePath: picked.path,
         replaceExisting: replaceExisting,
       );
-      final rows = await bridge.getUserPrefs();
-      final prefMap = {for (final row in rows) row.key: row.valJson};
-      if (!context.mounted) return;
-      _syncPrefsAndInvalidateAfterChange(ref, prefMap);
+      Map<String, String> prefMap;
+      try {
+        final rows = await bridge.getUserPrefs();
+        prefMap = {for (final row in rows) row.key: row.valJson};
+      } catch (e) {
+        container.invalidate(userPrefsProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Backup imported, but failed to reload preferences: $e',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      _syncPrefsAndInvalidateAfterChange(container, prefMap);
+      if (!mounted) return;
       final msg = summary.replacedExisting
           ? 'Restored ${summary.importedEvents} events'
           : 'Merged ${summary.importedEvents} events (${summary.skippedDuplicates} duplicates skipped)';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
+    } finally {
+      if (picked != null && picked.isTemp) {
+        await storage.deleteTempFile(picked.path);
+      }
+      if (mounted) setState(() => _busyImport = false);
     }
   }
 
-  Future<void> _confirmReset(BuildContext context, WidgetRef ref) async {
+  Future<void> _confirmReset() async {
+    if (_busyExport || _busyImport || _busyReset) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final bridge = container.read(bridgeProvider);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -177,26 +223,29 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true || !context.mounted) return;
+    if (confirmed != true || !mounted) return;
+    setState(() => _busyReset = true);
     try {
-      await ref.read(bridgeProvider).resetProgress();
-      if (!context.mounted) return;
-      // Keep in-memory settings in sync with wiped user_prefs.
-      _syncPrefsAndInvalidateAfterChange(ref, const {});
+      await bridge.resetProgress();
+      // Keep in-memory settings in sync with wiped user_prefs even if popped mid-reset.
+      _syncPrefsAndInvalidateAfterChange(container, const {});
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Progress cleared')));
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Reset failed: $e')));
       }
+    } finally {
+      if (mounted) setState(() => _busyReset = false);
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -210,6 +259,7 @@ class SettingsScreen extends ConsumerWidget {
     final haptics = ref.watch(hapticsEnabledProvider);
     final sound = ref.watch(soundEnabledProvider);
     final focusSubjects = ref.watch(focusSubjectsProvider);
+    final dataBusy = _busyExport || _busyImport || _busyReset;
 
     return Scaffold(
       appBar: AppBar(
@@ -291,8 +341,6 @@ class SettingsScreen extends ConsumerWidget {
                       final prev = ref.read(budgetMinsProvider);
                       ref.read(budgetMinsProvider.notifier).set(m);
                       _savePref(
-                        context,
-                        ref,
                         'budget_mins',
                         m,
                         rollback: () =>
@@ -346,8 +394,6 @@ class SettingsScreen extends ConsumerWidget {
                         final prev = ref.read(showStopwatchProvider);
                         ref.read(showStopwatchProvider.notifier).set(v);
                         _savePref(
-                          context,
-                          ref,
                           'show_stopwatch',
                           v,
                           rollback: () => ref
@@ -371,8 +417,6 @@ class SettingsScreen extends ConsumerWidget {
                         final prev = ref.read(hapticsEnabledProvider);
                         ref.read(hapticsEnabledProvider.notifier).set(v);
                         _savePref(
-                          context,
-                          ref,
                           'haptics_enabled',
                           v,
                           rollback: () => ref
@@ -394,8 +438,6 @@ class SettingsScreen extends ConsumerWidget {
                         final prev = ref.read(soundEnabledProvider);
                         ref.read(soundEnabledProvider.notifier).set(v);
                         _savePref(
-                          context,
-                          ref,
                           'sound_enabled',
                           v,
                           rollback: () =>
@@ -428,8 +470,6 @@ class SettingsScreen extends ConsumerWidget {
                       final prev = ref.read(themeModeProvider);
                       ref.read(themeModeProvider.notifier).set(mode);
                       _savePref(
-                        context,
-                        ref,
                         'theme_mode',
                         mode.name,
                         rollback: () =>
@@ -485,20 +525,24 @@ class SettingsScreen extends ConsumerWidget {
                         runSpacing: GraterTokens.sm,
                         children: [
                           OutlinedButton.icon(
-                            onPressed: () => _export(context, ref),
+                            onPressed: dataBusy ? null : _export,
                             icon: PhosphorIcon(
                               PhosphorIconsRegular.downloadSimple,
                               size: 18,
                             ),
-                            label: const Text('Export JSON'),
+                            label: Text(
+                              _busyExport ? 'Exporting…' : 'Export JSON',
+                            ),
                           ),
                           OutlinedButton.icon(
-                            onPressed: () => _import(context, ref),
+                            onPressed: dataBusy ? null : _import,
                             icon: PhosphorIcon(
                               PhosphorIconsRegular.arrowsClockwise,
                               size: 18,
                             ),
-                            label: const Text('Import JSON'),
+                            label: Text(
+                              _busyImport ? 'Importing…' : 'Import JSON',
+                            ),
                           ),
                         ],
                       ),
@@ -532,13 +576,13 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   const SizedBox(width: GraterTokens.md),
                   FilledButton.icon(
-                    onPressed: () => _confirmReset(context, ref),
+                    onPressed: dataBusy ? null : _confirmReset,
                     style: FilledButton.styleFrom(
                       backgroundColor: cs.errorContainer,
                       foregroundColor: cs.onErrorContainer,
                     ),
                     icon: PhosphorIcon(PhosphorIconsRegular.trash, size: 16),
-                    label: const Text('Reset'),
+                    label: Text(_busyReset ? 'Resetting…' : 'Reset'),
                   ),
                 ],
               ),

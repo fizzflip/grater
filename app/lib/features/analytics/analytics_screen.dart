@@ -88,14 +88,15 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     if (_savingCheckpoint) return;
     final label = await _promptCheckpointLabel(context);
     if (label == null || !context.mounted) return;
+    final container = ProviderScope.containerOf(context, listen: false);
     setState(() => _savingCheckpoint = true);
     try {
-      await ref
+      await container
           .read(bridgeProvider)
           .saveCheckpoint(
             label: label.trim().isEmpty ? 'Checkpoint' : label.trim(),
           );
-      ref.invalidate(checkpointsProvider);
+      container.invalidate(checkpointsProvider);
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
@@ -221,7 +222,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                         ? 'Tap to retry loading'
                         : activeTopics.isNotEmpty
                         ? '$masteredTopics/${activeTopics.length} mastered · $seenTopics seen'
-                        : '54 active topics · PYQ sheets',
+                        : 'Active syllabus topics · PYQ sheets',
                     onTap: () => Navigator.of(context).push<void>(
                       MaterialPageRoute<void>(
                         builder: (_) => const SyllabusScreen(),
@@ -250,6 +251,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               CheckpointComparisonCard(
                 checkpoints: checkpoints,
                 saving: _savingCheckpoint,
+                startingDrill: _startingDrill,
                 error: checkpointsAsync.hasError
                     ? '${checkpointsAsync.error}'
                     : null,

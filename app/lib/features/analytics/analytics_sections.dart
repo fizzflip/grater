@@ -167,7 +167,7 @@ class QuadrantsSection extends StatelessWidget {
         Text('Speed × Accuracy Quadrants', style: tt.titleMedium),
         const SizedBox(height: GraterTokens.xs),
         Text(
-          'X: actual / expected time (0–2.2×) · Y: topic accuracy (0–100%)',
+          'X: actual / expected time (0–${_quadrantsMaxX(quadrants).toStringAsFixed(1)}×) · Y: topic accuracy (0–100%)',
           style: tt.bodySmall,
         ),
         const SizedBox(height: GraterTokens.md),
@@ -226,6 +226,13 @@ class QuadrantsSection extends StatelessWidget {
   }
 }
 
+double _quadrantsMaxX(List<rust_api.QuadrantRowDto> quadrants) {
+  final maxObserved = quadrants
+      .map((q) => q.speedRatio)
+      .fold<double>(0.0, math.max);
+  return math.max(2.2, (maxObserved * 1.1 * 2).ceilToDouble() / 2);
+}
+
 class _QuadrantsChart extends StatelessWidget {
   final List<rust_api.QuadrantRowDto> quadrants;
   final Map<String, String> titles;
@@ -236,10 +243,7 @@ class _QuadrantsChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final maxObserved = quadrants
-        .map((q) => q.speedRatio)
-        .fold<double>(0.0, math.max);
-    final maxX = math.max(2.2, (maxObserved * 1.1 * 2).ceilToDouble() / 2);
+    final maxX = _quadrantsMaxX(quadrants);
     final thresholdLine = FlLine(
       color: cs.primary.withValues(alpha: 0.7),
       strokeWidth: 1.4,
@@ -565,6 +569,7 @@ class TopRoiSection extends StatelessWidget {
 class CheckpointComparisonCard extends StatelessWidget {
   final List<rust_api.DiagnosticCheckpointDto> checkpoints;
   final bool saving;
+  final bool startingDrill;
   final String? error;
   final VoidCallback? onRetry;
   final VoidCallback onSaveCheckpoint;
@@ -574,6 +579,7 @@ class CheckpointComparisonCard extends StatelessWidget {
     super.key,
     required this.checkpoints,
     required this.saving,
+    this.startingDrill = false,
     this.error,
     this.onRetry,
     required this.onSaveCheckpoint,
@@ -770,9 +776,11 @@ class CheckpointComparisonCard extends StatelessWidget {
                 child: Text(saving ? 'Saving…' : 'Save checkpoint'),
               ),
               FilledButton.tonalIcon(
-                onPressed: onStartWeeklyDrill,
+                onPressed: startingDrill ? null : onStartWeeklyDrill,
                 icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
-                label: const Text('Weekly checkpoint drill'),
+                label: Text(
+                  startingDrill ? 'Loading…' : 'Weekly checkpoint drill',
+                ),
               ),
             ],
           ),
