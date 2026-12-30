@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=grater
+Comment=Offline GATE 2027 CS revision app
+Exec=grater
+Icon=grater
+Terminal=false
+Categories=Education;
+StartupWMClass=com.grater.grater

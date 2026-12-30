@@ -19,7 +19,7 @@ ruff check tools
 ruff format --check tools
 
 echo "== yamllint (YAML) =="
-yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml AppImageBuilder.yml app/*.yaml
+yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml app/*.yaml
 
 echo "== markdownlint (Markdown) =="
 markdownlint-cli2

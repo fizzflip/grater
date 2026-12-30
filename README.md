@@ -59,4 +59,4 @@ To rebuild the content pack, clone `SathiyarajS/gate-pyq` into `gate-pyq/` and r
 
 ## Attribution
 
-For personal, non-commercial use. Adapted question data, solutions, and explanations come from [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0; the compiled pack changes their format for offline use. Cropped GATE question images come from the original papers of the IITs and IISc, reproduced with source and year cited for study. `grater` claims no rights in them. Details in [ATTRIBUTION.md](ATTRIBUTION.md).
+For personal, non-commercial use. `grater` source code is MIT-licensed ([LICENSE](LICENSE)), and bundled fonts carry their own licenses under `app/assets/fonts/`. Adapted question data, solutions, and explanations come from [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0; the compiled pack changes their format for offline use. Cropped GATE question images come from the original papers of the IITs and IISc, reproduced with source and year cited for study. `grater` claims no rights in them. Details in [ATTRIBUTION.md](ATTRIBUTION.md).
