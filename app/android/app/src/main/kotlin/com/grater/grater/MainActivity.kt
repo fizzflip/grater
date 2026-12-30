@@ -5,32 +5,37 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var contentAssetChannel: ContentAssetChannel? = null
+    private var audioChannel: AudioChannel? = null
+    private var backupChannel: BackupChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        ContentAssetChannel.register(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
-        AudioChannel.register(
-            applicationContext,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
-        BackupChannel.register(
-            this,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
+        releaseChannels()
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        contentAssetChannel = ContentAssetChannel(applicationContext, messenger)
+        audioChannel = AudioChannel(applicationContext, messenger)
+        backupChannel = BackupChannel(this, messenger)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (BackupChannel.onActivityResult(requestCode, resultCode, data)) return
+        if (backupChannel?.onActivityResult(requestCode, resultCode, data) == true) return
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onDestroy() {
-        BackupChannel.release()
-        AudioChannel.release()
+        releaseChannels()
         super.onDestroy()
+    }
+
+    private fun releaseChannels() {
+        backupChannel?.release()
+        backupChannel = null
+        audioChannel?.release()
+        audioChannel = null
+        contentAssetChannel?.release()
+        contentAssetChannel = null
     }
 }

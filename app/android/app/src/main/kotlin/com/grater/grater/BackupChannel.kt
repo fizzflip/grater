@@ -1,48 +1,67 @@
 package com.grater.grater
 
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.lang.ref.WeakReference
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Zero-dependency Android Storage Access Framework (SAF) channel for lossless
- * JSON backup export/import. Backups live wherever the user chooses (Downloads,
- * Drive, local folder) and survive app uninstalls with zero storage permissions.
+ * Instance-scoped Android Storage Access Framework (SAF) channel for lossless
+ * file-based JSON backup export/import. Streams through bounded 64 KiB buffers
+ * so large backups never inflate JVM or Dart heaps and never cross MethodChannel.
  */
-object BackupChannel {
-    private const val CHANNEL = "com.grater.grater/backup"
-    private const val REQ_SAVE_JSON = 0x4752
-    private const val REQ_OPEN_JSON = 0x4753
-    private const val MAX_IMPORT_BYTES = 64 * 1024 * 1024
+class BackupChannel(activity: FlutterActivity, messenger: BinaryMessenger) {
+    companion object {
+        private const val CHANNEL = "com.grater.grater/backup"
+        private const val REQ_SAVE_FILE = 0x4752
+        private const val REQ_OPEN_FILE = 0x4753
+        private const val BUFFER_BYTES = 64 * 1024
+        private const val MAX_IMPORT_BYTES = 64L * 1024L * 1024L
+    }
 
+    private val activityRef = WeakReference(activity)
+    private val appContext = activity.applicationContext
+    private val channel = MethodChannel(messenger, CHANNEL)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val released = AtomicBoolean(false)
 
-    private var activityRef: FlutterActivity? = null
     private var pendingResult: MethodChannel.Result? = null
-    private var pendingSaveContent: String? = null
+    private var pendingSourcePath: String? = null
     private var pendingRequestCode: Int = 0
 
-    fun register(activity: FlutterActivity, messenger: BinaryMessenger) {
-        activityRef = activity
-        MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
+    init {
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "saveJson" -> {
+                "saveFile" -> {
                     val fileName = call.argument<String>("fileName")
-                    val content = call.argument<String>("content")
-                    if (fileName.isNullOrBlank() || content == null) {
-                        result.error("BAD_ARGS", "fileName and content are required", null)
+                    val sourcePath = call.argument<String>("sourcePath")
+                    if (fileName.isNullOrBlank() || sourcePath.isNullOrBlank()) {
+                        result.error("BAD_ARGS", "fileName and sourcePath are required", null)
                         return@setMethodCallHandler
                     }
-                    launchSavePicker(activity, fileName, content, result)
+                    val src = File(sourcePath)
+                    if (!src.isFile) {
+                        result.error("SOURCE_MISSING", "Export temp file not found", null)
+                        return@setMethodCallHandler
+                    }
+                    launchSavePicker(fileName, sourcePath, result)
                 }
 
-                "openJson" -> launchOpenPicker(activity, result)
+                "openFile" -> launchOpenPicker(result)
 
                 else -> result.notImplemented()
             }
@@ -50,6 +69,10 @@ object BackupChannel {
     }
 
     private fun ensureIdle(result: MethodChannel.Result): Boolean {
+        if (released.get()) {
+            result.error("DETACHED", "Activity is no longer active", null)
+            return false
+        }
         if (pendingResult != null) {
             result.error("BUSY", "Another file picker is already active", null)
             return false
@@ -57,35 +80,42 @@ object BackupChannel {
         return true
     }
 
+    private fun activeActivityOrError(result: MethodChannel.Result): FlutterActivity? {
+        val act = activityRef.get()
+        if (released.get() || act == null || act.isDestroyed || act.isFinishing) {
+            result.error("DETACHED", "Activity is no longer active", null)
+            return null
+        }
+        return act
+    }
+
     private fun launchSavePicker(
-        activity: FlutterActivity,
         fileName: String,
-        content: String,
+        sourcePath: String,
         result: MethodChannel.Result,
     ) {
         if (!ensureIdle(result)) return
+        val act = activeActivityOrError(result) ?: return
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
             putExtra(Intent.EXTRA_TITLE, fileName)
         }
         pendingResult = result
-        pendingSaveContent = content
-        pendingRequestCode = REQ_SAVE_JSON
+        pendingSourcePath = sourcePath
+        pendingRequestCode = REQ_SAVE_FILE
         try {
             @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, REQ_SAVE_JSON)
-        } catch (t: Throwable) {
+            act.startActivityForResult(intent, REQ_SAVE_FILE)
+        } catch (e: Exception) {
             clearPending()
-            result.error("PICKER_FAILED", t.message ?: "Failed to open save dialog", null)
+            result.error("PICKER_FAILED", e.message ?: "Failed to open save dialog", null)
         }
     }
 
-    private fun launchOpenPicker(
-        activity: FlutterActivity,
-        result: MethodChannel.Result,
-    ) {
+    private fun launchOpenPicker(result: MethodChannel.Result) {
         if (!ensureIdle(result)) return
+        val act = activeActivityOrError(result) ?: return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             // Some file managers tag .json exports as text/plain or octet-stream.
@@ -96,23 +126,27 @@ object BackupChannel {
             )
         }
         pendingResult = result
-        pendingSaveContent = null
-        pendingRequestCode = REQ_OPEN_JSON
+        pendingSourcePath = null
+        pendingRequestCode = REQ_OPEN_FILE
         try {
             @Suppress("DEPRECATION")
-            activity.startActivityForResult(intent, REQ_OPEN_JSON)
-        } catch (t: Throwable) {
+            act.startActivityForResult(intent, REQ_OPEN_FILE)
+        } catch (e: Exception) {
             clearPending()
-            result.error("PICKER_FAILED", t.message ?: "Failed to open file dialog", null)
+            result.error("PICKER_FAILED", e.message ?: "Failed to open file dialog", null)
         }
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != REQ_SAVE_JSON && requestCode != REQ_OPEN_JSON) return false
+        if (requestCode != REQ_SAVE_FILE && requestCode != REQ_OPEN_FILE) return false
         val result = pendingResult ?: return true
-        val saveContent = pendingSaveContent
+        val sourcePath = pendingSourcePath
         val expected = pendingRequestCode
         clearPending()
+        if (released.get()) {
+            result.error("DETACHED", "Activity detached before file picker completed", null)
+            return true
+        }
         if (requestCode != expected) {
             result.error("STATE_ERROR", "Mismatched picker request code", null)
             return true
@@ -122,93 +156,147 @@ object BackupChannel {
             return true
         }
         val uri = data.data!!
-        val activity = activityRef
-        if (activity == null) {
-            result.error("DETACHED", "Activity detached before file I/O completed", null)
-            return true
-        }
-        if (requestCode == REQ_SAVE_JSON) {
-            writeUriAsync(activity, uri, saveContent ?: "", result)
+        if (requestCode == REQ_SAVE_FILE) {
+            if (sourcePath.isNullOrBlank()) {
+                result.error("STATE_ERROR", "Missing export temp file path", null)
+                return true
+            }
+            writeUriFromFileAsync(uri, File(sourcePath), result)
         } else {
-            readUriAsync(activity, uri, result)
+            readUriToTempFileAsync(uri, result)
         }
         return true
     }
 
-    private fun writeUriAsync(
-        activity: FlutterActivity,
-        uri: Uri,
-        content: String,
-        result: MethodChannel.Result,
-    ) {
-        val resolver = activity.applicationContext.contentResolver
-        ioExecutor.execute {
-            try {
-                resolver.openOutputStream(uri, "wt")?.use { out ->
-                    out.write(content.toByteArray(Charsets.UTF_8))
-                    out.flush()
-                } ?: throw IllegalStateException("ContentResolver returned null output stream")
-                val label = queryDisplayName(resolver, uri) ?: uri.toString()
-                activity.runOnUiThread { result.success(label) }
-            } catch (t: Throwable) {
-                activity.runOnUiThread {
-                    result.error("WRITE_FAILED", t.message ?: "Failed to write backup", null)
-                }
+    private fun postSuccess(result: MethodChannel.Result, value: Any?) {
+        mainHandler.post {
+            if (!released.get()) {
+                result.success(value)
             }
         }
     }
 
-    private fun readUriAsync(
-        activity: FlutterActivity,
+    private fun postError(result: MethodChannel.Result, code: String, message: String?) {
+        mainHandler.post {
+            if (!released.get()) {
+                result.error(code, message, null)
+            }
+        }
+    }
+
+    private fun openOutputStreamTruncating(resolver: ContentResolver, uri: Uri) =
+        try {
+            resolver.openOutputStream(uri, "wt")
+        } catch (_: UnsupportedOperationException) {
+            resolver.openOutputStream(uri, "w")
+        }
+
+    private fun writeUriFromFileAsync(
         uri: Uri,
+        sourceFile: File,
         result: MethodChannel.Result,
     ) {
-        val resolver = activity.applicationContext.contentResolver
+        val resolver = appContext.contentResolver
         ioExecutor.execute {
             try {
-                val bytes = resolver.openInputStream(uri)?.use { input ->
-                    val buf = ByteArray(16 * 1024)
-                    val out = ByteArrayOutputStream()
-                    var total = 0
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_IMPORT_BYTES) {
-                            throw IllegalArgumentException("Backup file exceeds 64 MiB limit")
+                if (!sourceFile.isFile) {
+                    throw IllegalStateException("Export temp file disappeared before copy")
+                }
+                val outStream = openOutputStreamTruncating(resolver, uri)
+                    ?: throw IllegalStateException("ContentResolver returned null output stream")
+                FileInputStream(sourceFile).use { input ->
+                    outStream.use { out ->
+                        val buf = ByteArray(BUFFER_BYTES)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            out.write(buf, 0, n)
                         }
-                        out.write(buf, 0, n)
+                        out.flush()
                     }
-                    out.toByteArray()
-                } ?: throw IllegalStateException("ContentResolver returned null input stream")
-                val text = bytes.toString(Charsets.UTF_8)
-                activity.runOnUiThread { result.success(text) }
-            } catch (e: IllegalArgumentException) {
-                activity.runOnUiThread { result.error("FILE_TOO_LARGE", e.message, null) }
-            } catch (t: Throwable) {
-                activity.runOnUiThread {
-                    result.error("READ_FAILED", t.message ?: "Failed to read backup", null)
                 }
+                val label = queryDisplayNameSafe(resolver, uri) ?: uri.toString()
+                postSuccess(result, label)
+            } catch (e: Exception) {
+                postError(result, "WRITE_FAILED", e.message ?: "Failed to write backup")
             }
         }
     }
 
-    private fun queryDisplayName(
-        resolver: android.content.ContentResolver,
+    private fun readUriToTempFileAsync(
+        uri: Uri,
+        result: MethodChannel.Result,
+    ) {
+        val resolver = appContext.contentResolver
+        ioExecutor.execute {
+            val tmpFile = File(appContext.cacheDir, "grater-import-${UUID.randomUUID()}.json")
+            try {
+                val inputStream = resolver.openInputStream(uri)
+                    ?: throw IllegalStateException("ContentResolver returned null input stream")
+                inputStream.use { input ->
+                    FileOutputStream(tmpFile).use { out ->
+                        val buf = ByteArray(BUFFER_BYTES)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            total += n
+                            if (total > MAX_IMPORT_BYTES) {
+                                throw IllegalArgumentException("Backup file exceeds 64 MiB limit")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                        out.fd.sync()
+                    }
+                }
+                if (released.get()) {
+                    tmpFile.delete()
+                    return@execute
+                }
+                mainHandler.post {
+                    if (released.get()) {
+                        tmpFile.delete()
+                    } else {
+                        result.success(tmpFile.absolutePath)
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                tmpFile.delete()
+                postError(result, "FILE_TOO_LARGE", e.message)
+            } catch (e: Exception) {
+                tmpFile.delete()
+                postError(result, "READ_FAILED", e.message ?: "Failed to read backup")
+            }
+        }
+    }
+
+    private fun queryDisplayNameSafe(
+        resolver: ContentResolver,
         uri: Uri,
     ): String? =
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
         }
 
     private fun clearPending() {
         pendingResult = null
-        pendingSaveContent = null
+        pendingSourcePath = null
         pendingRequestCode = 0
     }
 
     fun release() {
+        if (!released.compareAndSet(false, true)) return
+        channel.setMethodCallHandler(null)
+        val pending = pendingResult
         clearPending()
-        activityRef = null
+        pending?.error("DETACHED", "Activity destroyed before backup picker completed", null)
+        ioExecutor.shutdown()
     }
 }

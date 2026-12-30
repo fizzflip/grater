@@ -12,8 +12,10 @@ val hasReleaseSigning = keystorePropsFile.isFile
 if (hasReleaseSigning) {
     keystorePropsFile.inputStream().use { keystoreProps.load(it) }
 }
-val requireReleaseSigning = System.getenv("GRATER_REQUIRE_RELEASE_SIGNING") == "true"
-val externalSigning = System.getenv("GRATER_EXTERNAL_SIGNING") == "true"
+val requireReleaseSigning =
+    System.getenv("GRATER_REQUIRE_RELEASE_SIGNING").equals("true", ignoreCase = true)
+val externalSigning =
+    System.getenv("GRATER_EXTERNAL_SIGNING").equals("true", ignoreCase = true)
 
 fun requireKeystoreProp(name: String): String =
     keystoreProps.getProperty(name)?.takeIf { it.isNotBlank() }
@@ -47,7 +49,7 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
+        if (!externalSigning && hasReleaseSigning) {
             val storePath = requireKeystoreProp("storeFile")
             val resolvedStore = rootProject.file(storePath)
             if (!resolvedStore.isFile) {
@@ -70,9 +72,7 @@ android {
             } else if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             } else if (requireReleaseSigning) {
-                throw GradleException(
-                    "GRATER_REQUIRE_RELEASE_SIGNING=true but ${keystorePropsFile.path} is missing",
-                )
+                signingConfig = null
             } else {
                 // Local dev sideloading falls back to ~/.android/debug.keystore.
                 signingConfig = signingConfigs.getByName("debug")
@@ -113,4 +113,23 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+if (requireReleaseSigning && !externalSigning && !hasReleaseSigning) {
+    gradle.taskGraph.whenReady {
+        val buildsRelease = allTasks.any { task ->
+            task.project == project &&
+                task.name.contains("Release") &&
+                (
+                    task.name.startsWith("assemble") ||
+                        task.name.startsWith("bundle") ||
+                        task.name.startsWith("package")
+                )
+        }
+        if (buildsRelease) {
+            throw GradleException(
+                "GRATER_REQUIRE_RELEASE_SIGNING=true but ${keystorePropsFile.path} is missing",
+            )
+        }
+    }
 }
