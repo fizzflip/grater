@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "gate_analytics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "fsrs",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "gate_domain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "gate_ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
@@ -675,7 +675,7 @@ dependencies = [
 
 [[package]]
 name = "gate_pack"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "gate_scheduler"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "fsrs",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "gate_storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gate_domain",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "gate_test_support"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gate_domain",

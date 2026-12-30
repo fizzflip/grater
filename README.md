@@ -1,27 +1,29 @@
 # grater
 
-A local GATE 2027 CS revision app. It builds a daily plan from your exam date and time budget, puts past-year questions in a timed sprint, grades them against official keys, and schedules the next review with FSRS-7. Diagnostics show where you're bleeding marks from negative marking or guessing, and where an hour of study buys the most marks.
+Offline GATE 2027 CS revision app for Linux, Windows, and Android. Pick your exam date and daily time budget, and `grater` builds a timed sprint from past-year questions, grades answers against official keys, and schedules reviews with FSRS-7 clamped to the exam date (target retention fixed at `0.90`). The four tabs cover `Today`, `Syllabus`, `Search`, and `Progress`; active sprints run full-screen over them.
 
-No account, no network at runtime, no LLM. Everything lives in SQLite on your device. Set your own exam date in the app; the exam-clamped FSRS-7 schedule (constant `0.90` target retention) follows it.
+Everything stays in SQLite on your device. No account, no runtime network calls, and no LLM. Settings includes local lossless backup export and restore (on Android, through Storage Access Framework).
 
 ## Downloads
 
-Built by CI on `v*` tags: [v0.2.0](https://github.com/fizzflip/grater/releases/tag/v0.2.0).
+GitHub releases are built by CI on `v*` tags: [v0.3.0](https://github.com/fizzflip/grater/releases/tag/v0.3.0).
 
 | Platform | File | How to run |
 |---|---|---|
-| Linux x86_64 | `grater-0.2.0-x86_64.AppImage` | `chmod +x` and run |
-| Windows x64 | `grater-0.2.0-windows-x64.zip` | Extract, run `grater.exe` |
-| Android arm64-v8a | `grater-0.2.0-arm64-v8a.apk` | Install on device |
+| Linux x86_64 | `grater-0.3.0-x86_64.AppImage` | `chmod +x` and run |
+| Windows x64 | `grater-0.3.0-windows-x64.zip` | Extract, run `grater.exe` |
+| Android arm64-v8a | `grater-0.3.0-arm64-v8a.apk` | Install on device |
 
-The compiled 61 MB pack (`content.db` + `assets.bin`, 3,406 questions and 3,871 unique cropped WebP images) is committed under `app/assets/`, so a clone builds without the upstream corpus.
+From `v0.3.0` onward, Android APKs are signed with a persistent hybrid post-quantum APK Signature Scheme v3.2 identity (`ML-DSA-65`, EC `secp521r1`, and RSA-4096 rotation lineages). Because `v0.1.0` and `v0.2.0` used ephemeral debug keys, upgrading from either requires one uninstall and reinstall; later releases upgrade in place. Desktop bundles keep user data where it is.
+
+The compiled 61.3 MB pack (`14.3 MB` `content.db` + `47.0 MB` `assets.bin`) is committed under `app/assets/`, so a clone builds without the upstream corpus. It holds 3,406 questions (`1,505` clean `OFFICIAL`-key gradeable, `664` from 2020–2026, `165` deprecated for 2027), 3,871 unique cropped WebP images, 56 topics (`54` active), and 23 concept cards.
 
 ## Build from source
 
-Toolchain: `devenv shell` for Rust, Python and linters; `./tools/with-flutter.sh` for Flutter 3.50.3, the writable Android SDK/NDK and `cargo-ndk`. Rust artifacts stay in `target/` and `.sccache/`; nothing is built in nix-store.
+Use `devenv shell` (or `, devenv shell` / `tools/with-toolchain.sh`) for Rust, Python, and linters, and `./tools/with-flutter.sh` for Flutter 3.50.3, the writable Android SDK/NDK, and `cargo-ndk`. If `devenv` is on `PATH`, `direnv allow` activates `.envrc` automatically; otherwise `.envrc` exits with a short error. Cargo artifacts stay in `target/` and `.sccache/` inside this repo rather than `nix-store`.
 
 ```sh
-devenv shell
+, devenv shell
 ./tools/with-flutter.sh bootstrap
 python3 tools/grater.py check
 python3 tools/grater.py lint
@@ -30,16 +32,16 @@ python3 tools/grater.py test
 make apk
 ```
 
-To regenerate the content pack, clone `SathiyarajS/gate-pyq` into `gate-pyq/` and run `python3 tools/grater.py content`. Don't edit or commit `gate-pyq/`; it's a read-only fixture.
+To rebuild the content pack, clone `SathiyarajS/gate-pyq` into `gate-pyq/` and run `python3 tools/grater.py content`. Treat `gate-pyq/` as read-only; never edit or commit it.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `crates/` | Rust core: domain, storage, pack compiler, FSRS-7 scheduler, analytics, FFI |
-| `app/` | Flutter client (Linux, Windows, Android) with bundled fonts, icons, sounds and content pack |
-| `content_repo/` | Git-tracked questions, syllabus, aliases and source hashes |
-| `tools/` | Content importer, pack checker, APK checker and the `grater` CLI |
+| `app/` | Flutter client (Linux, Windows, Android) with bundled fonts, icons, sounds, and content pack |
+| `content_repo/` | Git-tracked questions, syllabus, aliases, and source hashes |
+| `tools/` | Content importer, pack checker, APK checker, PQC signer, and the `grater` CLI |
 | `docs/` | Decisions, spec, architecture, pipeline, setup, testing, task board, roadmap |
 | `gate-pyq/` | Gitignored upstream fixture; never modify |
 
@@ -57,4 +59,4 @@ To regenerate the content pack, clone `SathiyarajS/gate-pyq` into `gate-pyq/` an
 
 ## Attribution
 
-For personal, non-commercial use. Adapted question data, solutions and explanations come from [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0; the compiled pack changes their format for offline use. Cropped GATE question images come from the original papers of the IITs and IISc, reproduced with source and year cited for study. `grater` claims no rights in them. Details in [ATTRIBUTION.md](ATTRIBUTION.md).
+For personal, non-commercial use. Adapted question data, solutions, and explanations come from [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0; the compiled pack changes their format for offline use. Cropped GATE question images come from the original papers of the IITs and IISc, reproduced with source and year cited for study. `grater` claims no rights in them. Details in [ATTRIBUTION.md](ATTRIBUTION.md).
