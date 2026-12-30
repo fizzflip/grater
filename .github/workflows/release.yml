@@ -349,23 +349,23 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: grater ${{ github.ref_name }}
           body: |
-            Offline GATE 2027 CS revision app — personal, non-commercial release.
+            Offline GATE 2027 CS revision app for Linux, Windows, and Android (personal, non-commercial release).
 
-            **Assets**
+            ## Assets
+
             - `grater-*.AppImage` — Linux x86_64 portable AppImage
-            - `grater-*-windows-x64.zip` — Windows portable EXE bundle (extract and run `grater.exe`)
-            - `grater-*-arm64-v8a.apk` — Android arm64-v8a APK
-            - `SHA256SUMS.txt` — checksums for all artifacts
+            - `grater-*-windows-x64.zip` — Windows x64 portable bundle (extract and run `grater.exe`)
+            - `grater-*-arm64-v8a.apk` — Android arm64-v8a APK (hybrid PQC v3.2 signed)
+            - `SHA256SUMS.txt` — SHA-256 checksums for all assets
 
-            **Attribution and licensing**
-            Adapted question data, solutions and explanations derive from
-            [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under
-            **CC BY-NC-SA 4.0** (non-commercial, attribution, share-alike); changes
-            were made to compile and compress the offline corpus. Cropped GATE
-            question images come from the original question papers of the IITs/IISc
-            that organise GATE and are reproduced with source and year cited for
-            study; no rights are claimed in them. See `ATTRIBUTION.md` for full
-            details.
+            ## Attribution
+
+            Adapted question data, solutions, and explanations derive from
+            [SathiyarajS/gate-pyq](https://github.com/SathiyarajS/gate-pyq) under CC BY-NC-SA 4.0;
+            changes were made to compile and compress the offline corpus. Cropped GATE question
+            images come from the original papers of the IITs and IISc and are reproduced with
+            source and year cited for study; no rights are claimed in them. See `ATTRIBUTION.md`
+            for details.
           files: |
             dist/grater-*
             dist/SHA256SUMS.txt
