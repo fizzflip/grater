@@ -232,6 +232,21 @@ Future<ImportSummaryDto> importUserData({
   replaceExisting: replaceExisting,
 );
 
+/// Streams a version-4 backup JSON snapshot directly to `dest_path` atomically (zero
+/// large-string bridge copy).
+Future<void> exportUserDataToFile({required String destPath}) =>
+    RustLib.instance.api.crateApiExportUserDataToFile(destPath: destPath);
+
+/// Reads, validates, and atomically imports a version-4 backup JSON file from `src_path`
+/// without routing the full payload through Dart / `MethodChannel` strings.
+Future<ImportSummaryDto> importUserDataFromFile({
+  required String srcPath,
+  required bool replaceExisting,
+}) => RustLib.instance.api.crateApiImportUserDataFromFile(
+  srcPath: srcPath,
+  replaceExisting: replaceExisting,
+);
+
 /// Clears local review history and mistake tags in a single atomic transaction
 /// while preserving the offline corpus, exam date, and onboarding completion flag.
 Future<void> resetProgress() => RustLib.instance.api.crateApiResetProgress();

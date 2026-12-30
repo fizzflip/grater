@@ -22,6 +22,19 @@ pub const QUADRANT_ACC_THRESHOLD: f64 = 0.70;
 pub const QUADRANT_MIN_ATTEMPTS: u32 = 3;
 /// Locked FSRS-7 desired retention target across all horizons.
 pub const DEFAULT_TARGET_RETENTION: f32 = 0.90;
+/// Bounded planning horizon (days) used when no exam date is configured.
+pub const DEFAULT_UNSET_EXAM_HORIZON_DAYS: i64 = 180;
+
+/// Computes whole days until the target exam (bounded default when unset).
+#[must_use]
+pub fn days_to_exam_horizon(exam_ms: Option<i64>, now_ms: i64) -> i64 {
+    match exam_ms {
+        Some(target_ms) => {
+            (target_ms.saturating_sub(now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64
+        }
+        None => DEFAULT_UNSET_EXAM_HORIZON_DAYS,
+    }
+}
 
 /// Overflow-safe exact comparison for `elapsed_ms / expected_ms > 1.10`.
 #[must_use]
@@ -235,6 +248,41 @@ impl std::str::FromStr for ConfidenceLevel {
             "FIFTY" => Ok(Self::Fifty),
             "GUESS" => Ok(Self::Guess),
             other => bail!("invalid confidence level: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SessionMode {
+    DailySprint,
+    TopicDrill,
+    FullCbt,
+    Detox,
+}
+
+impl SessionMode {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DailySprint => "DAILY_SPRINT",
+            Self::TopicDrill => "TOPIC_DRILL",
+            Self::FullCbt => "FULL_CBT",
+            Self::Detox => "DETOX",
+        }
+    }
+}
+
+impl std::str::FromStr for SessionMode {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "DAILY_SPRINT" => Ok(Self::DailySprint),
+            "TOPIC_DRILL" => Ok(Self::TopicDrill),
+            "FULL_CBT" => Ok(Self::FullCbt),
+            "DETOX" => Ok(Self::Detox),
+            other => bail!("invalid session mode: {other}"),
         }
     }
 }

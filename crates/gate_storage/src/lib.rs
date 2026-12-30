@@ -93,6 +93,7 @@ static USER_MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!(
             "../migrations/user/007_lww_bookmarks_and_checkpoint_guards.sql"
         )),
+        M::up(include_str!("../migrations/user/008_integrity_checks.sql")),
     ])
 });
 
@@ -491,8 +492,16 @@ impl StorageEngine {
                 tx.execute(
                     "INSERT INTO diagnostic_checkpoints (
                         checkpoint_id, label, is_baseline, created_at_ms, attempts_n, snapshot_json
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT DO NOTHING",
+                     ) VALUES (
+                        ?1, ?2,
+                        CASE
+                            WHEN ?3 = 1 AND NOT EXISTS (
+                                SELECT 1 FROM diagnostic_checkpoints
+                                WHERE is_baseline = 1 AND checkpoint_id != ?1
+                            ) THEN 1 ELSE 0 END,
+                        ?4, ?5, ?6
+                     )
+                     ON CONFLICT(checkpoint_id) DO NOTHING",
                     params![
                         checkpoint_id,
                         label,

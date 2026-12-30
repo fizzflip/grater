@@ -91,37 +91,33 @@ pub fn advance_topic_memory(
 }
 
 /// Computes `(r_now, delta_r_exam)` for a single memory state over `days_to_exam`.
-#[must_use]
 pub fn delta_r_at_exam(
     fsrs: &FSRS,
     state: MemoryState,
     elapsed_today_days: f32,
     days_to_exam: i64,
     desired_r: f32,
-) -> (f32, f32) {
+) -> Result<(f32, f32)> {
     let elapsed = elapsed_today_days.max(0.0);
     let horizon = days_to_exam.max(0) as f32;
     let r_now = fsrs.current_retrievability(state, elapsed).clamp(0.0, 1.0);
     let r_skip = fsrs
         .current_retrievability(state, elapsed + horizon)
         .clamp(0.0, 1.0);
+    let next = fsrs.next_states_with_elapsed_days(Some(state), desired_r, elapsed)?;
     let r_rev = fsrs
-        .next_states_with_elapsed_days(Some(state), desired_r, elapsed)
-        .map_or(r_now, |next| {
-            fsrs.current_retrievability(next.good.memory, horizon)
-                .clamp(0.0, 1.0)
-        });
-    (r_now, (r_rev - r_skip).max(0.0))
+        .current_retrievability(next.good.memory, horizon)
+        .clamp(0.0, 1.0);
+    Ok((r_now, (r_rev - r_skip).max(0.0)))
 }
 
 /// Computes `(r_now, delta_r_exam)` for a topic state (including unvisited / guess-only topics).
-#[must_use]
 pub fn topic_delta_r_at_exam(
     fsrs: &FSRS,
     state: Option<TopicFsrsState>,
     now_ms: i64,
     days_to_exam: i64,
-) -> (f64, f64) {
+) -> Result<(f64, f64)> {
     let horizon = days_to_exam.max(0) as f32;
     match state {
         Some(st) if st.real_correct_n > 0 => {
@@ -134,17 +130,15 @@ pub fn topic_delta_r_at_exam(
                 elapsed,
                 days_to_exam,
                 DEFAULT_TARGET_RETENTION,
-            );
-            (f64::from(r_now), f64::from(delta))
+            )?;
+            Ok((f64::from(r_now), f64::from(delta)))
         }
         _ => {
+            let next = fsrs.next_states_with_elapsed_days(None, DEFAULT_TARGET_RETENTION, 0.0)?;
             let r_rev = fsrs
-                .next_states_with_elapsed_days(None, DEFAULT_TARGET_RETENTION, 0.0)
-                .map_or(0.5, |next| {
-                    fsrs.current_retrievability(next.good.memory, horizon)
-                        .clamp(0.0, 1.0)
-                });
-            (0.0, f64::from(r_rev))
+                .current_retrievability(next.good.memory, horizon)
+                .clamp(0.0, 1.0);
+            Ok((0.0, f64::from(r_rev)))
         }
     }
 }
@@ -194,11 +188,25 @@ fn fold_topic_fsrs_states(conn: &Connection, fsrs: &FSRS) -> Result<FoldedTopicS
              ORDER BY a.attempted_at_ms ASC, a.attempt_id ASC",
         )?;
         stmt.query_map([], |r| {
+            let raw_rating: i64 = r.get(3)?;
+            let rating = u8::try_from(raw_rating)
+                .ok()
+                .filter(|&v| (1..=4).contains(&v))
+                .ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Integer,
+                        Box::new(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            format!("invalid fsrs_rating {raw_rating}"),
+                        )),
+                    )
+                })?;
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?.clamp(1, 4) as u8,
+                rating,
                 r.get::<_, i64>(4)? != 0,
             ))
         })?
@@ -215,15 +223,15 @@ fn fold_topic_fsrs_states(conn: &Connection, fsrs: &FSRS) -> Result<FoldedTopicS
     Ok(FoldedTopicStates { states, dirty })
 }
 
-/// Incrementally folds new non-skipped `attempts` into `topic_fsrs_states`.
-/// Steady-state calls with zero new attempts perform no SQLite writes.
+/// Incrementally folds new non-skipped `attempts` into `topic_fsrs_states` inside
+/// a single snapshot transaction. Steady-state calls perform no SQLite writes.
 pub fn ensure_topic_fsrs_states(
-    conn: &Connection,
+    conn: &mut Connection,
     fsrs: &FSRS,
 ) -> Result<HashMap<String, TopicFsrsState>> {
-    let FoldedTopicStates { states, dirty } = fold_topic_fsrs_states(conn, fsrs)?;
+    let tx = conn.transaction()?;
+    let FoldedTopicStates { states, dirty } = fold_topic_fsrs_states(&tx, fsrs)?;
     if !dirty.is_empty() {
-        let tx = conn.unchecked_transaction()?;
         {
             let mut up = tx.prepare_cached(
                 "INSERT INTO topic_fsrs_states (
@@ -257,15 +265,15 @@ pub fn ensure_topic_fsrs_states(
                 ])?;
             }
         }
-        tx.commit()?;
     }
+    tx.commit()?;
 
     Ok(states.into_iter().map(|(k, (st, _))| (k, st)).collect())
 }
 
 /// Live FSRS-7 topic retrievabilities at `now_ms`, materializing missing deltas.
 pub fn topic_retrievabilities(
-    conn: &Connection,
+    conn: &mut Connection,
     fsrs: &FSRS,
     now_ms: i64,
 ) -> Result<HashMap<String, f64>> {
@@ -277,8 +285,24 @@ pub fn topic_retrievabilities(
 }
 
 /// Pure read-only variant of [`topic_retrievabilities`] safe on `SQLITE_OPEN_READ_ONLY`
-/// WAL handles: folds any unmaterialized `attempts` deltas in memory with zero SQLite writes.
+/// WAL handles: wraps both reads in a single `DEFERRED` snapshot transaction so
+/// concurrent writers cannot cause snapshot tearing or double-folding.
 pub fn topic_retrievabilities_readonly(
+    conn: &mut Connection,
+    fsrs: &FSRS,
+    now_ms: i64,
+) -> Result<HashMap<String, f64>> {
+    let tx = conn.transaction()?;
+    let FoldedTopicStates { states, .. } = fold_topic_fsrs_states(&tx, fsrs)?;
+    Ok(states
+        .into_iter()
+        .map(|(tid, (st, _))| (tid, st.retrievability_at(fsrs, now_ms)))
+        .collect())
+}
+
+/// Variant of [`topic_retrievabilities_readonly`] operating within an existing
+/// caller-owned read transaction (avoids nested transactions on multi-query reads).
+pub fn topic_retrievabilities_in_tx(
     conn: &Connection,
     fsrs: &FSRS,
     now_ms: i64,

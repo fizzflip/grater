@@ -285,13 +285,13 @@ fn detox_bleed_drop_and_focus_boost_outcomes() {
             confidence: ConfidenceLevel::Guess,
             elapsed_ms: 20_000,
             now_ms: now,
-            exam_ms: now + 45 * MS_PER_DAY_MS,
+            exam_ms: Some(now + 45 * MS_PER_DAY_MS),
         },
     )
     .unwrap();
     assert_eq!(v.fsrs_rating, 1, "lucky guess must stay rating 1");
     eng.record_event(now, &p).unwrap();
-    let roi = query_roi(&eng.conn, now, 60).unwrap();
+    let roi = query_roi(&mut eng.conn, now, 60).unwrap();
     let row = roi.iter().find(|r| r.topic_id == q0.topic_id).unwrap();
     assert_eq!(
         row.mastery, 0.0,
@@ -308,7 +308,7 @@ fn detox_bleed_drop_and_focus_boost_outcomes() {
         },
     )
     .unwrap();
-    let raw_after: Vec<String> = query_roi(&eng.conn, now, 60)
+    let raw_after: Vec<String> = query_roi(&mut eng.conn, now, 60)
         .unwrap()
         .into_iter()
         .map(|r| r.topic_id)

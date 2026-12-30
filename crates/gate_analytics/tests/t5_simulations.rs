@@ -242,12 +242,12 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
     let exam = base + 47 * MS_PER_DAY_MS;
 
     // 1. Fresh state: query_roi matches scheduler RoiFrontier top topic.
-    let roi0 = query_roi(&eng.conn, base, 10).unwrap();
+    let roi0 = query_roi(&mut eng.conn, base, 10).unwrap();
     assert_eq!(
         roi0.iter().map(|r| r.topic_id.as_str()).collect::<Vec<_>>(),
         vec!["t.high", "t.mid", "t.low"]
     );
-    let plan0 = build_daily_plan(&eng.conn, &fsrs, 60, base, exam).unwrap();
+    let plan0 = build_daily_plan(&mut eng.conn, &fsrs, 60, base, Some(exam)).unwrap();
     let b3_first0 = plan0
         .items
         .iter()
@@ -281,18 +281,18 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 confidence: ConfidenceLevel::Guess,
                 elapsed_ms: 60_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
         assert_eq!(v.fsrs_rating, 1);
         eng.record_event(ts, &p).unwrap();
     }
-    let roi_after_guess = query_roi(&eng.conn, ts, 10).unwrap();
+    let roi_after_guess = query_roi(&mut eng.conn, ts, 10).unwrap();
     assert_eq!(roi_after_guess[0].topic_id, "t.high");
     assert_eq!(roi_after_guess[0].mastery, 0.0);
     assert_eq!(roi_after_guess[0].roi_marks_per_hr, 6.0);
-    let plan_after_guess = build_daily_plan(&eng.conn, &fsrs, 60, ts, exam).unwrap();
+    let plan_after_guess = build_daily_plan(&mut eng.conn, &fsrs, 60, ts, Some(exam)).unwrap();
     let roi_topics_after_guess: Vec<&str> = plan_after_guess
         .items
         .iter()
@@ -338,21 +338,21 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 confidence: ConfidenceLevel::Sure,
                 elapsed_ms: 90_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
         assert!(v.fsrs_rating >= 3);
         eng.record_event(ts, &p).unwrap();
     }
-    let roi_after_sure = query_roi(&eng.conn, ts, 10).unwrap();
+    let roi_after_sure = query_roi(&mut eng.conn, ts, 10).unwrap();
     assert_eq!(roi_after_sure[0].topic_id, "t.mid");
     let high_after = roi_after_sure
         .iter()
         .find(|r| r.topic_id == "t.high")
         .unwrap();
     assert!(high_after.mastery > 0.5 && high_after.roi_marks_per_hr < 3.0);
-    let plan_after_sure = build_daily_plan(&eng.conn, &fsrs, 60, ts, exam).unwrap();
+    let plan_after_sure = build_daily_plan(&mut eng.conn, &fsrs, 60, ts, Some(exam)).unwrap();
     assert_eq!(
         plan_after_sure
             .items
@@ -386,14 +386,16 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 confidence: ConfidenceLevel::Guess,
                 elapsed_ms: 40_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
+        build_dashboard(&mut eng.conn, ts, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SkipDiscipline
     );
 
@@ -411,14 +413,16 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 confidence: ConfidenceLevel::Fifty,
                 elapsed_ms: 80_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
         eng.record_event(ts, &p).unwrap();
     }
     assert_eq!(
-        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
+        build_dashboard(&mut eng.conn, ts, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::MsqDeconstructor
     );
 
@@ -436,7 +440,7 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
                 confidence: ConfidenceLevel::Sure,
                 elapsed_ms: 80_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
@@ -454,14 +458,18 @@ fn ci_fixture_scheduler_roi_parity_and_detox_transitions() {
         }
     }
     assert_eq!(
-        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
+        build_dashboard(&mut eng.conn, ts, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::CalcSprint
     );
 
     // Advance 8 days -> everything ages out -> SpeedLadder fallback.
     ts += 8 * MS_PER_DAY_MS;
     assert_eq!(
-        build_dashboard(&eng.conn, ts, 7).unwrap().recommended_detox,
+        build_dashboard(&mut eng.conn, ts, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
 }
@@ -639,7 +647,7 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
                     confidence: conf,
                     elapsed_ms,
                     now_ms,
-                    exam_ms,
+                    exam_ms: Some(exam_ms),
                 },
             )
             .unwrap();
@@ -668,9 +676,9 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
 
         // Verify daily dashboard determinism and record latency.
         let t0 = Instant::now();
-        let d1 = build_dashboard(&eng.conn, now_ms, 14).unwrap();
+        let d1 = build_dashboard(&mut eng.conn, now_ms, 14).unwrap();
         timings_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-        let d2 = build_dashboard(&eng.conn, now_ms, 14).unwrap();
+        let d2 = build_dashboard(&mut eng.conn, now_ms, 14).unwrap();
         assert_eq!(
             serde_json::to_string(&d1).unwrap(),
             serde_json::to_string(&d2).unwrap()
@@ -769,22 +777,22 @@ fn sim_47_day_diagnostics_and_replay_equivalence() {
 
     // Exact replay equivalence for BOTH DiagnosticDashboard and DailyPlan.
     let dash_before =
-        serde_json::to_string(&build_dashboard(&eng.conn, final_now_ms, 14).unwrap()).unwrap();
+        serde_json::to_string(&build_dashboard(&mut eng.conn, final_now_ms, 14).unwrap()).unwrap();
     let plan_before = serde_json::to_string(
-        &build_daily_plan(&eng.conn, &fsrs, 60, final_now_ms, exam_ms).unwrap(),
+        &build_daily_plan(&mut eng.conn, &fsrs, 60, final_now_ms, Some(exam_ms)).unwrap(),
     )
     .unwrap();
     eng.replay_all_events().unwrap();
     let dash_after =
-        serde_json::to_string(&build_dashboard(&eng.conn, final_now_ms, 14).unwrap()).unwrap();
+        serde_json::to_string(&build_dashboard(&mut eng.conn, final_now_ms, 14).unwrap()).unwrap();
     let plan_after = serde_json::to_string(
-        &build_daily_plan(&eng.conn, &fsrs, 60, final_now_ms, exam_ms).unwrap(),
+        &build_daily_plan(&mut eng.conn, &fsrs, 60, final_now_ms, Some(exam_ms)).unwrap(),
     )
     .unwrap();
     assert_eq!(dash_before, dash_after);
     assert_eq!(plan_before, plan_after);
 
-    let quads_final = build_dashboard(&eng.conn, final_now_ms, 14)
+    let quads_final = build_dashboard(&mut eng.conn, final_now_ms, 14)
         .unwrap()
         .quadrants;
     let avg_ms = timings_ms.iter().sum::<f64>() / timings_ms.len() as f64;
@@ -893,10 +901,10 @@ fn sim_scale_5000_attempts_dashboard_latency() {
 
     let mut timings = Vec::new();
     let baseline =
-        serde_json::to_string(&build_dashboard(&eng.conn, base_ms, 30).unwrap()).unwrap();
+        serde_json::to_string(&build_dashboard(&mut eng.conn, base_ms, 30).unwrap()).unwrap();
     for _ in 0..20 {
         let t0 = Instant::now();
-        let d = build_dashboard(&eng.conn, base_ms, 30).unwrap();
+        let d = build_dashboard(&mut eng.conn, base_ms, 30).unwrap();
         timings.push(t0.elapsed().as_secs_f64() * 1000.0);
         assert_eq!(serde_json::to_string(&d).unwrap(), baseline);
         assert!(!d.bleed.is_empty());

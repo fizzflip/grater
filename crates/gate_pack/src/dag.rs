@@ -17,8 +17,8 @@ pub(crate) fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f
         }
         let node = graph.add_node(t.id.clone());
         idx.insert(t.id.clone(), node);
-        if t.weight < 0.0 {
-            bail!("topic {} has negative weight {}", t.id, t.weight);
+        if !t.weight.is_finite() || t.weight < 0.0 {
+            bail!("topic {} has invalid weight {}", t.id, t.weight);
         }
         if t.deprecated_2027 && t.weight != 0.0 {
             bail!(
@@ -43,7 +43,7 @@ pub(crate) fn validate_syllabus_dag(syllabus: &SyllabusFile) -> Result<(usize, f
     if let Err(cycle) = toposort(&graph, None) {
         bail!("syllabus DAG cycle near {}", graph[cycle.node_id()]);
     }
-    if (active_weight - 100.0).abs() > 1.0 {
+    if !active_weight.is_finite() || (active_weight - 100.0).abs() > 1.0 {
         bail!("active syllabus weights sum to {active_weight:.2}, expected 100.0");
     }
     Ok((syllabus.topics.len(), active_weight))

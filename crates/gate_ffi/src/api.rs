@@ -11,7 +11,7 @@ use gate_analytics::build_dashboard_with_recalls;
 use gate_domain::{ConfidenceLevel, ErrorCategory, SyncEventPayload, now_ms};
 use gate_scheduler::{
     AttemptRequest, UserResponse, build_daily_plan, ensure_topic_fsrs_states,
-    evaluate_and_schedule, topic_retrievabilities_readonly,
+    evaluate_and_schedule, topic_retrievabilities_in_tx,
 };
 use rusqlite::{OptionalExtension, params};
 use std::str::FromStr;
@@ -31,9 +31,10 @@ use crate::content_queries::{
 pub use crate::dto::*;
 use crate::mistakes::get_mistakes_inner;
 use crate::runtime::{
-    export_user_data_inner, get_exam_date_inner, get_user_prefs_inner, import_user_data_inner,
+    export_user_data_inner, export_user_data_to_file_inner, get_exam_date_inner,
+    get_user_prefs_inner, import_user_data_from_file_inner, import_user_data_inner,
     init_engine_inner, reset_progress_inner, set_exam_date_inner, set_user_pref_inner, with_rw,
-    with_user_ro_fsrs,
+    with_user_ro_fsrs_mut,
 };
 use crate::sessions::{
     finish_sprint_session_inner, get_sprint_history_inner, start_sprint_session_inner,
@@ -85,7 +86,7 @@ pub fn get_exam_date() -> Result<Option<String>> {
 pub fn get_daily_plan(budget_mins: u32) -> Result<DailyPlanDto> {
     with_rw(move |rt| {
         Ok(build_daily_plan(
-            &rt.storage.conn,
+            &mut rt.storage.conn,
             &rt.fsrs,
             budget_mins,
             now_ms(),
@@ -126,8 +127,8 @@ pub fn submit_attempt(
     let response: UserResponse =
         serde_json::from_str(&response_json).context("invalid response_json")?;
     let confidence = ConfidenceLevel::from_str(&confidence_str)?;
-    let ts_ms = now_ms();
     with_rw(move |rt| {
+        let ts_ms = now_ms();
         let req = AttemptRequest {
             session_id,
             item_id: &item_id,
@@ -140,7 +141,7 @@ pub fn submit_attempt(
         let (verdict, payload) = evaluate_and_schedule(&rt.storage.conn, &rt.fsrs, &req)?;
         rt.storage.record_event(ts_ms, &payload)?;
         if !verdict.is_skipped {
-            let _ = ensure_topic_fsrs_states(&rt.storage.conn, &rt.fsrs)?;
+            let _ = ensure_topic_fsrs_states(&mut rt.storage.conn, &rt.fsrs)?;
             maybe_record_auto_checkpoint(rt, ts_ms)?;
         }
         Ok(verdict.into())
@@ -169,10 +170,11 @@ pub fn tag_attempt_error(attempt_id: String, error_tag: String) -> Result<()> {
 }
 
 pub fn get_diagnostics(window_days: u32) -> Result<DiagnosticDashboardDto> {
-    with_user_ro_fsrs(move |conn, fsrs| {
+    with_user_ro_fsrs_mut(move |conn, fsrs| {
+        let tx = conn.transaction()?;
         let now = now_ms();
-        let recalls = topic_retrievabilities_readonly(conn, fsrs, now)?;
-        Ok(build_dashboard_with_recalls(conn, now, window_days, &recalls)?.into())
+        let recalls = topic_retrievabilities_in_tx(&tx, fsrs, now)?;
+        Ok(build_dashboard_with_recalls(&tx, now, window_days, &recalls)?.into())
     })
 }
 
@@ -307,6 +309,21 @@ pub fn export_user_data() -> Result<String> {
 /// replaying deterministically in causal order (`merge` when `replace_existing` is false).
 pub fn import_user_data(backup_json: String, replace_existing: bool) -> Result<ImportSummaryDto> {
     import_user_data_inner(backup_json, replace_existing)
+}
+
+/// Streams a version-4 backup JSON snapshot directly to `dest_path` atomically (zero
+/// large-string bridge copy).
+pub fn export_user_data_to_file(dest_path: String) -> Result<()> {
+    export_user_data_to_file_inner(dest_path)
+}
+
+/// Reads, validates, and atomically imports a version-4 backup JSON file from `src_path`
+/// without routing the full payload through Dart / `MethodChannel` strings.
+pub fn import_user_data_from_file(
+    src_path: String,
+    replace_existing: bool,
+) -> Result<ImportSummaryDto> {
+    import_user_data_from_file_inner(src_path, replace_existing)
 }
 
 /// Clears local review history and mistake tags in a single atomic transaction

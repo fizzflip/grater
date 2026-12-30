@@ -1,22 +1,14 @@
 //! Sprint session lifecycle, orphan recovery, and completed session history queries.
 
 use anyhow::{Result, bail};
-use gate_domain::{SyncEventPayload, now_ms};
-use gate_storage::{COMPLETED_NON_EMPTY_SESSION_PREDICATE, StorageEngine};
+use gate_domain::{SessionMode, SyncEventPayload, now_ms};
+use gate_storage::StorageEngine;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::dto::SprintHistoryRowDto;
 use crate::runtime::{with_rw, with_user_ro};
 
-fn parse_session_mode(raw: &str) -> Result<&'static str> {
-    match raw {
-        "DAILY_SPRINT" => Ok("DAILY_SPRINT"),
-        "DETOX" => Ok("DETOX"),
-        "TOPIC_DRILL" => Ok("TOPIC_DRILL"),
-        "MOCK" => Ok("MOCK"),
-        other => bail!("invalid session mode: {other}"),
-    }
-}
+use std::str::FromStr;
 
 fn aggregate_session_scores(conn: &Connection, session_id: &str) -> Result<(f64, f64)> {
     let mut stmt = conn.prepare_cached(
@@ -40,7 +32,7 @@ pub(crate) fn finalize_orphaned_sessions(storage: &mut StorageEngine, ts_ms: i64
              FROM mock_sessions s
              WHERE s.finished_at_ms IS NULL
                AND EXISTS (SELECT 1 FROM attempts a WHERE a.session_id = s.session_id)
-             ORDER BY s.started_at_ms ASC",
+             ORDER BY s.started_at_ms ASC, s.session_id ASC",
         )?;
         stmt.query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -60,9 +52,9 @@ pub(crate) fn finalize_orphaned_sessions(storage: &mut StorageEngine, ts_ms: i64
 }
 
 pub(crate) fn start_sprint_session_inner(mode: String) -> Result<String> {
-    let valid_mode = parse_session_mode(&mode)?.to_string();
-    let ts_ms = now_ms();
+    let valid_mode = SessionMode::from_str(&mode)?.as_str().to_string();
     with_rw(move |rt| {
+        let ts_ms = now_ms();
         let session_id = rt.storage.next_event_id()?;
         rt.storage.record_event(
             ts_ms,
@@ -76,20 +68,22 @@ pub(crate) fn start_sprint_session_inner(mode: String) -> Result<String> {
 }
 
 pub(crate) fn finish_sprint_session_inner(session_id: String) -> Result<()> {
-    let ts_ms = now_ms();
     with_rw(move |rt| {
-        let exists: Option<i64> = rt
+        let finished_at: Option<Option<i64>> = rt
             .storage
             .conn
             .query_row(
-                "SELECT 1 FROM mock_sessions WHERE session_id = ?1 LIMIT 1",
+                "SELECT finished_at_ms FROM mock_sessions WHERE session_id = ?1 LIMIT 1",
                 params![session_id],
                 |r| r.get(0),
             )
             .optional()?;
-        if exists.is_none() {
-            bail!("session not found: {session_id}");
+        match finished_at {
+            None => bail!("session not found: {session_id}"),
+            Some(Some(_)) => return Ok(()),
+            Some(None) => {}
         }
+        let ts_ms = now_ms();
         let (total_score, neg_bleed) = aggregate_session_scores(&rt.storage.conn, &session_id)?;
         rt.storage.record_event(
             ts_ms,
@@ -105,8 +99,7 @@ pub(crate) fn finish_sprint_session_inner(session_id: String) -> Result<()> {
 
 pub(crate) fn get_sprint_history_inner(limit: u32) -> Result<Vec<SprintHistoryRowDto>> {
     with_user_ro(move |conn| {
-        let sql = format!(
-            "SELECT s.session_id, s.mode, s.started_at_ms, s.finished_at_ms,
+        let sql = "SELECT s.session_id, s.mode, s.started_at_ms, s.finished_at_ms,
                     COALESCE(s.total_score, 0.0), COALESCE(s.neg_bleed, 0.0),
                     COUNT(a.attempt_id),
                     COALESCE(SUM(a.is_correct), 0),
@@ -115,12 +108,11 @@ pub(crate) fn get_sprint_history_inner(limit: u32) -> Result<Vec<SprintHistoryRo
                     COALESCE(SUM(a.elapsed_ms), 0)
              FROM mock_sessions s
              JOIN attempts a ON a.session_id = s.session_id
-             WHERE {COMPLETED_NON_EMPTY_SESSION_PREDICATE}
+             WHERE s.finished_at_ms IS NOT NULL
              GROUP BY s.session_id
-             ORDER BY s.started_at_ms DESC
-             LIMIT ?1"
-        );
-        let mut stmt = conn.prepare_cached(&sql)?;
+             ORDER BY s.started_at_ms DESC, s.session_id DESC
+             LIMIT ?1";
+        let mut stmt = conn.prepare_cached(sql)?;
         let rows = stmt
             .query_map(params![i64::from(limit)], |r| {
                 Ok(SprintHistoryRowDto {

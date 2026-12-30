@@ -369,21 +369,21 @@ pub(crate) fn run_single_sim_cfg(
         match strategy {
             Strategy::Grater | Strategy::GraterNoRatchetNoClamp | Strategy::GraterNaiveGuess => {
                 let plan = build_daily_plan_with_config(
-                    &eng.conn,
+                    &mut eng.conn,
                     &fsrs,
                     budget_mins,
                     now_ms,
-                    eff_exam_ms,
+                    Some(eff_exam_ms),
                     cfg,
                 )
                 .expect("daily plan");
                 if day == 0 && matches!(strategy, Strategy::Grater) {
                     let repeat = build_daily_plan_with_config(
-                        &eng.conn,
+                        &mut eng.conn,
                         &fsrs,
                         budget_mins,
                         now_ms,
-                        eff_exam_ms,
+                        Some(eff_exam_ms),
                         cfg,
                     )
                     .unwrap();
@@ -406,7 +406,7 @@ pub(crate) fn run_single_sim_cfg(
                 let uniq: HashSet<&str> = plan.items.iter().map(|i| i.item_id.as_str()).collect();
                 assert_eq!(uniq.len(), plan.items.len(), "duplicate item in plan");
 
-                let dash = build_dashboard(&eng.conn, now_ms, 14).unwrap();
+                let dash = build_dashboard(&mut eng.conn, now_ms, 14).unwrap();
                 if !metrics.detox_seen.contains(&dash.recommended_detox) {
                     metrics.detox_seen.push(dash.recommended_detox);
                 }
@@ -549,7 +549,7 @@ pub(crate) fn run_single_sim_cfg(
                     confidence: conf,
                     elapsed_ms,
                     now_ms: ts,
-                    exam_ms: eff_exam_ms,
+                    exam_ms: Some(eff_exam_ms),
                 },
                 cfg.retention_policy,
             )
@@ -714,13 +714,13 @@ pub(crate) fn run_single_sim_cfg(
                 },
             )
             .unwrap();
-            let dash_pre = build_dashboard(&eng.conn, now_ms + 950_000, 14).unwrap();
+            let dash_pre = build_dashboard(&mut eng.conn, now_ms + 950_000, 14).unwrap();
             let plan_pre = build_daily_plan_with_config(
-                &eng.conn,
+                &mut eng.conn,
                 &fsrs,
                 budget_mins,
                 now_ms + 950_000,
-                eff_exam_ms,
+                Some(eff_exam_ms),
                 cfg,
             )
             .unwrap();
@@ -728,13 +728,13 @@ pub(crate) fn run_single_sim_cfg(
             drop(eng);
             eng = StorageEngine::open(&user_path, &split.train_db_path, "exam_sim".into()).unwrap();
             eng.replay_all_events().unwrap();
-            let dash_post = build_dashboard(&eng.conn, now_ms + 950_000, 14).unwrap();
+            let dash_post = build_dashboard(&mut eng.conn, now_ms + 950_000, 14).unwrap();
             let plan_post = build_daily_plan_with_config(
-                &eng.conn,
+                &mut eng.conn,
                 &fsrs,
                 budget_mins,
                 now_ms + 950_000,
-                eff_exam_ms,
+                Some(eff_exam_ms),
                 cfg,
             )
             .unwrap();

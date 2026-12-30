@@ -63,14 +63,13 @@ fn insert_seed(conn: &Connection, s: SeedAttempt<'_>) {
 
 #[test]
 fn diagnostics_and_all_detox_branches() {
-    let (engine, _dir) = fixture_db("diagnostics");
-    let conn = &engine.conn;
+    let (mut engine, _dir) = fixture_db("diagnostics");
     let now = 1_766_000_000_000;
 
     // 2 wrong MCQ guesses on coa (-2/3 each) + 1 correct + 3 fast-wrong os
     for _ in 0..2 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "coa.cache_mem",
                 q_type: "MCQ",
@@ -87,7 +86,7 @@ fn diagnostics_and_all_detox_branches() {
         );
     }
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "coa.cache_mem",
             q_type: "MCQ",
@@ -104,7 +103,7 @@ fn diagnostics_and_all_detox_branches() {
     );
     for _ in 0..3 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "os.scheduling",
                 q_type: "MCQ",
@@ -122,7 +121,7 @@ fn diagnostics_and_all_detox_branches() {
     }
     for _ in 0..3 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "ga.quant",
                 q_type: "NAT",
@@ -139,7 +138,7 @@ fn diagnostics_and_all_detox_branches() {
         );
     }
 
-    let dash_14 = build_dashboard(conn, now, 14).unwrap();
+    let dash_14 = build_dashboard(&mut engine.conn, now, 14).unwrap();
     let bleed = &dash_14.bleed;
     assert_eq!(bleed[0].topic_id, "os.scheduling"); // 3 x 0.6667 = 2.0
     let coa_bleed = bleed
@@ -162,7 +161,7 @@ fn diagnostics_and_all_detox_branches() {
     let ga_quad = quads.iter().find(|r| r.topic_id == "ga.quant").unwrap();
     assert_eq!(ga_quad.quadrant, "FAST_RIGHT");
 
-    let roi = query_roi(conn, now, 10).unwrap();
+    let roi = query_roi(&mut engine.conn, now, 10).unwrap();
     assert_eq!(roi.len(), 3, "deprecated topic excluded");
     // os.scheduling has 0 real correct attempts -> mastery 0.0 (highest ROI).
     assert_eq!(roi[0].topic_id, "os.scheduling");
@@ -172,7 +171,7 @@ fn diagnostics_and_all_detox_branches() {
     assert_eq!(dash_14.recommended_detox, DetoxPrescription::SkipDiscipline);
 
     // Fresh window with MSQ failures -> MsqDeconstructor
-    let (e2, _d2) = fixture_db("msq_detox");
+    let (mut e2, _d2) = fixture_db("msq_detox");
     for _ in 0..4 {
         insert_seed(
             &e2.conn,
@@ -192,12 +191,14 @@ fn diagnostics_and_all_detox_branches() {
         );
     }
     assert_eq!(
-        build_dashboard(&e2.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e2.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::MsqDeconstructor
     );
 
     // Fresh window with calculation slips -> CalcSprint
-    let (e3, _d3) = fixture_db("calc_detox");
+    let (mut e3, _d3) = fixture_db("calc_detox");
     for _ in 0..5 {
         insert_seed(
             &e3.conn,
@@ -217,22 +218,25 @@ fn diagnostics_and_all_detox_branches() {
         );
     }
     assert_eq!(
-        build_dashboard(&e3.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e3.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::CalcSprint
     );
 
     // Empty window -> SpeedLadder
-    let (e4, _d4) = fixture_db("speed_detox");
+    let (mut e4, _d4) = fixture_db("speed_detox");
     assert_eq!(
-        build_dashboard(&e4.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e4.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
 }
 
 #[test]
 fn window_cutoffs_and_skipped_exclusion() {
-    let (engine, _dir) = fixture_db("windows_and_skipped");
-    let conn = &engine.conn;
+    let (mut engine, _dir) = fixture_db("windows_and_skipped");
     let now = 1_766_000_000_000;
     let since_7d = now - 7 * MS_PER_DAY_MS;
     let since_30d = now - 30 * MS_PER_DAY_MS;
@@ -240,7 +244,7 @@ fn window_cutoffs_and_skipped_exclusion() {
     // Just before 7d cutoff: included in 14d dashboard bleed/quad/cal and 30d ROI, excluded from 7d detox.
     for _ in 0..3 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "coa.cache_mem",
                 q_type: "MCQ",
@@ -258,7 +262,7 @@ fn window_cutoffs_and_skipped_exclusion() {
     }
     // Exactly at 30d cutoff (inclusive) vs 1ms before (exclusive) for ROI.
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "ga.quant",
             q_type: "NAT",
@@ -274,7 +278,7 @@ fn window_cutoffs_and_skipped_exclusion() {
         },
     );
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "os.scheduling",
             q_type: "NAT",
@@ -292,7 +296,7 @@ fn window_cutoffs_and_skipped_exclusion() {
     // Synthetic corrupted skipped rows must be ignored by all 5 queries.
     for _ in 0..5 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "os.scheduling",
                 q_type: "MSQ",
@@ -309,7 +313,7 @@ fn window_cutoffs_and_skipped_exclusion() {
         );
     }
 
-    let d = build_dashboard(conn, now, 14).unwrap();
+    let d = build_dashboard(&mut engine.conn, now, 14).unwrap();
     assert_eq!(d.bleed.len(), 1);
     assert_eq!(d.bleed[0].topic_id, "coa.cache_mem");
     assert_eq!(d.bleed[0].marks_bled, 6.0);
@@ -332,29 +336,28 @@ fn window_cutoffs_and_skipped_exclusion() {
     assert!((ga_roi.mastery - os_roi.mastery).abs() < 1e-3);
 
     // Verify since_14d - 1 is excluded from bleed/quadrants/calibration in 7d dashboard, included in 14d.
-    let d7 = build_dashboard(conn, now, 7).unwrap();
+    let d7 = build_dashboard(&mut engine.conn, now, 7).unwrap();
     assert!(d7.bleed.is_empty());
     assert_eq!(d.bleed.len(), 1);
     assert!(d7.quadrants.is_empty());
     assert!(d7.calibration.is_empty());
 
     // Edge windows: window_days = 0 and huge window_days / tiny now_ms must not overflow.
-    let d_zero = build_dashboard(conn, now, 0).unwrap();
+    let d_zero = build_dashboard(&mut engine.conn, now, 0).unwrap();
     assert!(d_zero.bleed.is_empty());
-    let d_edge = build_dashboard(conn, 100, u32::MAX).unwrap();
+    let d_edge = build_dashboard(&mut engine.conn, 100, u32::MAX).unwrap();
     assert_eq!(d_edge.bleed.len(), 1);
 }
 
 #[test]
 fn bleed_quadrants_and_calibration_edge_cases() {
-    let (engine, _dir) = fixture_db("edges");
-    let conn = &engine.conn;
+    let (mut engine, _dir) = fixture_db("edges");
     let now = 1_766_000_000_000;
 
     // Equal rounded marks_bled (0.67) must tie-break by topic_id ASC.
     // Zero score_delta is excluded; non-GUESS negatives do not increment reckless_guesses.
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "os.scheduling",
             q_type: "MCQ",
@@ -370,7 +373,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
         },
     );
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "os.scheduling",
             q_type: "MCQ",
@@ -386,7 +389,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
         },
     );
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "coa.cache_mem",
             q_type: "MCQ",
@@ -404,7 +407,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
     // 2 more attempts on coa -> n=3, speed_ratio = 1.1030 (displays 1.1, classifies > 1.10).
     for _ in 0..2 {
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "coa.cache_mem",
                 q_type: "NAT",
@@ -422,7 +425,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
     }
     // Zero score_delta attempt + 10-attempt exact 0.70/1.10 boundary on ga.quant (with expected_ms=0 test on os).
     insert_seed(
-        conn,
+        &engine.conn,
         SeedAttempt {
             topic_id: "os.scheduling",
             q_type: "NAT",
@@ -440,7 +443,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
     for i in 0..10 {
         let correct = i64::from(i < 7);
         insert_seed(
-            conn,
+            &engine.conn,
             SeedAttempt {
                 topic_id: "ga.quant",
                 q_type: "NAT",
@@ -457,7 +460,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
         );
     }
 
-    let d_edges = build_dashboard(conn, now, 1).unwrap();
+    let d_edges = build_dashboard(&mut engine.conn, now, 1).unwrap();
     let bleed = &d_edges.bleed;
     assert_eq!(bleed.len(), 2);
     assert_eq!(bleed[0].topic_id, "coa.cache_mem");
@@ -483,7 +486,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
     assert_eq!(ga.quadrant, "FAST_RIGHT");
 
     // n=2 excluded, expected_ms=0 falls back to speed_ratio=1.0 once n=3.
-    let (e2, _d2) = fixture_db("quad_n2_zero");
+    let (mut e2, _d2) = fixture_db("quad_n2_zero");
     for _ in 0..2 {
         insert_seed(
             &e2.conn,
@@ -503,7 +506,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
         );
     }
     assert!(
-        build_dashboard(&e2.conn, now, 1)
+        build_dashboard(&mut e2.conn, now, 1)
             .unwrap()
             .quadrants
             .is_empty()
@@ -524,7 +527,7 @@ fn bleed_quadrants_and_calibration_edge_cases() {
             attempted_at_ms: now,
         },
     );
-    let q2 = build_dashboard(&e2.conn, now, 1).unwrap().quadrants;
+    let q2 = build_dashboard(&mut e2.conn, now, 1).unwrap().quadrants;
     assert_eq!(q2.len(), 1);
     assert_eq!(q2[0].speed_ratio, 1.0);
     assert_eq!(q2[0].quadrant, "FAST_RIGHT");
@@ -557,7 +560,7 @@ fn roi_lucky_guess_zero_mins_raw_tie_break_and_limits() {
     )
     .unwrap();
     drop(c);
-    let engine = StorageEngine::open(&user, &content, "dev_test".into()).unwrap();
+    let mut engine = StorageEngine::open(&user, &content, "dev_test".into()).unwrap();
     let now = 1_766_000_000_000;
 
     // Lucky guess (is_correct=1, fsrs_rating=1) must NOT inflate mastery.
@@ -580,7 +583,7 @@ fn roi_lucky_guess_zero_mins_raw_tie_break_and_limits() {
         );
     }
 
-    let roi_all = query_roi(&engine.conn, now, 100).unwrap();
+    let roi_all = query_roi(&mut engine.conn, now, 100).unwrap();
     let ids: Vec<&str> = roi_all.iter().map(|r| r.topic_id.as_str()).collect();
     // Both t.z and t.a round to 1.000, but unrounded t.z (1.0004) > t.a (1.0001).
     assert_eq!(ids, vec!["t.lucky", "t.z", "t.a", "t.zero_mins"]);
@@ -590,8 +593,8 @@ fn roi_lucky_guess_zero_mins_raw_tie_break_and_limits() {
     assert_eq!(roi_all[2].roi_marks_per_hr, 1.0);
     assert_eq!(roi_all[3].roi_marks_per_hr, 0.0);
 
-    assert!(query_roi(&engine.conn, now, 0).unwrap().is_empty());
-    assert_eq!(query_roi(&engine.conn, now, 2).unwrap().len(), 2);
+    assert!(query_roi(&mut engine.conn, now, 0).unwrap().is_empty());
+    assert_eq!(query_roi(&mut engine.conn, now, 2).unwrap().len(), 2);
 
     // One real Sure right raises FSRS-7 topic recall above 0.0 and lowers ROI below 4.0.
     insert_seed(
@@ -610,7 +613,7 @@ fn roi_lucky_guess_zero_mins_raw_tie_break_and_limits() {
             attempted_at_ms: now + 1000,
         },
     );
-    let roi_after = query_roi(&engine.conn, now + 1000, 100).unwrap();
+    let roi_after = query_roi(&mut engine.conn, now + 1000, 100).unwrap();
     let lucky_row = roi_after.iter().find(|r| r.topic_id == "t.lucky").unwrap();
     assert!(lucky_row.mastery > 0.0);
     assert!(lucky_row.roi_marks_per_hr < 4.0);
@@ -621,7 +624,7 @@ fn detox_priority_thresholds_and_serde() {
     let now = 1_766_000_000_000;
 
     // Priority: SkipDiscipline beats MsqDeconstructor + CalcSprint.
-    let (e1, _d1) = fixture_db("detox_prio");
+    let (mut e1, _d1) = fixture_db("detox_prio");
     for _ in 0..5 {
         insert_seed(
             &e1.conn,
@@ -641,12 +644,14 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e1.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e1.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SkipDiscipline
     );
 
     // Bleed 2.99 stays below 3.0; exact 9 * (-1/3) = 3.0 triggers SkipDiscipline.
-    let (e2, _d2) = fixture_db("detox_bleed_boundary");
+    let (mut e2, _d2) = fixture_db("detox_bleed_boundary");
     insert_seed(
         &e2.conn,
         SeedAttempt {
@@ -664,11 +669,13 @@ fn detox_priority_thresholds_and_serde() {
         },
     );
     assert_eq!(
-        build_dashboard(&e2.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e2.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
 
-    let (e3, _d3) = fixture_db("detox_bleed_exact");
+    let (mut e3, _d3) = fixture_db("detox_bleed_exact");
     for _ in 0..9 {
         insert_seed(
             &e3.conn,
@@ -688,12 +695,14 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e3.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e3.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SkipDiscipline
     );
 
     // MSQ: n=3 does not trigger; n=4 at 50% triggers; n=20 at 55% (11/20) does not trigger.
-    let (e4, _d4) = fixture_db("detox_msq_boundary");
+    let (mut e4, _d4) = fixture_db("detox_msq_boundary");
     for _ in 0..3 {
         insert_seed(
             &e4.conn,
@@ -713,7 +722,9 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e4.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e4.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
     insert_seed(
@@ -733,7 +744,9 @@ fn detox_priority_thresholds_and_serde() {
         },
     );
     assert_eq!(
-        build_dashboard(&e4.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e4.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::MsqDeconstructor
     );
 
@@ -755,11 +768,13 @@ fn detox_priority_thresholds_and_serde() {
         },
     );
     assert_eq!(
-        build_dashboard(&e4.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e4.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::MsqDeconstructor
     );
 
-    let (e5, _d5) = fixture_db("detox_msq_55");
+    let (mut e5, _d5) = fixture_db("detox_msq_55");
     for i in 0..20 {
         let correct = i64::from(i < 11);
         insert_seed(
@@ -780,12 +795,14 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e5.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e5.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
 
     // CalcSprint: wrong_n=4 ignored; 1/5 (20%) ignored; 2/8 (25%) triggers; non-SILLY_CALC ignored.
-    let (e6, _d6) = fixture_db("detox_calc_boundary");
+    let (mut e6, _d6) = fixture_db("detox_calc_boundary");
     for i in 0..4 {
         insert_seed(
             &e6.conn,
@@ -805,7 +822,9 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e6.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e6.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
     // 5th wrong (non-calc) -> 1/5 = 20% < 25%.
@@ -826,7 +845,9 @@ fn detox_priority_thresholds_and_serde() {
         },
     );
     assert_eq!(
-        build_dashboard(&e6.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e6.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::SpeedLadder
     );
     // Add 2 non-calc + 1 calc -> 2/8 = 25% exact triggers.
@@ -849,7 +870,9 @@ fn detox_priority_thresholds_and_serde() {
         );
     }
     assert_eq!(
-        build_dashboard(&e6.conn, now, 7).unwrap().recommended_detox,
+        build_dashboard(&mut e6.conn, now, 7)
+            .unwrap()
+            .recommended_detox,
         DetoxPrescription::CalcSprint
     );
 
@@ -864,7 +887,7 @@ fn detox_priority_thresholds_and_serde() {
         let json = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<DetoxPrescription>(&json).unwrap(), p);
     }
-    let d = build_dashboard(&e6.conn, now, 14).unwrap();
+    let d = build_dashboard(&mut e6.conn, now, 14).unwrap();
     let json = serde_json::to_string(&d).unwrap();
     assert_eq!(
         serde_json::from_str::<DiagnosticDashboard>(&json).unwrap(),

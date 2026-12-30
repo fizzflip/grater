@@ -147,13 +147,17 @@ fn maybe_transform_asset(
             .join(shard)
             .join(format!("{sha}.webp"))
     });
-    if let Some(cp) = &cache_path
-        && cp.is_file()
-        && let Ok(cached) = std::fs::read(cp)
-        && is_valid_webp(&cached)
-        && cached.len() <= src_bytes.len()
-    {
-        return Ok(cached);
+    if let Some(cp) = &cache_path {
+        match std::fs::read(cp) {
+            Ok(cached) if is_valid_webp(&cached) && cached.len() <= src_bytes.len() => {
+                return Ok(cached);
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("reading asset cache {}", cp.display()));
+            }
+        }
     }
 
     let tmp_dir = opts
@@ -198,7 +202,9 @@ fn maybe_transform_asset(
         if let Some(parent) = cp.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(cp, &chosen)?;
+        let cache_tmp = cp.with_extension(format!("webp.{}.tmp", std::process::id()));
+        std::fs::write(&cache_tmp, &chosen)?;
+        std::fs::rename(&cache_tmp, cp)?;
     }
     drop(tmp_guard);
     Ok(chosen)

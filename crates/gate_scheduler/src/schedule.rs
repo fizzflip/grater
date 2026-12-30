@@ -2,7 +2,10 @@
 
 use anyhow::{Context, Result, bail};
 use fsrs::{FSRS, MemoryState};
-use gate_domain::{AnswerSpec, ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload};
+use gate_domain::{
+    AnswerSpec, ConfidenceLevel, MS_PER_DAY_MS, QuestionType, SyncEventPayload,
+    days_to_exam_horizon,
+};
 use gate_storage::sql_i64_to_u64;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::str::FromStr;
@@ -31,7 +34,7 @@ pub struct AttemptRequest<'a> {
     pub confidence: ConfidenceLevel,
     pub elapsed_ms: u64,
     pub now_ms: i64,
-    pub exam_ms: i64,
+    pub exam_ms: Option<i64>,
 }
 
 pub fn evaluate_and_schedule(
@@ -56,14 +59,13 @@ pub fn evaluate_and_schedule_with_policy(
         confidence,
         elapsed_ms,
         now_ms,
-        exam_ms,
+        exam_ms: _,
     } = req;
     let session_id = session_id.clone();
     let item_id = *item_id;
     let confidence = *confidence;
     let elapsed_ms = *elapsed_ms;
     let now_ms = *now_ms;
-    let exam_ms = *exam_ms;
     let (
         topic_id,
         q_type_str,
@@ -150,8 +152,7 @@ pub fn evaluate_and_schedule_with_policy(
         None => (None, 0.0),
     };
 
-    let days_to_exam =
-        (exam_ms.saturating_sub(now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
+    let days_to_exam = days_to_exam_horizon(req.exam_ms, now_ms);
     let desired_r = policy.target(days_to_exam);
     let next = fsrs.next_states_with_elapsed_days(prev_state, desired_r, elapsed_days_f32)?;
     let chosen = match fsrs_rating {
@@ -182,7 +183,8 @@ pub fn evaluate_and_schedule_with_policy(
         let cap = ((days_to_exam as f32) * 0.4).floor().max(1.0);
         interval_days = interval_days.min(cap);
     }
-    let next_due_ms = now_ms + (f64::from(interval_days) * MS_PER_DAY_MS as f64).round() as i64;
+    let next_due_ms =
+        now_ms.saturating_add((f64::from(interval_days) * MS_PER_DAY_MS as f64).round() as i64);
     let attempt_id = ulid::Ulid::generate().to_string();
 
     let payload = SyncEventPayload::Attempt {

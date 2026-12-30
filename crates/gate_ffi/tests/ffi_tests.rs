@@ -1,14 +1,14 @@
 //! Integration tests for the coarse `gate_ffi` API against local SQLite.
 
 use gate_ffi::api::{
-    export_user_data, finish_sprint_session, get_asset_bytes, get_checkpoint_drill_ids,
-    get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date, get_mistakes,
-    get_question_annotation, get_question_answer, get_question_detail, get_saved_questions,
-    get_similar_questions, get_sprint_history, get_syllabus_progress, get_topic_cards,
-    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs,
-    import_user_data, init_engine, reset_progress, save_checkpoint, search_offline, set_exam_date,
-    set_question_bookmark, set_question_note, set_user_pref, start_sprint_session, submit_attempt,
-    tag_attempt_error,
+    export_user_data, export_user_data_to_file, finish_sprint_session, get_asset_bytes,
+    get_checkpoint_drill_ids, get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date,
+    get_mistakes, get_question_annotation, get_question_answer, get_question_detail,
+    get_saved_questions, get_similar_questions, get_sprint_history, get_syllabus_progress,
+    get_topic_cards, get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs,
+    import_user_data, import_user_data_from_file, init_engine, reset_progress, save_checkpoint,
+    search_offline, set_exam_date, set_question_bookmark, set_question_note, set_user_pref,
+    start_sprint_session, submit_attempt, tag_attempt_error,
 };
 use gate_storage::StorageEngine;
 use gate_test_support::{
@@ -632,6 +632,9 @@ fn design_support_commands_round_trip() {
     set_user_pref("onboarding_done".into(), "true".into()).unwrap();
     let ids = get_topic_question_ids("coa.cache_mem".into(), 3).unwrap();
     let sid = start_sprint_session("DAILY_SPRINT".into()).unwrap();
+    let cbt_sid = start_sprint_session("FULL_CBT".into()).unwrap();
+    assert!(!cbt_sid.is_empty());
+    assert!(start_sprint_session("MOCK".into()).is_err());
     assert!(start_sprint_session("BOGUS".into()).is_err());
     let q0 = get_question_detail(ids[0].clone()).unwrap();
     let wrong0 = match q0.q_type.as_str() {
@@ -987,6 +990,8 @@ fn export_and_import_backup_roundtrip_merge_replace_and_rejects_corrupt() {
     let _cp = save_checkpoint("Week 1".into()).unwrap();
 
     let backup_a = export_user_data().unwrap();
+    let export_file = dir.path().join("backup_file.json");
+    export_user_data_to_file(export_file.to_string_lossy().into_owned()).unwrap();
     let parsed_a: serde_json::Value = serde_json::from_str(&backup_a).unwrap();
     assert_eq!(parsed_a["version"], 4);
     assert!(parsed_a["sync_events"].as_array().unwrap().len() >= 7);
@@ -1013,27 +1018,46 @@ fn export_and_import_backup_roundtrip_merge_replace_and_rejects_corrupt() {
             .to_string()
             .contains("unsupported backup version 3")
     );
+    let type_err = import_user_data(
+        r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"ERROR_TAG","payload_json":"{\"event\":\"PREF_UPDATED\",\"key\":\"k\",\"val_json\":\"1\"}","created_at_ms":1}]}"#.into(),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(type_err.contains("event_type mismatch"), "got: {type_err}");
+    let date_err = import_user_data(
+        r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"PREF","payload_json":"{\"event\":\"PREF_UPDATED\",\"key\":\"exam_date_iso\",\"val_json\":\"\\\"not-a-date\\\"\"}","created_at_ms":1}]}"#.into(),
+        true,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
-        import_user_data(
-            r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"ERROR_TAG","payload_json":"{\"type\":\"PrefUpdated\",\"key\":\"k\",\"val_json\":\"1\"}","created_at_ms":1}]}"#.into(),
-            false
-        )
-        .is_err()
+        date_err.contains("invalid exam_date_iso"),
+        "got: {date_err}"
     );
+    let stab_err = import_user_data(
+        r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"ATTEMPT","payload_json":"{\"event\":\"ATTEMPT\",\"attempt_id\":\"a1\",\"session_id\":null,\"item_id\":\"q_mcq\",\"topic_id\":\"coa.cache_mem\",\"q_type\":\"MCQ\",\"marks\":1,\"score_delta\":0.0,\"is_correct\":true,\"is_skipped\":false,\"elapsed_ms\":1000,\"expected_ms\":60000,\"confidence\":\"SURE\",\"fsrs_rating\":3,\"prev_state\":null,\"elapsed_days_f32\":0.0,\"new_stability\":-1.0,\"new_stability_fast\":1.0,\"new_difficulty\":5.0,\"next_due_ms\":1000}","created_at_ms":1}]}"#.into(),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
-        import_user_data(
-            r#"{"version":4,"sync_events":[{"event_id":"e1","device_id":"d","event_type":"PREF","payload_json":"{\"type\":\"PrefUpdated\",\"key\":\"exam_date_iso\",\"val_json\":\"\\\"not-a-date\\\"\"}","created_at_ms":1}]}"#.into(),
-            true
-        )
-        .is_err()
+        stab_err.contains("invalid new_stability"),
+        "got: {stab_err}"
     );
+    let dup_err = import_user_data(
+        r#"{"version":4,"sync_events":[{"event_id":"dup","device_id":"d","event_type":"PREF","payload_json":"{\"event\":\"PREF_UPDATED\",\"key\":\"a\",\"val_json\":\"1\"}","created_at_ms":1},{"event_id":"dup","device_id":"d","event_type":"PREF","payload_json":"{\"event\":\"PREF_UPDATED\",\"key\":\"b\",\"val_json\":\"2\"}","created_at_ms":2}]}"#.into(),
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(dup_err.contains("conflicting payload"), "got: {dup_err}");
     assert_eq!(get_saved_questions(None, 50).unwrap().len(), 1);
 
-    // Merge import adds Device A events while keeping Device B's q_legacy_null bookmark.
-    let s1 = import_user_data(backup_a.clone(), false).unwrap();
-    assert!(!s1.replaced_existing);
-    assert!(s1.imported_events >= 7);
-    assert_eq!(s1.skipped_duplicates, 0);
+    // Streaming file import merges Device A's backup without large bridge strings.
+    let sf = import_user_data_from_file(export_file.to_string_lossy().into_owned(), false).unwrap();
+    assert!(!sf.replaced_existing);
+    assert!(sf.imported_events >= 7, "got: {sf:?}");
     assert_eq!(get_saved_questions(None, 50).unwrap().len(), 2);
     assert_eq!(get_checkpoints().unwrap().len(), 1);
     assert_eq!(get_sprint_history(10).unwrap().len(), 1);
@@ -1045,19 +1069,170 @@ fn export_and_import_backup_roundtrip_merge_replace_and_rejects_corrupt() {
     );
 
     // Re-importing the exact same backup is idempotent (all duplicates skipped).
+    let s1 = import_user_data(backup_a.clone(), false).unwrap();
+    assert!(!s1.replaced_existing);
+    assert_eq!(s1.imported_events, 0);
+    assert_eq!(s1.skipped_duplicates, sf.imported_events);
     let s2 = import_user_data(backup_a.clone(), false).unwrap();
     assert_eq!(s2.imported_events, 0);
-    assert_eq!(s2.skipped_duplicates, s1.imported_events);
-    assert_eq!(s2.total_events, s1.total_events);
+    assert_eq!(s2.skipped_duplicates, sf.imported_events);
+    assert_eq!(s2.total_events, sf.total_events);
 
     // Replace import wipes Device B's q_legacy_null bookmark and restores Device A verbatim.
     let s3 = import_user_data(backup_a, true).unwrap();
     assert!(s3.replaced_existing);
-    assert_eq!(s3.imported_events, s1.imported_events);
+    assert_eq!(s3.imported_events, sf.imported_events);
     assert_eq!(s3.skipped_duplicates, 0);
     let saved_after = get_saved_questions(None, 50).unwrap();
     assert_eq!(saved_after.len(), 1);
     assert_eq!(saved_after[0].item_id, "q_mcq");
     assert_eq!(saved_after[0].note_text, "Backup note");
     assert_eq!(get_exam_date().unwrap().as_deref(), Some("2027-02-07"));
+}
+
+#[test]
+fn remediation_regressions_sessions_similarity_snippets_and_init_validation() {
+    let _guard = lock_runtime();
+    let dir = TempDirGuard::new("ffi_remediation_reg");
+    let content = dir.path().join("content.db");
+    let user = dir.path().join("user.db");
+    let conn =
+        StorageEngine::create_content_db(&content, "ffi-reg", "test", 1_766_000_000_000).unwrap();
+    conn.execute(
+        "INSERT INTO topics (id, domain, title, cs_weight, est_study_mins, deprecated_2027)
+         VALUES ('coa.cache_mem','coa','Cache',3.0,60,0),
+                ('os.sched','os','Scheduling',2.0,45,0)",
+        [],
+    )
+    .unwrap();
+    let assets_bin = dir.path().join("assets.bin");
+    std::fs::write(&assets_bin, b"RIFF\x00\x00\x00\x00WEBPx").unwrap();
+    // q_img_a and q_img_b share AST JSON keys ("paragraph", "asset_image") and a
+    // SHA-256-like asset_id, with completely disjoint plain text across topics.
+    // q_real_match shares actual text ("associative cache hit") with q_img_a.
+    let shared_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    conn.execute(
+        "INSERT INTO questions (
+            id, topic_id, q_type, marks, neg_marks, expected_secs, difficulty,
+            gradeable, source_label, year, deprecated_2027, answer_source,
+            prompt_ast, answer_json, solution_ast
+         ) VALUES
+            ('q_img_a','coa.cache_mem','MCQ',2,-0.6667,165,3,1,'S1',2025,0,'OFFICIAL',
+             ?1,'{\"mode\":\"mcq\",\"alternatives\":[0]}','[]'),
+            ('q_img_b','coa.cache_mem','MCQ',2,-0.6667,165,3,1,'S1',2024,0,'OFFICIAL',
+             ?2,'{\"mode\":\"mcq\",\"alternatives\":[0]}','[]'),
+            ('q_real_match','coa.cache_mem','MCQ',2,-0.6667,165,3,1,'S1',2023,0,'OFFICIAL',
+             '[{\"t\":\"paragraph\",\"inlines\":[{\"t\":\"text\",\"v\":\"Direct associative cache hit rate\"}]}]',
+             '{\"mode\":\"mcq\",\"alternatives\":[0]}','[]')",
+        params![
+            format!(
+                r#"[{{"t":"paragraph","inlines":[{{"t":"text","v":"associative cache hit latency"}}]}},{{"t":"asset_image","asset_id":"{shared_hash}","alt":"diagram"}}]"#
+            ),
+            format!(
+                r#"[{{"t":"paragraph","inlines":[{{"t":"text","v":"preemptive round robin quantum"}}]}},{{"t":"asset_image","asset_id":"{shared_hash}","alt":"diagram"}}]"#
+            ),
+        ],
+    )
+    .unwrap();
+    // Long (>100 char) non-ASCII body containing an ASCII needle late in the text.
+    let long_utf8_body = format!(
+        "{} pipelined {} hazard detection",
+        "αβγδ".repeat(35),
+        "δεζθ".repeat(10)
+    );
+    conn.execute(
+        "INSERT INTO search_fts (entity_type, entity_id, topic_id, title, body)
+         VALUES
+            ('QUESTION','q_img_a','coa.cache_mem','UTF8 Pipe',?1),
+            ('QUESTION','q_img_b','coa.cache_mem','Paragraph Asset',?2),
+            ('QUESTION','q_real_match','coa.cache_mem','Cache Hit','Direct associative cache hit rate')",
+        params![
+            long_utf8_body,
+            format!("paragraph asset_image {shared_hash} preemptive round robin quantum"),
+        ],
+    )
+    .unwrap();
+    drop(conn);
+
+    // Invalid exam_date_iso must fail before creating user.db on disk.
+    let init_err = init_engine(
+        user.to_string_lossy().into_owned(),
+        content.to_string_lossy().into_owned(),
+        assets_bin.to_string_lossy().into_owned(),
+        0,
+        -1,
+        "dev_reg".into(),
+        "not-a-date".into(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        init_err.contains("exam_date") || init_err.contains("YYYY-MM-DD"),
+        "unexpected error: {init_err}"
+    );
+    assert!(
+        !user.exists(),
+        "invalid init_engine must not create user.db"
+    );
+
+    init_engine(
+        user.to_string_lossy().into_owned(),
+        content.to_string_lossy().into_owned(),
+        assets_bin.to_string_lossy().into_owned(),
+        0,
+        -1,
+        "dev_reg".into(),
+        "2027-02-07".into(),
+    )
+    .unwrap();
+
+    // FULL_CBT is accepted; deprecated MOCK is rejected.
+    let cbt_id = start_sprint_session("FULL_CBT".into()).unwrap();
+    assert!(!cbt_id.is_empty());
+    let mock_err = start_sprint_session("MOCK".into()).unwrap_err().to_string();
+    assert!(
+        mock_err.contains("MOCK") || mock_err.contains("session mode"),
+        "got: {mock_err}"
+    );
+
+    // Similarity uses extracted AST text only, ignoring JSON keys and shared asset hashes.
+    let sim = get_similar_questions("q_img_a".into(), 5).unwrap();
+    let sim_ids: Vec<&str> = sim.iter().map(|s| s.entity_id.as_str()).collect();
+    assert!(
+        sim_ids.contains(&"q_real_match"),
+        "expected q_real_match in {sim_ids:?}"
+    );
+    assert!(
+        !sim_ids.contains(&"q_img_b"),
+        "shared JSON keys/asset_id must not match q_img_b: {sim_ids:?}"
+    );
+
+    // ASCII needle inside a long non-ASCII body produces a centered snippet containing the needle.
+    let hits = search_offline("pipelined".into(), 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(
+        hits[0].snippet.contains("pipelined"),
+        "snippet missed needle: {:?}",
+        hits[0].snippet
+    );
+
+    // Also verify real-corpus CS-2025-S2-Q1 when pack is compiled locally.
+    let root = repo_root(env!("CARGO_MANIFEST_DIR"));
+    if let (Some(c_real), Some(a_real)) = (compiled_content_db(&root), compiled_assets_bin(&root)) {
+        let user_real = dir.path().join("user_real.db");
+        init_engine(
+            user_real.to_string_lossy().into_owned(),
+            c_real.to_string_lossy().into_owned(),
+            a_real.to_string_lossy().into_owned(),
+            0,
+            -1,
+            "dev_reg_real".into(),
+            "2027-02-07".into(),
+        )
+        .unwrap();
+        let real_sim = get_similar_questions("CS-2025-S2-Q1".into(), 5).unwrap();
+        for hit in &real_sim {
+            assert_ne!(hit.entity_id, "CS-2025-S2-Q1");
+        }
+    }
 }

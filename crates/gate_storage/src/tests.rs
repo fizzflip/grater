@@ -1,5 +1,7 @@
 use super::*;
-use gate_domain::{AnswerTier, ErrorCategory, MS_PER_DAY_MS, MemoryStateSnapshot, QuestionType};
+use gate_domain::{
+    AnswerTier, ErrorCategory, MS_PER_DAY_MS, MemoryStateSnapshot, QuestionType, SessionMode,
+};
 use gate_test_support::TempDirGuard;
 
 fn temp_engine(name: &str, device_id: &str) -> (StorageEngine, TempDirGuard) {
@@ -845,6 +847,15 @@ fn enum_strings_match_sql_migration_files() {
             "content sql missing {needle}"
         );
     }
+    for m in [
+        SessionMode::DailySprint,
+        SessionMode::TopicDrill,
+        SessionMode::FullCbt,
+        SessionMode::Detox,
+    ] {
+        let needle = format!("'{}'", m.as_str());
+        assert!(user_sql.contains(&needle), "user sql missing {needle}");
+    }
 }
 
 #[test]
@@ -1118,15 +1129,16 @@ fn lww_bookmark_note_and_fsrs_out_of_order_and_single_baseline_guards() {
         ts + 1000,
         &cp2,
     );
-    let baselines: i64 = dev_b
+    let (total_cps, baselines): (i64, i64) = dev_b
         .conn
         .query_row(
-            "SELECT COUNT(*) FROM diagnostic_checkpoints WHERE is_baseline = 1",
+            "SELECT COUNT(*), COALESCE(SUM(is_baseline), 0) FROM diagnostic_checkpoints",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(baselines, 1);
+    // Both devices' checkpoint snapshots are preserved; the later one is demoted to is_baseline = 0.
+    assert_eq!((total_cps, baselines), (2, 1));
 
     // Negative attempts_n rejected by CHECK constraint.
     assert!(
@@ -1273,13 +1285,13 @@ fn upgrades_populated_v010_user_db_to_latest() {
         tx.commit().unwrap();
     }
 
-    // Open with production v0.2.0 StorageEngine::open (runs 006 + 007 automatically).
+    // Open with production StorageEngine::open (runs 006 + 007 + 008 automatically).
     let mut engine = StorageEngine::open(&user_path, &content_path, "dev_v020".into()).unwrap();
     let ver: i64 = engine
         .conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver, 7);
+    assert_eq!(ver, 8);
     for (tbl, expected) in [
         ("sync_events", 5i64),
         ("attempts", 1),
@@ -1338,7 +1350,7 @@ fn upgrades_populated_v010_user_db_to_latest() {
         .conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver2, 7);
+    assert_eq!(ver2, 8);
     let bookmarks: i64 = reopened
         .conn
         .query_row("SELECT COUNT(*) FROM question_bookmarks", [], |r| r.get(0))

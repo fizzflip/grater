@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1669721422;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1905157926;
 
 // Section: executor
 
@@ -74,6 +74,41 @@ fn wire__crate__api__export_user_data_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::export_user_data()?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__export_user_data_to_file_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "export_user_data_to_file",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dest_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::export_user_data_to_file(api_dest_path)?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -831,6 +866,45 @@ fn wire__crate__api__import_user_data_impl(
                     (move || {
                         let output_ok =
                             crate::api::import_user_data(api_backup_json, api_replace_existing)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__import_user_data_from_file_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "import_user_data_from_file",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_src_path = <String>::sse_decode(&mut deserializer);
+            let api_replace_existing = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::import_user_data_from_file(
+                            api_src_path,
+                            api_replace_existing,
+                        )?;
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
@@ -2154,39 +2228,41 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__export_user_data_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__finish_sprint_session_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__get_asset_bytes_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__get_checkpoint_drill_ids_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__get_checkpoints_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__get_daily_plan_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__get_diagnostics_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__get_exam_date_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__get_mistakes_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__get_question_annotation_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__get_question_answer_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__get_saved_questions_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__get_similar_questions_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__get_sprint_history_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__get_syllabus_progress_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__get_topic_cards_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__get_topic_questions_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__get_topic_titles_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__get_user_prefs_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__import_user_data_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__save_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__set_question_bookmark_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__set_question_note_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__start_sprint_session_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__export_user_data_to_file_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__finish_sprint_session_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__get_asset_bytes_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__get_checkpoint_drill_ids_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__get_checkpoints_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__get_daily_plan_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__get_diagnostics_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__get_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__get_mistakes_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__get_question_annotation_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__get_question_answer_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__get_question_detail_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__get_saved_questions_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__get_similar_questions_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__get_sprint_history_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__get_syllabus_progress_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__get_topic_cards_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__get_topic_question_ids_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__get_topic_questions_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__get_topic_titles_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__get_user_prefs_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__import_user_data_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__import_user_data_from_file_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__init_engine_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__reset_progress_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__save_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__search_offline_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__set_exam_date_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__set_question_bookmark_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__set_question_note_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__set_user_pref_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__start_sprint_session_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__submit_attempt_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__tag_attempt_error_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

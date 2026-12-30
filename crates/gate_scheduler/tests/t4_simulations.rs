@@ -278,7 +278,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
                     confidence: ConfidenceLevel::Sure,
                     elapsed_ms: 0,
                     now_ms: now,
-                    exam_ms: exam,
+                    exam_ms: Some(exam),
                 },
             )
             .is_err(),
@@ -296,7 +296,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
                 confidence: ConfidenceLevel::Sure,
                 elapsed_ms: 60_000,
                 now_ms: now,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .is_err()
@@ -313,7 +313,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             confidence: ConfidenceLevel::Guess,
             elapsed_ms: 20_000,
             now_ms: now,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -331,7 +331,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 80_000,
             now_ms: now + 1000,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -348,7 +348,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 90_000,
             now_ms: now + 2000,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -363,7 +363,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
     )
     .unwrap();
 
-    let plan_mcq = build_daily_plan(&eng.conn, &fsrs, 60, now + 4000, exam).unwrap();
+    let plan_mcq = build_daily_plan(&mut eng.conn, &fsrs, 60, now + 4000, Some(exam)).unwrap();
     assert!(
         plan_mcq
             .items
@@ -410,7 +410,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
                 confidence: ConfidenceLevel::Fifty,
                 elapsed_ms: 90_000,
                 now_ms: now + 10_000 + i as i64 * 1000,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
@@ -427,7 +427,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             .unwrap();
         }
     }
-    let plan_nat = build_daily_plan(&eng.conn, &fsrs, 60, now + 20_000, exam).unwrap();
+    let plan_nat = build_daily_plan(&mut eng.conn, &fsrs, 60, now + 20_000, Some(exam)).unwrap();
     let nat_detox: Vec<_> = plan_nat
         .items
         .iter()
@@ -452,12 +452,12 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 80_000,
             now_ms: now + 30_000,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
     eng.record_event(now + 30_000, &p_detox_done).unwrap();
-    let plan_after = build_daily_plan(&eng.conn, &fsrs, 60, now + 31_000, exam).unwrap();
+    let plan_after = build_daily_plan(&mut eng.conn, &fsrs, 60, now + 31_000, Some(exam)).unwrap();
     assert!(
         !plan_after
             .items
@@ -468,7 +468,7 @@ fn all_four_buckets_detox_switch_and_lucky_guess_mastery() {
 
     // 7. Budget invariants across 0 / 10 / 30 / 60 / 90 / 120 mins.
     for budget in [0u32, 10, 30, 60, 90, 120] {
-        let p = build_daily_plan(&eng.conn, &fsrs, budget, now + 31_000, exam).unwrap();
+        let p = build_daily_plan(&mut eng.conn, &fsrs, budget, now + 31_000, Some(exam)).unwrap();
         let effective = budget.max(10);
         let sum_secs: u32 = p.items.iter().map(|i| i.est_secs).sum();
         assert!(
@@ -514,9 +514,10 @@ fn sim_47_day_exam_countdown() {
         let now_ms = start_ms + day * MS_PER_DAY_MS;
         let days_left = 47 - day;
         let t0 = Instant::now();
-        let plan = build_daily_plan(&eng.conn, &fsrs, 60, now_ms, exam_ms).unwrap();
+        let plan = build_daily_plan(&mut eng.conn, &fsrs, 60, now_ms, Some(exam_ms)).unwrap();
         plan_total_ms += t0.elapsed().as_secs_f64() * 1000.0;
-        let plan_repeat = build_daily_plan(&eng.conn, &fsrs, 60, now_ms, exam_ms).unwrap();
+        let plan_repeat =
+            build_daily_plan(&mut eng.conn, &fsrs, 60, now_ms, Some(exam_ms)).unwrap();
         assert_eq!(plan_signature(&plan), plan_signature(&plan_repeat));
         assert_eq!(plan.target_retention, target_retention(days_left));
         if retentions_seen.last() != Some(&plan.target_retention) {
@@ -589,7 +590,7 @@ fn sim_47_day_exam_countdown() {
                     confidence: conf,
                     elapsed_ms,
                     now_ms: ts,
-                    exam_ms,
+                    exam_ms: Some(exam_ms),
                 },
             )
             .unwrap();
@@ -637,12 +638,26 @@ fn sim_47_day_exam_countdown() {
 
     let pre = dump_user_state(&eng);
     let plan_pre = plan_signature(
-        &build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - MS_PER_DAY_MS, exam_ms).unwrap(),
+        &build_daily_plan(
+            &mut eng.conn,
+            &fsrs,
+            60,
+            exam_ms - MS_PER_DAY_MS,
+            Some(exam_ms),
+        )
+        .unwrap(),
     );
     eng.replay_all_events().unwrap();
     let post = dump_user_state(&eng);
     let plan_post = plan_signature(
-        &build_daily_plan(&eng.conn, &fsrs, 60, exam_ms - MS_PER_DAY_MS, exam_ms).unwrap(),
+        &build_daily_plan(
+            &mut eng.conn,
+            &fsrs,
+            60,
+            exam_ms - MS_PER_DAY_MS,
+            Some(exam_ms),
+        )
+        .unwrap(),
     );
     assert_eq!(pre, post);
     assert_eq!(plan_pre, plan_post);

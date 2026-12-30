@@ -2,7 +2,10 @@
 
 use anyhow::Result;
 use fsrs::{FSRS, MemoryState};
-use gate_domain::{DetoxPrescription, MS_PER_DAY_MS, QuestionType, classify_detox};
+use gate_domain::{
+    DetoxPrescription, MS_PER_DAY_MS, QuestionType, SPEED_RATIO_SLOW_THRESHOLD, classify_detox,
+    days_to_exam_horizon,
+};
 use gate_storage::{query_detox_metrics, sql_i64_to_u32};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -97,7 +100,7 @@ pub fn score_and_select_plan(
     candidates: &[ItemPlanInput],
     detox: &DetoxPlanInput,
 ) -> DailyPlan {
-    let budget_secs = budget_mins.max(10) * 60;
+    let budget_secs = budget_mins.max(10).saturating_mul(60);
     let detox_cap = (f64::from(budget_secs) * cfg.detox_budget_ratio.clamp(0.0, 0.5)) as u32;
     let mut topic_used: HashMap<&str, usize> = HashMap::new();
     let mut seen_ids: HashSet<&str> = HashSet::new();
@@ -330,11 +333,11 @@ pub fn score_and_select_plan(
 
 /// Deterministic, finite-horizon MEMS + cross-bucket matroid daily queue. No `ORDER BY RANDOM()`.
 pub fn build_daily_plan(
-    conn: &Connection,
+    conn: &mut Connection,
     fsrs: &FSRS,
     budget_mins: u32,
     now_ms: i64,
-    exam_ms: i64,
+    exam_ms: Option<i64>,
 ) -> Result<DailyPlan> {
     build_daily_plan_with_config(
         conn,
@@ -348,15 +351,14 @@ pub fn build_daily_plan(
 
 /// Like [`build_daily_plan`] with an explicit [`SchedulerConfig`] (used by Successive Halving).
 pub fn build_daily_plan_with_config(
-    conn: &Connection,
+    conn: &mut Connection,
     fsrs: &FSRS,
     budget_mins: u32,
     now_ms: i64,
-    exam_ms: i64,
+    exam_ms: Option<i64>,
     cfg: &SchedulerConfig,
 ) -> Result<DailyPlan> {
-    let days_to_exam =
-        (exam_ms.saturating_sub(now_ms) as f64 / MS_PER_DAY_MS as f64).floor() as i64;
+    let days_to_exam = days_to_exam_horizon(exam_ms, now_ms);
     let desired_r = cfg.retention_policy.target(days_to_exam);
     let since_7d = now_ms.saturating_sub(7 * MS_PER_DAY_MS);
 
@@ -364,16 +366,20 @@ pub fn build_daily_plan_with_config(
     let topic_states = ensure_topic_fsrs_states(conn, fsrs)?;
 
     // 2. Load focus domains, 7d CONCEPT_GAP topics, and active topic metadata + prereq DAG.
-    let focus_domains: HashSet<String> = conn
+    let focus_raw: Option<String> = conn
         .query_row(
             "SELECT val_json FROM user_prefs WHERE key = 'focus_subjects'",
             [],
             |r| r.get::<_, String>(0),
         )
-        .optional()?
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .map(|list| list.into_iter().collect())
-        .unwrap_or_default();
+        .optional()?;
+    let focus_domains: HashSet<String> = match focus_raw {
+        Some(raw) => serde_json::from_str::<Vec<String>>(&raw)
+            .map_err(|e| anyhow::anyhow!("invalid focus_subjects pref JSON: {e}"))?
+            .into_iter()
+            .collect(),
+        None => HashSet::new(),
+    };
 
     let mut topic_inputs: HashMap<String, TopicPlanInput> = HashMap::new();
     {
@@ -392,7 +398,7 @@ pub fn build_daily_plan_with_config(
         })? {
             let (id, domain, cs_weight, est_study_mins) = row?;
             let (r_now, delta_r_exam) =
-                topic_delta_r_at_exam(fsrs, topic_states.get(&id).copied(), now_ms, days_to_exam);
+                topic_delta_r_at_exam(fsrs, topic_states.get(&id).copied(), now_ms, days_to_exam)?;
             let focus_boosted = focus_domains.contains(&domain);
             topic_inputs.insert(
                 id,
@@ -532,15 +538,20 @@ pub fn build_daily_plan_with_config(
         DetoxPrescription::SpeedLadder => {
             "SELECT topic_id FROM attempts
              WHERE attempted_at_ms >= ?1 AND is_skipped = 0 AND expected_ms > 0
-               AND (CAST(elapsed_ms AS REAL) / expected_ms) > 1.10
+               AND (CAST(elapsed_ms AS REAL) / expected_ms) > ?2
              GROUP BY topic_id
              ORDER BY COUNT(*) DESC, topic_id ASC"
         }
     };
-    let culprit_topics: Vec<String> = conn
-        .prepare_cached(culprit_sql)?
-        .query_map(params![since_7d], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let culprit_topics: Vec<String> = if prescription == DetoxPrescription::SpeedLadder {
+        conn.prepare_cached(culprit_sql)?
+            .query_map(params![since_7d, SPEED_RATIO_SLOW_THRESHOLD], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        conn.prepare_cached(culprit_sql)?
+            .query_map(params![since_7d], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
 
     // 5. Load candidate gradeable active questions (single scan).
     let mut candidates: Vec<ItemPlanInput> = Vec::new();
@@ -558,7 +569,7 @@ pub fn build_daily_plan_with_config(
             let topic_id: String = r.get(1)?;
             let domain: String = r.get(2)?;
             let qt_str: String = r.get(3)?;
-            let year: i64 = r.get(4)?;
+            let year: i64 = r.get::<_, Option<i64>>(4)?.unwrap_or(0);
             let est_secs = sql_i64_to_u32(5, r.get::<_, i64>(5)?)?;
             let state_opt: Option<(f64, f64, f64, i64)> = match r.get::<_, Option<f64>>(6)? {
                 Some(s) => Some((s, r.get(7)?, r.get(8)?, r.get(9)?)),
@@ -579,7 +590,7 @@ pub fn build_daily_plan_with_config(
                         difficulty: d as f32,
                     };
                     let (r_now, delta) = if active_fm || elapsed >= SAME_DAY_REPEAT_CUTOFF_DAYS {
-                        delta_r_at_exam(fsrs, ms, elapsed, days_to_exam, desired_r)
+                        delta_r_at_exam(fsrs, ms, elapsed, days_to_exam, desired_r)?
                     } else {
                         (
                             fsrs.current_retrievability(ms, elapsed).clamp(0.0, 1.0),

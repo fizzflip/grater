@@ -6,13 +6,13 @@ use gate_analytics::build_dashboard_with_recalls;
 use gate_domain::{
     BASELINE_CHECKPOINT_ATTEMPTS, MS_PER_DAY_MS, SyncEventPayload, TOPIC_MASTERED_THRESHOLD, now_ms,
 };
-use gate_scheduler::{topic_retrievabilities, topic_retrievabilities_readonly};
+use gate_scheduler::topic_retrievabilities_in_tx;
 use gate_storage::sql_i64_to_u32;
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use crate::dto::{CheckpointSnapshot, DiagnosticCheckpointDto, SubjectMasteryDto};
-use crate::runtime::{RwEngine, with_rw, with_user_ro, with_user_ro_fsrs};
+use crate::runtime::{RwEngine, with_rw, with_user_ro, with_user_ro_fsrs_mut};
 
 const CHECKPOINT_WINDOW_DAYS: u32 = 30;
 
@@ -23,26 +23,28 @@ fn build_checkpoint_snapshot(
 ) -> Result<(u32, CheckpointSnapshot)> {
     let since_ms =
         ts_ms.saturating_sub(i64::from(CHECKPOINT_WINDOW_DAYS).saturating_mul(MS_PER_DAY_MS));
-    let (attempts_n_i64, win_n_i64, win_correct_i64): (i64, i64, i64) = conn.query_row(
-        "SELECT
-            COUNT(*),
-            COALESCE(SUM(CASE WHEN attempted_at_ms >= ?1 THEN 1 ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN attempted_at_ms >= ?1 AND is_correct = 1 THEN 1 ELSE 0 END), 0)
-         FROM attempts
-         WHERE is_skipped = 0",
-        params![since_ms],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+    let (attempts_n_i64, win_n_i64, win_correct_i64, total_bleed_raw): (i64, i64, i64, f64) = conn
+        .query_row(
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN attempted_at_ms >= ?1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN attempted_at_ms >= ?1 AND is_correct = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(ABS(SUM(CASE WHEN attempted_at_ms >= ?1 AND score_delta < 0 THEN score_delta ELSE 0.0 END)), 0.0)
+             FROM attempts
+             WHERE is_skipped = 0",
+            params![since_ms],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
     let attempts_n = sql_i64_to_u32(0, attempts_n_i64)?;
     let accuracy_pct = if win_n_i64 > 0 {
         (win_correct_i64 as f64 / win_n_i64 as f64) * 100.0
     } else {
         0.0
     };
-    // Compute live FSRS-7 topic retrievabilities exactly once and share with dashboard.
-    let recalls = topic_retrievabilities(conn, fsrs, ts_ms)?;
+    let total_bleed = (total_bleed_raw * 100.0).round() / 100.0;
+    // Caller already materialized topic_fsrs_states on non-skipped submit; fold cleanly without writing.
+    let recalls = topic_retrievabilities_in_tx(conn, fsrs, ts_ms)?;
     let dash = build_dashboard_with_recalls(conn, ts_ms, CHECKPOINT_WINDOW_DAYS, &recalls)?;
-    let total_bleed = dash.bleed.iter().map(|b| b.marks_bled).sum::<f64>();
     let false_mastery_hits = dash
         .calibration
         .iter()
@@ -81,7 +83,7 @@ fn build_checkpoint_snapshot(
         entry.2 += 1;
         entry.3 += r * 100.0;
     }
-    let topics_total = active_topics.len() as u32;
+    let topics_total = u32::try_from(active_topics.len()).context("topics_total overflow")?;
     let mean_recall_pct = if topics_total > 0 {
         (recall_sum / f64::from(topics_total)) * 100.0
     } else {
@@ -197,8 +199,8 @@ pub(crate) fn save_checkpoint_inner(label: String) -> Result<DiagnosticCheckpoin
     } else {
         trimmed
     };
-    let ts_ms = now_ms();
     with_rw(move |rt| {
+        let ts_ms = now_ms();
         let attempts_n: i64 = rt.storage.conn.query_row(
             "SELECT COUNT(*) FROM attempts WHERE is_skipped = 0",
             [],
@@ -259,13 +261,14 @@ pub(crate) fn get_checkpoints_inner() -> Result<Vec<DiagnosticCheckpointDto>> {
 /// (balanced per domain via `ROW_NUMBER()`) and weak high-weight active topics (batched query).
 pub(crate) fn get_checkpoint_drill_ids_inner(limit: u32) -> Result<Vec<String>> {
     let cap = limit.clamp(1, 25) as usize;
-    with_user_ro_fsrs(move |conn, fsrs| {
+    with_user_ro_fsrs_mut(move |conn, fsrs| {
+        let tx = conn.transaction()?;
         let now = now_ms();
         let mut by_domain: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut used: HashSet<String> = HashSet::new();
 
         {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "WITH latest AS (
                     SELECT item_id, is_correct, is_skipped, error_tag,
                            ROW_NUMBER() OVER (
@@ -306,10 +309,10 @@ pub(crate) fn get_checkpoint_drill_ids_inner(limit: u32) -> Result<Vec<String>> 
         }
 
         if used.len() < cap {
-            let recalls = topic_retrievabilities_readonly(conn, fsrs, now)?;
+            let recalls = topic_retrievabilities_in_tx(&tx, fsrs, now)?;
             let mut weak_topics: Vec<(String, String, f64, f64)> = {
-                let mut stmt = conn.prepare_cached(
-                    "SELECT id, domain, cs_weight FROM content.topics WHERE deprecated_2027 = 0",
+                let mut stmt = tx.prepare_cached(
+                    "SELECT id, domain, cs_weight FROM content.topics WHERE deprecated_2027 = 0 AND cs_weight > 0",
                 )?;
                 stmt.query_map([], |r| {
                     let tid: String = r.get(0)?;
@@ -353,7 +356,7 @@ pub(crate) fn get_checkpoint_drill_ids_inner(limit: u32) -> Result<Vec<String>> 
                      )
                      SELECT id, domain FROM ranked WHERE trn <= 3 ORDER BY trn ASC, id ASC"
                 );
-                let mut stmt = conn.prepare(&sql)?;
+                let mut stmt = tx.prepare(&sql)?;
                 let params_vec: Vec<&dyn rusqlite::ToSql> = chosen
                     .iter()
                     .map(|(tid, _)| tid as &dyn rusqlite::ToSql)

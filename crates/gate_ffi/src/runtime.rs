@@ -12,16 +12,19 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use crate::asset_store::AssetStore;
 use crate::date::parse_exam_date_ms;
 use crate::dto::{ImportSummaryDto, UserPrefDto};
-use crate::export::{build_export_json, parse_and_validate_backup};
+use crate::export::{
+    build_export_json, build_export_to_file, parse_and_validate_backup, read_backup_file,
+};
 use crate::sessions::finalize_orphaned_sessions;
 
 pub(crate) const EXAM_DATE_PREF_KEY: &str = "exam_date_iso";
+pub(crate) const FOCUS_SUBJECTS_PREF_KEY: &str = "focus_subjects";
 pub(crate) const ONBOARDING_DONE_PREF_KEY: &str = "onboarding_done";
 
 pub(crate) struct RwEngine {
     pub(crate) storage: StorageEngine,
     pub(crate) fsrs: FSRS,
-    pub(crate) exam_ms: i64,
+    pub(crate) exam_ms: Option<i64>,
     pub(crate) baseline_ms: Option<i64>,
     pub(crate) last_checkpoint_ms: Option<i64>,
 }
@@ -69,13 +72,24 @@ pub(crate) fn with_user_ro<T>(f: impl FnOnce(&Connection) -> Result<T>) -> Resul
     f(&guard)
 }
 
-pub(crate) fn with_user_ro_fsrs<T>(f: impl FnOnce(&Connection, &FSRS) -> Result<T>) -> Result<T> {
+pub(crate) fn with_user_ro_mut<T>(f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
     let handles = current_handles()?;
-    let guard = handles
+    let mut guard = handles
         .user_ro
         .lock()
         .map_err(|_| anyhow::anyhow!("user reader mutex poisoned"))?;
-    f(&guard, &handles.fsrs)
+    f(&mut guard)
+}
+
+pub(crate) fn with_user_ro_fsrs_mut<T>(
+    f: impl FnOnce(&mut Connection, &FSRS) -> Result<T>,
+) -> Result<T> {
+    let handles = current_handles()?;
+    let mut guard = handles
+        .user_ro
+        .lock()
+        .map_err(|_| anyhow::anyhow!("user reader mutex poisoned"))?;
+    f(&mut guard, &handles.fsrs)
 }
 
 pub(crate) fn with_ro<T>(f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -130,6 +144,13 @@ pub(crate) fn init_engine_inner(
     device_id: String,
     exam_date_iso: String,
 ) -> Result<String> {
+    // Validate caller-supplied exam_date_iso strictly before opening or mutating user_state.db.
+    let provided_exam_ms = if exam_date_iso.is_empty() {
+        None
+    } else {
+        Some(parse_exam_date_ms(&exam_date_iso)?)
+    };
+
     let user_path = Path::new(&user_db_path);
     let content_path = Path::new(&content_db_path);
     let mut storage = StorageEngine::open(user_path, content_path, device_id)?;
@@ -140,28 +161,28 @@ pub(crate) fn init_engine_inner(
         assets_pack_offset,
         assets_pack_len,
     )?);
-    finalize_orphaned_sessions(&mut storage, now_ms())?;
+    let init_ts = now_ms();
+    finalize_orphaned_sessions(&mut storage, init_ts)?;
 
-    let provided = exam_date_iso.as_str();
-    let exam_ms = if provided.is_empty() {
-        match read_exam_date_pref(&storage.conn)? {
-            Some(iso) => parse_exam_date_ms(&iso)?,
-            None => i64::MAX,
+    let exam_ms = match provided_exam_ms {
+        Some(ms) => {
+            storage.record_event(
+                init_ts,
+                &SyncEventPayload::PrefUpdated {
+                    key: EXAM_DATE_PREF_KEY.into(),
+                    val_json: serde_json::to_string(&exam_date_iso)?,
+                },
+            )?;
+            Some(ms)
         }
-    } else {
-        let ms = parse_exam_date_ms(provided)?;
-        storage.record_event(
-            now_ms(),
-            &SyncEventPayload::PrefUpdated {
-                key: EXAM_DATE_PREF_KEY.into(),
-                val_json: serde_json::to_string(provided)?,
-            },
-        )?;
-        ms
+        None => match read_exam_date_pref(&storage.conn)? {
+            Some(iso) => Some(parse_exam_date_ms(&iso)?),
+            None => None,
+        },
     };
     let (baseline_ms, last_checkpoint_ms) = load_checkpoint_cache(&storage.conn)?;
     let fsrs = FSRS::default();
-    let _ = ensure_topic_fsrs_states(&storage.conn, &fsrs)?;
+    let _ = ensure_topic_fsrs_states(&mut storage.conn, &fsrs)?;
 
     let handles = Arc::new(EngineHandles {
         rw: Mutex::new(RwEngine {
@@ -193,7 +214,7 @@ pub(crate) fn set_exam_date_inner(exam_date_iso: String) -> Result<String> {
                 val_json: serde_json::to_string(&exam_date_iso)?,
             },
         )?;
-        rt.exam_ms = ms;
+        rt.exam_ms = Some(ms);
         Ok(exam_date_iso)
     })
 }
@@ -229,6 +250,10 @@ pub(crate) fn set_user_pref_inner(key: String, val_json: String) -> Result<()> {
             .as_str()
             .context("exam_date_iso pref must be a JSON string")?;
         Some(parse_exam_date_ms(iso)?)
+    } else if key == FOCUS_SUBJECTS_PREF_KEY {
+        let _: Vec<String> = serde_json::from_value(parsed)
+            .context("focus_subjects pref must be a JSON array of strings")?;
+        None
     } else {
         None
     };
@@ -236,14 +261,23 @@ pub(crate) fn set_user_pref_inner(key: String, val_json: String) -> Result<()> {
         rt.storage
             .record_event(now_ms(), &SyncEventPayload::PrefUpdated { key, val_json })?;
         if let Some(ms) = exam_ms_override {
-            rt.exam_ms = ms;
+            rt.exam_ms = Some(ms);
         }
         Ok(())
     })
 }
 
 pub(crate) fn export_user_data_inner() -> Result<String> {
-    with_user_ro(build_export_json)
+    with_user_ro_mut(build_export_json)
+}
+
+pub(crate) fn export_user_data_to_file_inner(dest_path: String) -> Result<()> {
+    let trimmed = dest_path.trim();
+    if trimmed.is_empty() {
+        bail!("export path must not be empty");
+    }
+    let path = Path::new(trimmed).to_path_buf();
+    with_user_ro_mut(move |conn| build_export_to_file(conn, &path))
 }
 
 pub(crate) fn import_user_data_inner(
@@ -280,16 +314,17 @@ pub(crate) fn import_user_data_inner(
             }
         }
         let total_events = StorageEngine::replay_in_tx(&tx)?;
+        let new_exam_ms = match read_exam_date_pref(&tx)? {
+            Some(iso) => Some(parse_exam_date_ms(&iso)?),
+            None => None,
+        };
+        let (baseline_ms, last_checkpoint_ms) = load_checkpoint_cache(&tx)?;
         tx.commit()?;
 
-        rt.exam_ms = match read_exam_date_pref(&rt.storage.conn)? {
-            Some(iso) => parse_exam_date_ms(&iso)?,
-            None => i64::MAX,
-        };
-        let (baseline_ms, last_checkpoint_ms) = load_checkpoint_cache(&rt.storage.conn)?;
+        rt.exam_ms = new_exam_ms;
         rt.baseline_ms = baseline_ms;
         rt.last_checkpoint_ms = last_checkpoint_ms;
-        let _ = ensure_topic_fsrs_states(&rt.storage.conn, &rt.fsrs)?;
+        let _ = ensure_topic_fsrs_states(&mut rt.storage.conn, &rt.fsrs)?;
 
         Ok(ImportSummaryDto {
             imported_events: u32::try_from(imported_events).context("imported_events overflow")?,
@@ -299,6 +334,19 @@ pub(crate) fn import_user_data_inner(
             replaced_existing: replace_existing,
         })
     })
+}
+
+pub(crate) fn import_user_data_from_file_inner(
+    src_path: String,
+    replace_existing: bool,
+) -> Result<ImportSummaryDto> {
+    let _ = current_handles()?;
+    let trimmed = src_path.trim();
+    if trimmed.is_empty() {
+        bail!("import path must not be empty");
+    }
+    let backup_json = read_backup_file(Path::new(trimmed))?;
+    import_user_data_inner(backup_json, replace_existing)
 }
 
 pub(crate) fn reset_progress_inner() -> Result<()> {

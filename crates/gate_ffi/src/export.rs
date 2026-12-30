@@ -1,13 +1,16 @@
 //! Offline JSON snapshot export and validated lossless event-log import (`version: 4`).
 
 use anyhow::{Context, Result, bail};
-use gate_domain::{SyncEventPayload, now_ms};
+use gate_domain::{MAX_QUESTION_NOTE_CHARS, SyncEventPayload, now_ms};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::Path;
 
 use crate::date::parse_exam_date_ms;
 use crate::dto::CheckpointSnapshot;
-use crate::runtime::EXAM_DATE_PREF_KEY;
+use crate::runtime::{EXAM_DATE_PREF_KEY, FOCUS_SUBJECTS_PREF_KEY};
 
 pub(crate) const BACKUP_FORMAT_VERSION: u32 = 4;
 pub(crate) const MAX_BACKUP_JSON_BYTES: usize = 64 * 1024 * 1024;
@@ -118,6 +121,8 @@ pub(crate) fn parse_and_validate_backup(json: &str) -> Result<Vec<ExportSyncEven
             parsed.version
         );
     }
+    let mut seen_events: HashMap<&str, (&str, &str, i64, &str)> =
+        HashMap::with_capacity(parsed.sync_events.len());
     for (idx, ev) in parsed.sync_events.iter().enumerate() {
         if ev.event_id.trim().is_empty() {
             bail!("sync_events[{idx}] has empty event_id");
@@ -131,6 +136,30 @@ pub(crate) fn parse_and_validate_backup(json: &str) -> Result<Vec<ExportSyncEven
                 ev.created_at_ms
             );
         }
+        if let Some(&prev) = seen_events.get(ev.event_id.as_str()) {
+            let cur = (
+                ev.device_id.as_str(),
+                ev.event_type.as_str(),
+                ev.created_at_ms,
+                ev.payload_json.as_str(),
+            );
+            if prev != cur {
+                bail!(
+                    "sync_events[{idx}] duplicate event_id '{}' with conflicting payload",
+                    ev.event_id
+                );
+            }
+        } else {
+            seen_events.insert(
+                ev.event_id.as_str(),
+                (
+                    ev.device_id.as_str(),
+                    ev.event_type.as_str(),
+                    ev.created_at_ms,
+                    ev.payload_json.as_str(),
+                ),
+            );
+        }
         let payload: SyncEventPayload = serde_json::from_str(&ev.payload_json)
             .with_context(|| format!("sync_events[{idx}] invalid payload_json"))?;
         if payload.event_type() != ev.event_type {
@@ -141,14 +170,44 @@ pub(crate) fn parse_and_validate_backup(json: &str) -> Result<Vec<ExportSyncEven
             );
         }
         match &payload {
-            SyncEventPayload::PrefUpdated { key, val_json } if key == EXAM_DATE_PREF_KEY => {
+            SyncEventPayload::Attempt {
+                new_stability,
+                new_stability_fast,
+                new_difficulty,
+                ..
+            } => {
+                if !new_stability.is_finite() || *new_stability <= 0.0 {
+                    bail!("sync_events[{idx}] invalid new_stability {new_stability}");
+                }
+                if !new_stability_fast.is_finite() || *new_stability_fast <= 0.0 {
+                    bail!("sync_events[{idx}] invalid new_stability_fast {new_stability_fast}");
+                }
+                if !new_difficulty.is_finite() {
+                    bail!("sync_events[{idx}] invalid new_difficulty {new_difficulty}");
+                }
+            }
+            SyncEventPayload::PrefUpdated { key, val_json } => {
+                if key.is_empty() || key.len() > 128 {
+                    bail!("sync_events[{idx}] invalid pref key");
+                }
                 let val: serde_json::Value = serde_json::from_str(val_json)
-                    .with_context(|| format!("sync_events[{idx}] invalid exam_date_iso JSON"))?;
-                let iso = val
-                    .as_str()
-                    .with_context(|| format!("sync_events[{idx}] exam_date_iso must be string"))?;
-                parse_exam_date_ms(iso)
-                    .with_context(|| format!("sync_events[{idx}] invalid exam_date_iso"))?;
+                    .with_context(|| format!("sync_events[{idx}] invalid pref val_json"))?;
+                if key == EXAM_DATE_PREF_KEY {
+                    let iso = val.as_str().with_context(|| {
+                        format!("sync_events[{idx}] exam_date_iso must be string")
+                    })?;
+                    parse_exam_date_ms(iso)
+                        .with_context(|| format!("sync_events[{idx}] invalid exam_date_iso"))?;
+                } else if key == FOCUS_SUBJECTS_PREF_KEY {
+                    let _: Vec<String> = serde_json::from_value(val).with_context(|| {
+                        format!("sync_events[{idx}] focus_subjects must be a string array")
+                    })?;
+                }
+            }
+            SyncEventPayload::QuestionNoteSet { note_text, .. } => {
+                if note_text.chars().count() > MAX_QUESTION_NOTE_CHARS {
+                    bail!("sync_events[{idx}] note exceeds {MAX_QUESTION_NOTE_CHARS} characters");
+                }
             }
             SyncEventPayload::CheckpointSaved {
                 snapshot_json,
@@ -166,10 +225,34 @@ pub(crate) fn parse_and_validate_backup(json: &str) -> Result<Vec<ExportSyncEven
     Ok(parsed.sync_events)
 }
 
-pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
-    // Mutex<Connection> ensures exclusive access on the read-only WAL handle;
-    // a deferred transaction gives a consistent MVCC snapshot across all tables.
-    let tx = conn.unchecked_transaction()?;
+pub(crate) fn read_backup_file(path: &Path) -> Result<String> {
+    let meta = std::fs::metadata(path)
+        .with_context(|| format!("inspecting backup file {}", path.display()))?;
+    if meta.len() > MAX_BACKUP_JSON_BYTES as u64 {
+        bail!(
+            "backup file exceeds {} MiB limit",
+            MAX_BACKUP_JSON_BYTES / (1024 * 1024)
+        );
+    }
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("opening backup file {}", path.display()))?;
+    let mut reader = BufReader::new(file).take((MAX_BACKUP_JSON_BYTES + 1) as u64);
+    let mut out = String::new();
+    reader
+        .read_to_string(&mut out)
+        .with_context(|| format!("reading backup file {}", path.display()))?;
+    if out.len() > MAX_BACKUP_JSON_BYTES {
+        bail!(
+            "backup file exceeds {} MiB limit",
+            MAX_BACKUP_JSON_BYTES / (1024 * 1024)
+        );
+    }
+    Ok(out)
+}
+
+fn build_export_snapshot(conn: &mut Connection) -> Result<ExportSnapshot> {
+    // Exclusive Mutex<Connection> + DEFERRED transaction yields one consistent MVCC snapshot.
+    let tx = conn.transaction()?;
     let sync_events: Vec<ExportSyncEventRow> = {
         let mut stmt = tx.prepare_cached(
             "SELECT event_id, device_id, event_type, payload_json, created_at_ms
@@ -246,7 +329,7 @@ pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
     let sessions: Vec<ExportSessionRow> = {
         let mut stmt = tx.prepare_cached(
             "SELECT session_id, mode, started_at_ms, finished_at_ms, total_score, neg_bleed
-                 FROM mock_sessions ORDER BY started_at_ms ASC",
+                 FROM mock_sessions ORDER BY started_at_ms ASC, session_id ASC",
         )?;
         stmt.query_map([], |r| {
             Ok(ExportSessionRow {
@@ -311,7 +394,7 @@ pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
         out
     };
     drop(tx);
-    Ok(serde_json::to_string_pretty(&ExportSnapshot {
+    Ok(ExportSnapshot {
         version: BACKUP_FORMAT_VERSION,
         exported_at_ms: now_ms(),
         sync_events,
@@ -321,5 +404,44 @@ pub(crate) fn build_export_json(conn: &Connection) -> Result<String> {
         sessions,
         bookmarks,
         checkpoints,
-    })?)
+    })
+}
+
+pub(crate) fn build_export_json(conn: &mut Connection) -> Result<String> {
+    Ok(serde_json::to_string_pretty(&build_export_snapshot(conn)?)?)
+}
+
+pub(crate) fn build_export_to_file(conn: &mut Connection, dest_path: &Path) -> Result<()> {
+    let snapshot = build_export_snapshot(conn)?;
+    if let Some(parent) = dest_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating export dir {}", parent.display()))?;
+    }
+    let tmp_path = dest_path.with_file_name(format!(
+        ".{}.{}.tmp",
+        dest_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("grater-backup"),
+        std::process::id()
+    ));
+    let res = (|| -> Result<()> {
+        let file = std::fs::File::create(&tmp_path)
+            .with_context(|| format!("creating temp export {}", tmp_path.display()))?;
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, &snapshot)?;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        drop(writer);
+        std::fs::rename(&tmp_path, dest_path).with_context(|| {
+            format!("renaming {} -> {}", tmp_path.display(), dest_path.display())
+        })?;
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    res
 }

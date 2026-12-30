@@ -2,13 +2,13 @@
 
 use anyhow::Result;
 use gate_domain::{TOPIC_MASTERED_THRESHOLD, now_ms};
-use gate_scheduler::topic_retrievabilities_readonly;
+use gate_scheduler::topic_retrievabilities_in_tx;
 use gate_storage::sql_i64_to_u32;
 use rusqlite::params;
 use std::collections::HashMap;
 
 use crate::dto::{ConceptCardDto, TopicProgressDto, TopicQuestionRowDto, TopicTitleDto};
-use crate::runtime::{with_ro, with_user_ro, with_user_ro_fsrs};
+use crate::runtime::{with_ro, with_user_ro, with_user_ro_fsrs_mut};
 
 pub(crate) fn get_topic_titles_inner() -> Result<Vec<TopicTitleDto>> {
     with_ro(|conn| {
@@ -65,12 +65,13 @@ pub(crate) fn get_topic_cards_inner(topic_id: String) -> Result<Vec<ConceptCardD
 }
 
 pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
-    with_user_ro_fsrs(|conn, fsrs| {
+    with_user_ro_fsrs_mut(|conn, fsrs| {
+        let tx = conn.transaction()?;
         let now = now_ms();
-        let recalls = topic_retrievabilities_readonly(conn, fsrs, now)?;
+        let recalls = topic_retrievabilities_in_tx(&tx, fsrs, now)?;
 
         let topics: Vec<(String, String, String, f64, bool)> = {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT id, domain, title, cs_weight, deprecated_2027
                  FROM content.topics
                  ORDER BY domain ASC, id ASC",
@@ -90,8 +91,12 @@ pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
         let mut prereqs_by_topic: HashMap<String, Vec<String>> = HashMap::new();
         let mut unlocks_by_topic: HashMap<String, Vec<String>> = HashMap::new();
         {
-            let mut stmt = conn.prepare_cached(
-                "SELECT topic_id, prereq_id FROM content.topic_prereqs ORDER BY topic_id, prereq_id",
+            let mut stmt = tx.prepare_cached(
+                "SELECT tp.topic_id, tp.prereq_id
+                 FROM content.topic_prereqs tp
+                 JOIN content.topics pt ON pt.id = tp.prereq_id
+                 WHERE pt.deprecated_2027 = 0
+                 ORDER BY tp.topic_id, tp.prereq_id",
             )?;
             for row in
                 stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -107,7 +112,7 @@ pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
 
         let mut q_counts: HashMap<String, (u32, u32)> = HashMap::new();
         {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT topic_id, COUNT(*), COALESCE(SUM(gradeable), 0)
                  FROM content.questions
                  GROUP BY topic_id",
@@ -127,7 +132,7 @@ pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
         // Scope seen_n strictly to active gradeable questions so seen_n <= gradeable_n always holds.
         let mut seen_counts: HashMap<String, u32> = HashMap::new();
         {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT q.topic_id, COUNT(DISTINCT a.item_id)
                  FROM attempts a
                  JOIN content.questions q ON q.id = a.item_id
@@ -147,7 +152,7 @@ pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
 
         let mut due_counts: HashMap<String, u32> = HashMap::new();
         {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT q.topic_id, COUNT(*)
                  FROM fsrs_states f
                  JOIN content.questions q ON q.id = f.item_id
@@ -167,7 +172,7 @@ pub(crate) fn get_syllabus_progress_inner() -> Result<Vec<TopicProgressDto>> {
 
         let mut card_counts: HashMap<String, u32> = HashMap::new();
         {
-            let mut stmt = conn.prepare_cached(
+            let mut stmt = tx.prepare_cached(
                 "SELECT topic_id, COUNT(*) FROM content.concept_cards GROUP BY topic_id",
             )?;
             for row in stmt.query_map([], |r| {

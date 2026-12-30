@@ -150,7 +150,7 @@ pub fn build_pack_with_gate_pyq_and_options(
     } else {
         q_ver.get(..12).unwrap_or(q_ver).to_string()
     };
-    let conn =
+    let mut conn =
         StorageEngine::create_content_db(&tmp_db, "gate_cs_2027", &content_ver, built_at_ms)?;
 
     let (
@@ -162,7 +162,7 @@ pub fn build_pack_with_gate_pyq_and_options(
         assets_bin_bytes,
         assets_bin_sha256,
     ) = {
-        let tx = conn.unchecked_transaction()?;
+        let tx = conn.transaction()?;
 
         let mut prereq_inserts = 0usize;
         for t in &syllabus.topics {
@@ -328,8 +328,8 @@ pub fn build_pack_with_gate_pyq_and_options(
             {
                 bail!("{}: violates gradeable invariant", q.id);
             }
-            if q.neg_marks > 0.0 {
-                bail!("{}: positive neg_marks {}", q.id, q.neg_marks);
+            if !q.neg_marks.is_finite() || q.neg_marks > 0.0 {
+                bail!("{}: invalid neg_marks {}", q.id, q.neg_marks);
             }
 
             let md = std::fs::read_to_string(repo.join(&q.md_path))

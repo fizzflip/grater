@@ -1,15 +1,89 @@
 //! UTF-8-safe snippet extraction and FTS5 query sanitization.
 
+use gate_domain::{AstBlock, InlineNode};
+
+/// Extracts readable text from serialized `AstBlock` JSON while skipping
+/// `AssetImage` hashes, `alt` labels, and JSON field names.
+pub(crate) fn extract_ast_plain_text(ast_json: &str) -> String {
+    let Ok(blocks) = serde_json::from_str::<Vec<AstBlock>>(ast_json) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for block in &blocks {
+        push_block_text(block, &mut out);
+    }
+    out
+}
+
+fn push_inlines_text(inlines: &[InlineNode], out: &mut String) {
+    for node in inlines {
+        match node {
+            InlineNode::Text { v } | InlineNode::InlineCode { v } => {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(v);
+            }
+            InlineNode::InlineMath { tex } => {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(tex);
+            }
+            InlineNode::Strong { children } | InlineNode::Emphasis { children } => {
+                push_inlines_text(children, out);
+            }
+            InlineNode::LineBreak => out.push(' '),
+        }
+    }
+}
+
+fn push_block_text(block: &AstBlock, out: &mut String) {
+    match block {
+        AstBlock::Heading { inlines, .. } | AstBlock::Paragraph { inlines } => {
+            push_inlines_text(inlines, out);
+        }
+        AstBlock::DisplayMath { tex, .. } => {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(tex);
+        }
+        AstBlock::CodeBlock { code, .. } => {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(code);
+        }
+        AstBlock::BulletList { items } => {
+            for item in items {
+                push_inlines_text(item, out);
+            }
+        }
+        AstBlock::Callout { blocks, .. } => {
+            for inner in blocks {
+                push_block_text(inner, out);
+            }
+        }
+        AstBlock::Table { headers, rows } => {
+            for h in headers {
+                push_inlines_text(h, out);
+            }
+            for row in rows {
+                for cell in row {
+                    push_inlines_text(cell, out);
+                }
+            }
+        }
+        AstBlock::AssetImage { .. } => {}
+    }
+}
+
 /// Builds a char-boundary-safe snippet around the first case-insensitive match.
 /// Fast-paths pure ASCII inputs with zero intermediate char/lowercase buffers.
 #[cfg(test)]
 pub(crate) fn extract_snippet(body: &str, needle: &str) -> String {
-    let needle_lower = if needle.is_ascii() {
-        String::new()
-    } else {
-        needle.to_lowercase()
-    };
-    extract_snippet_with_lower(body, needle, &needle_lower)
+    extract_snippet_with_lower(body, needle, "")
 }
 
 fn extract_snippet_unicode(body: &str, needle_lower: &str) -> String {
@@ -69,7 +143,12 @@ pub(crate) fn extract_snippet_with_lower(body: &str, needle: &str, needle_lower:
         }
         return body[..100.min(body.len())].to_string();
     }
-    extract_snippet_unicode(body, needle_lower)
+    if needle_lower.is_empty() && !needle.is_empty() {
+        let computed = needle.to_lowercase();
+        extract_snippet_unicode(body, &computed)
+    } else {
+        extract_snippet_unicode(body, needle_lower)
+    }
 }
 
 /// Sanitizes user text into a safe FTS5 prefix MATCH expression.

@@ -5,7 +5,10 @@ use rusqlite::params;
 
 use crate::dto::{QuestionDetailDto, SearchHitDto};
 use crate::runtime::{current_handles, with_ro};
-use crate::search::{extract_similarity_terms, extract_snippet_with_lower, sanitize_fts5_query};
+use crate::search::{
+    extract_ast_plain_text, extract_similarity_terms, extract_snippet_with_lower,
+    sanitize_fts5_query,
+};
 
 pub(crate) fn get_question_detail_inner(question_id: String) -> Result<QuestionDetailDto> {
     with_ro(move |conn| {
@@ -77,11 +80,6 @@ pub(crate) fn search_offline_inner(query: String, limit: u32) -> Result<Vec<Sear
         return Ok(Vec::new());
     }
     let needle = query.split_whitespace().next().unwrap_or("");
-    let needle_lower = if needle.is_ascii() {
-        String::new()
-    } else {
-        needle.to_lowercase()
-    };
     with_ro(move |conn| {
         let mut stmt = conn.prepare_cached(
             "SELECT entity_type, entity_id, topic_id, title, body
@@ -104,7 +102,7 @@ pub(crate) fn search_offline_inner(query: String, limit: u32) -> Result<Vec<Sear
         Ok(rows
             .into_iter()
             .map(|(entity_type, entity_id, topic_id, title, body)| {
-                let snippet = extract_snippet_with_lower(&body, needle, &needle_lower);
+                let snippet = extract_snippet_with_lower(&body, needle, "");
                 SearchHitDto {
                     entity_type,
                     entity_id,
@@ -133,7 +131,11 @@ pub(crate) fn get_similar_questions_inner(
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .with_context(|| format!("question not found: {question_id}"))?;
-        let body = format!("{prompt_ast} {solution_ast}");
+        let body = format!(
+            "{} {}",
+            extract_ast_plain_text(&prompt_ast),
+            extract_ast_plain_text(&solution_ast)
+        );
         let expr = extract_similarity_terms(&title, &body);
         if expr.is_empty() {
             return Ok(Vec::new());

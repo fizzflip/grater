@@ -4,14 +4,14 @@
 //! runtime is guaranteed to be `None` regardless of test scheduling order.
 
 use gate_ffi::api::{
-    export_user_data, finish_sprint_session, get_asset_bytes, get_checkpoint_drill_ids,
-    get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date, get_mistakes,
-    get_question_annotation, get_question_answer, get_question_detail, get_saved_questions,
-    get_similar_questions, get_sprint_history, get_syllabus_progress, get_topic_cards,
-    get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs,
-    import_user_data, reset_progress, save_checkpoint, search_offline, set_exam_date,
-    set_question_bookmark, set_question_note, set_user_pref, start_sprint_session, submit_attempt,
-    tag_attempt_error,
+    export_user_data, export_user_data_to_file, finish_sprint_session, get_asset_bytes,
+    get_checkpoint_drill_ids, get_checkpoints, get_daily_plan, get_diagnostics, get_exam_date,
+    get_mistakes, get_question_annotation, get_question_answer, get_question_detail,
+    get_saved_questions, get_similar_questions, get_sprint_history, get_syllabus_progress,
+    get_topic_cards, get_topic_question_ids, get_topic_questions, get_topic_titles, get_user_prefs,
+    import_user_data, import_user_data_from_file, reset_progress, save_checkpoint, search_offline,
+    set_exam_date, set_question_bookmark, set_question_note, set_user_pref, start_sprint_session,
+    submit_attempt, tag_attempt_error,
 };
 
 #[test]
@@ -85,8 +85,14 @@ fn all_commands_reject_before_init_engine() {
         import_user_data(r#"{"version":4,"sync_events":[]}"#.into(), false)
             .unwrap_err()
             .to_string(),
+        export_user_data_to_file("/tmp/grater-uninit-should-not-exist.json".into())
+            .unwrap_err()
+            .to_string(),
+        import_user_data_from_file("/tmp/grater-uninit-missing.json".into(), false)
+            .unwrap_err()
+            .to_string(),
     ];
-    assert_eq!(errors.len(), 32);
+    assert_eq!(errors.len(), 34);
     for (idx, msg) in errors.iter().enumerate() {
         assert!(
             msg.contains("engine not initialized"),

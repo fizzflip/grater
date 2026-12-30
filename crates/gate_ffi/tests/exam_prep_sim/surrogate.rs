@@ -97,7 +97,8 @@ pub(crate) fn run_surrogate_sim(
                         topic_states.get(tid.as_str()).copied(),
                         now_ms,
                         days_left,
-                    );
+                    )
+                    .unwrap();
                     topic_inputs.insert(
                         tid.clone(),
                         TopicPlanInput {
@@ -236,7 +237,7 @@ pub(crate) fn run_surrogate_sim(
                                     .max(0.0);
                                 let fm = fm_sticky && streak < 2;
                                 let (rn, dl) = if fm || el >= 0.75 {
-                                    delta_r_at_exam(&fsrs, ms, el, days_left, desired_r)
+                                    delta_r_at_exam(&fsrs, ms, el, days_left, desired_r).unwrap()
                                 } else {
                                     (fsrs.current_retrievability(ms, el).clamp(0.0, 1.0), 0.0)
                                 };

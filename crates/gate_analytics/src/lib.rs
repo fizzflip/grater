@@ -68,7 +68,7 @@ pub struct DiagnosticDashboard {
 ///
 /// Lucky guesses (`fsrs_rating = 1`) never increment `real_correct_n`, keeping topic
 /// mastery at `0.0` until a real correct retrieval occurs.
-pub fn query_roi(conn: &Connection, now_ms: i64, limit: u32) -> Result<Vec<RoiRow>> {
+pub fn query_roi(conn: &mut Connection, now_ms: i64, limit: u32) -> Result<Vec<RoiRow>> {
     if limit == 0 {
         return Ok(Vec::new());
     }
@@ -173,7 +173,7 @@ fn round_to(val: f64, decimals: i32) -> f64 {
 
 /// Builds the full dashboard in a single indexed pass over `attempts` (instead of 5 separate scans).
 pub fn build_dashboard(
-    conn: &Connection,
+    conn: &mut Connection,
     now_ms: i64,
     window_days: u32,
 ) -> Result<DiagnosticDashboard> {
@@ -287,7 +287,7 @@ pub fn build_dashboard_with_recalls(
                         tw.reckless_guesses += 1;
                     }
                 }
-                if expected_ms != 0 {
+                if expected_ms > 0 {
                     tw.speed_sum += (elapsed_ms as f64) / (expected_ms as f64);
                     tw.speed_n += 1;
                 }

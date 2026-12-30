@@ -157,7 +157,7 @@ fn evaluate_and_schedule_clamps_exam_and_uses_fractional_elapsed() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 0,
             now_ms: now,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -191,7 +191,7 @@ fn evaluate_and_schedule_clamps_exam_and_uses_fractional_elapsed() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 0,
             now_ms: later,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -249,7 +249,7 @@ fn daily_plan_is_deterministic_and_respects_budget() {
                 confidence: ConfidenceLevel::Sure,
                 elapsed_ms: 60_000,
                 now_ms: now + i as i64 * 1000,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
@@ -271,8 +271,8 @@ fn daily_plan_is_deterministic_and_respects_budget() {
         )
         .unwrap();
 
-    let p1 = build_daily_plan(&engine.conn, &fsrs, 60, now, exam).unwrap();
-    let p2 = build_daily_plan(&engine.conn, &fsrs, 60, now, exam).unwrap();
+    let p1 = build_daily_plan(&mut engine.conn, &fsrs, 60, now, Some(exam)).unwrap();
+    let p2 = build_daily_plan(&mut engine.conn, &fsrs, 60, now, Some(exam)).unwrap();
     assert_eq!(p1.items.len(), p2.items.len());
     assert_eq!(p1.total_est_mins, p2.total_est_mins);
     assert_eq!(p1.target_retention, 0.90);
@@ -338,7 +338,7 @@ fn daily_plan_serves_msq_detox_for_msq_deconstructor() {
                 confidence: ConfidenceLevel::Fifty,
                 elapsed_ms: 90_000,
                 now_ms: now + i as i64 * 1000,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
@@ -347,7 +347,7 @@ fn daily_plan_serves_msq_detox_for_msq_deconstructor() {
             .unwrap();
     }
 
-    let plan = build_daily_plan(&engine.conn, &fsrs, 60, now + 10_000, exam).unwrap();
+    let plan = build_daily_plan(&mut engine.conn, &fsrs, 60, now + 10_000, Some(exam)).unwrap();
     let detox_items: Vec<_> = plan
         .items
         .iter()
@@ -391,11 +391,17 @@ fn daily_plan_propagates_negative_expected_secs_error() {
         .unwrap();
     drop(cconn);
 
-    let engine = StorageEngine::open(&user_path, &content_path, "dev_test".into()).unwrap();
+    let mut engine = StorageEngine::open(&user_path, &content_path, "dev_test".into()).unwrap();
     let fsrs = FSRS::default();
     let now = 1_766_000_000_000;
-    let err = build_daily_plan(&engine.conn, &fsrs, 30, now, now + 30 * MS_PER_DAY_MS)
-        .expect_err("negative expected_secs must not be silently dropped");
+    let err = build_daily_plan(
+        &mut engine.conn,
+        &fsrs,
+        30,
+        now,
+        Some(now + 30 * MS_PER_DAY_MS),
+    )
+    .expect_err("negative expected_secs must not be silently dropped");
     let msg = format!("{err:#}");
     assert!(
         msg.contains("Conversion error") && msg.contains("number too small"),
@@ -450,7 +456,7 @@ fn daily_plan_boosts_focus_subjects_deterministically() {
     let fsrs = FSRS::default();
     let now = 1_766_000_000_000;
     let exam = now + 45 * MS_PER_DAY_MS;
-    let base_plan = build_daily_plan(&engine.conn, &fsrs, 30, now, exam).unwrap();
+    let base_plan = build_daily_plan(&mut engine.conn, &fsrs, 30, now, Some(exam)).unwrap();
     let base_roi: Vec<_> = base_plan
         .items
         .iter()
@@ -468,7 +474,7 @@ fn daily_plan_boosts_focus_subjects_deterministically() {
             },
         )
         .unwrap();
-    let boosted_plan = build_daily_plan(&engine.conn, &fsrs, 30, now, exam).unwrap();
+    let boosted_plan = build_daily_plan(&mut engine.conn, &fsrs, 30, now, Some(exam)).unwrap();
     let boosted_roi: Vec<_> = boosted_plan
         .items
         .iter()
@@ -522,7 +528,7 @@ fn false_mastery_graduation_and_skip_floor() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 5_000,
             now_ms: now,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -545,14 +551,14 @@ fn false_mastery_graduation_and_skip_floor() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 60_000,
             now_ms: now + 1000,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
     assert!(v0.false_mastery);
     engine.record_event(now + 1000, &p0).unwrap();
 
-    let plan1 = build_daily_plan(&engine.conn, &fsrs, 30, now + 2000, exam).unwrap();
+    let plan1 = build_daily_plan(&mut engine.conn, &fsrs, 30, now + 2000, Some(exam)).unwrap();
     let q1_b1 = plan1
         .items
         .iter()
@@ -571,13 +577,19 @@ fn false_mastery_graduation_and_skip_floor() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 60_000,
             now_ms: now + MS_PER_DAY_MS,
-            exam_ms: exam + MS_PER_DAY_MS,
+            exam_ms: Some(exam + MS_PER_DAY_MS),
         },
     )
     .unwrap();
     engine.record_event(now + MS_PER_DAY_MS, &p1).unwrap();
-    let plan2 =
-        build_daily_plan(&engine.conn, &fsrs, 30, now + MS_PER_DAY_MS + 1000, exam).unwrap();
+    let plan2 = build_daily_plan(
+        &mut engine.conn,
+        &fsrs,
+        30,
+        now + MS_PER_DAY_MS + 1000,
+        Some(exam),
+    )
+    .unwrap();
     assert!(
         plan2
             .items
@@ -596,7 +608,7 @@ fn false_mastery_graduation_and_skip_floor() {
             confidence: ConfidenceLevel::Fifty,
             elapsed_ms: 60_000,
             now_ms: now + 2 * MS_PER_DAY_MS,
-            exam_ms: exam + 2 * MS_PER_DAY_MS,
+            exam_ms: Some(exam + 2 * MS_PER_DAY_MS),
         },
     )
     .unwrap();
@@ -616,7 +628,7 @@ fn false_mastery_graduation_and_skip_floor() {
                 confidence: ConfidenceLevel::Sure,
                 elapsed_ms: 60_000,
                 now_ms: ts,
-                exam_ms: ts + 60 * MS_PER_DAY_MS,
+                exam_ms: Some(ts + 60 * MS_PER_DAY_MS),
             },
         )
         .unwrap();
@@ -632,11 +644,11 @@ fn false_mastery_graduation_and_skip_floor() {
         .unwrap();
     assert_eq!(fm_flag, 1, "audit flag must remain sticky");
     let plan_grad = build_daily_plan(
-        &engine.conn,
+        &mut engine.conn,
         &fsrs,
         30,
         now + 6 * MS_PER_DAY_MS,
-        now + 66 * MS_PER_DAY_MS,
+        Some(now + 66 * MS_PER_DAY_MS),
     )
     .unwrap();
     assert!(
@@ -778,7 +790,7 @@ fn two_hop_prereq_pass1_coverage_and_culprit_detox() {
     let exam = now + 45 * MS_PER_DAY_MS;
 
     // Pass 1 ROI coverage visits all 3 unvisited topics before taking a 2nd item from t.c.
-    let p_cov = build_daily_plan(&engine.conn, &fsrs, 20, now, exam).unwrap();
+    let p_cov = build_daily_plan(&mut engine.conn, &fsrs, 20, now, Some(exam)).unwrap();
     let roi_topics: Vec<&str> = p_cov
         .items
         .iter()
@@ -807,7 +819,7 @@ fn two_hop_prereq_pass1_coverage_and_culprit_detox() {
                 confidence: ConfidenceLevel::Fifty,
                 elapsed_ms: 90_000,
                 now_ms: ts,
-                exam_ms: exam,
+                exam_ms: Some(exam),
             },
         )
         .unwrap();
@@ -823,7 +835,7 @@ fn two_hop_prereq_pass1_coverage_and_culprit_detox() {
             confidence: ConfidenceLevel::Fifty,
             elapsed_ms: 90_000,
             now_ms: now + 5000,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
@@ -838,7 +850,7 @@ fn two_hop_prereq_pass1_coverage_and_culprit_detox() {
         )
         .unwrap();
 
-    let p2 = build_daily_plan(&engine.conn, &fsrs, 60, now + 10_000, exam).unwrap();
+    let p2 = build_daily_plan(&mut engine.conn, &fsrs, 60, now + 10_000, Some(exam)).unwrap();
     let b2_items: Vec<&PlannedItem> = p2
         .items
         .iter()
@@ -926,12 +938,12 @@ fn topic_fsrs_states_incremental_out_of_order_and_lucky_guesses() {
             confidence: ConfidenceLevel::Guess,
             elapsed_ms: 20_000,
             now_ms: now,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
     engine.record_event(now, &pg).unwrap();
-    let r0 = topic_retrievabilities(&engine.conn, &fsrs, now + 1000).unwrap();
+    let r0 = topic_retrievabilities(&mut engine.conn, &fsrs, now + 1000).unwrap();
     assert_eq!(r0.get("os.vm").copied().unwrap_or(0.0), 0.0);
 
     // Real spaced Sure right on day 5 raises topic retrievability > 0.0.
@@ -946,12 +958,12 @@ fn topic_fsrs_states_incremental_out_of_order_and_lucky_guesses() {
             confidence: ConfidenceLevel::Sure,
             elapsed_ms: 90_000,
             now_ms: ts5,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
     engine.record_event(ts5, &p2).unwrap();
-    let inc_state = ensure_topic_fsrs_states(&engine.conn, &fsrs).unwrap()["os.vm"];
+    let inc_state = ensure_topic_fsrs_states(&mut engine.conn, &fsrs).unwrap()["os.vm"];
     assert_eq!(inc_state.real_correct_n, 1);
     assert!(inc_state.retrievability_at(&fsrs, ts5) > 0.5);
     assert!(
@@ -972,14 +984,14 @@ fn topic_fsrs_states_incremental_out_of_order_and_lucky_guesses() {
             confidence: ConfidenceLevel::Fifty,
             elapsed_ms: 90_000,
             now_ms: ts2,
-            exam_ms: exam,
+            exam_ms: Some(exam),
         },
     )
     .unwrap();
     engine.record_event(ts2, &p3).unwrap();
-    let after_ooo = ensure_topic_fsrs_states(&engine.conn, &fsrs).unwrap()["os.vm"];
+    let after_ooo = ensure_topic_fsrs_states(&mut engine.conn, &fsrs).unwrap()["os.vm"];
     engine.replay_all_events().unwrap();
-    let after_replay = ensure_topic_fsrs_states(&engine.conn, &fsrs).unwrap()["os.vm"];
+    let after_replay = ensure_topic_fsrs_states(&mut engine.conn, &fsrs).unwrap()["os.vm"];
     assert_eq!(after_ooo, after_replay);
 
     // Pure read-only handle matches materializing path even with unmaterialized deltas.
@@ -987,13 +999,13 @@ fn topic_fsrs_states_incremental_out_of_order_and_lucky_guesses() {
         .conn
         .execute("DELETE FROM topic_fsrs_states", [])
         .unwrap();
-    let ro = gate_storage::StorageEngine::open_user_readonly(
+    let mut ro = gate_storage::StorageEngine::open_user_readonly(
         &dir.path().join("user.db"),
         &dir.path().join("content.db"),
     )
     .unwrap();
-    let ro_recalls = topic_retrievabilities_readonly(&ro, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
-    let rw_recalls = topic_retrievabilities(&engine.conn, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
+    let ro_recalls = topic_retrievabilities_readonly(&mut ro, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
+    let rw_recalls = topic_retrievabilities(&mut engine.conn, &fsrs, ts2 + MS_PER_DAY_MS).unwrap();
     assert_eq!(ro_recalls, rw_recalls);
 }
 
@@ -1010,8 +1022,8 @@ fn cross_bucket_matroid_mems_and_domain_interleaving() {
         .unwrap()
         .again
         .memory;
-    let (_, d_stable) = delta_r_at_exam(&fsrs, stable_mem, 1.0, 30, 0.90);
-    let (_, d_weak) = delta_r_at_exam(&fsrs, weak_mem, 1.0, 30, 0.90);
+    let (_, d_stable) = delta_r_at_exam(&fsrs, stable_mem, 1.0, 30, 0.90).unwrap();
+    let (_, d_weak) = delta_r_at_exam(&fsrs, weak_mem, 1.0, 30, 0.90).unwrap();
     assert!(
         d_weak > d_stable,
         "imminent-lapse item must have higher exam gain: {d_weak} <= {d_stable}"
