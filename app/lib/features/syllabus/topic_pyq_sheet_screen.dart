@@ -102,7 +102,7 @@ class _TopicPyqSheetScreenState extends ConsumerState<TopicPyqSheetScreen> {
           questionId: row.id,
           topicId: _effectiveTopicId,
           topicTitle: topicTitle,
-          originTab: 3,
+          originTab: 1,
           backTooltip: 'Back to $topicTitle',
         ),
       ),
@@ -119,7 +119,7 @@ class _TopicPyqSheetScreenState extends ConsumerState<TopicPyqSheetScreen> {
         ref,
         topicId: _effectiveTopicId,
         topicTitle: topicTitle,
-        originTab: 3,
+        originTab: 1,
       );
       if (launched && mounted) {
         Navigator.of(context).popUntil((r) => r.isFirst);
@@ -405,7 +405,7 @@ class _TopicPyqSheetScreenState extends ConsumerState<TopicPyqSheetScreen> {
                                               repeatQuestionId: row.repeatOf!,
                                               topicId: _effectiveTopicId,
                                               topicTitle: displayTitle,
-                                              originTab: 3,
+                                              originTab: 1,
                                             ),
                                           if (row.isBookmarked || row.hasNote)
                                             StatusBadge(

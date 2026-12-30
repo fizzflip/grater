@@ -248,6 +248,11 @@ abstract final class PhosphorIconsFill {
     fontFamily: 'PhosphorFill',
     matchTextDirection: true,
   );
+  static const IconData treeStructure = IconData(
+    0xe67c,
+    fontFamily: 'PhosphorFill',
+    matchTextDirection: true,
+  );
   static const IconData warningCircle = IconData(
     0xe4e2,
     fontFamily: 'PhosphorFill',

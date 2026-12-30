@@ -446,6 +446,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     final elapsed = _ctrl.totalSavedElapsedMs;
     final backTooltip = switch (originTab) {
       0 => 'Back to Today',
+      1 => 'Back to Syllabus',
       3 => 'Back to Progress',
       _ => 'Back to question',
     };
@@ -532,9 +533,7 @@ class _SprintRunnerScreenState extends ConsumerState<SprintRunnerScreen>
     });
 
     if (widget.questionIds.isEmpty) {
-      return SprintEmptyQueueView(
-        onGoToToday: () => ref.read(tabIndexProvider.notifier).set(0),
-      );
+      return const SizedBox.shrink();
     }
 
     final assetLoader = ref.watch(astAssetLoaderProvider);

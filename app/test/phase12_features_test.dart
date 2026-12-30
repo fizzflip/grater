@@ -431,7 +431,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Syllabus & Coverage'), findsOneWidget);
+    expect(find.text('Syllabus & Coverage'), findsNothing);
+    expect(find.text('Weekly checkpoint drill'), findsNothing);
     expect(find.textContaining('Baseline'), findsWidgets);
     expect(find.text('+40.0%'), findsOneWidget);
     expect(find.text('-2.0m'), findsOneWidget);

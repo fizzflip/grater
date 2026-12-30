@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/bridge.dart' as rust_api;
 import '../../state/providers.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/grater_theme.dart';
@@ -8,7 +9,6 @@ import '../../widgets/grater_widgets.dart';
 import '../../widgets/shared_components.dart';
 import '../../widgets/sprint_dialogs.dart';
 import '../mistakes_history/mistakes_history_screen.dart';
-import '../syllabus/syllabus_screen.dart';
 import 'analytics_sections.dart';
 
 class _CheckpointLabelDialog extends StatefulWidget {
@@ -63,6 +63,7 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 }
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
+  int _section = 0; // 0 = Overview, 1 = Diagnostics
   bool _savingCheckpoint = false;
   bool _startingDrill = false;
 
@@ -113,7 +114,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     }
   }
 
-  Future<void> _startDetoxOrCheckpointDrill(BuildContext context) async {
+  Future<void> _startDetoxDrill(BuildContext context) async {
     if (_startingDrill) return;
     setState(() => _startingDrill = true);
     try {
@@ -139,11 +140,143 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not build checkpoint drill: $e')),
+        SnackBar(content: Text('Could not build detox drill: $e')),
       );
     } finally {
       if (mounted) setState(() => _startingDrill = false);
     }
+  }
+
+  Widget _buildOverview(
+    BuildContext context,
+    rust_api.DiagnosticDashboardDto dash,
+    AsyncValue<List<rust_api.DiagnosticCheckpointDto>> checkpointsAsync,
+  ) {
+    final checkpoints = checkpointsAsync.value ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Primary coaching action
+        DetoxCalloutSection(
+          prescription: dash.recommendedDetox,
+          reason: dash.detoxReason,
+          busy: _startingDrill,
+          onStartDetoxDrill: () => _startDetoxDrill(context),
+        ),
+        const SizedBox(height: GraterTokens.md),
+        // 2. Review & history entry point (Syllabus lives in its own top-level tab)
+        SectionEntryCard(
+          icon: PhosphorIconsRegular.clockCounterClockwise,
+          title: 'Mistakes & History',
+          subtitle:
+              '${dash.mistakesCount} missed · ${dash.sprintsCount} sprints',
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const MistakesHistoryScreen(),
+            ),
+          ),
+        ),
+        const SizedBox(height: GraterTokens.md),
+        // 3. Longitudinal checkpoints (no duplicate Weekly checkpoint drill CTA)
+        CheckpointComparisonCard(
+          checkpoints: checkpoints,
+          saving: _savingCheckpoint,
+          error: checkpointsAsync.hasError ? '${checkpointsAsync.error}' : null,
+          onRetry: () => ref.invalidate(checkpointsProvider),
+          onSaveCheckpoint: () => _saveCheckpoint(context),
+        ),
+        const SizedBox(height: GraterTokens.md),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _section = 1),
+            icon: PhosphorIcon(PhosphorIconsRegular.chartBar, size: 18),
+            label: const Text('Explore detailed diagnostics'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDiagnostics(
+    BuildContext context,
+    int days,
+    rust_api.DiagnosticDashboardDto dash,
+    Map<String, String> titles,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 384),
+            child: GraterSegmentedControl<int>(
+              semanticLabel: 'Diagnostic window',
+              segments: const [(7, '7d'), (14, '14d'), (30, '30d')],
+              selected: days,
+              onChanged: (d) =>
+                  ref.read(diagnosticsWindowProvider.notifier).set(d),
+            ),
+          ),
+        ),
+        const SizedBox(height: GraterTokens.md),
+        LayoutBuilder(
+          builder: (_, c) {
+            final quad = QuadrantsSection(
+              quadrants: dash.quadrants,
+              titles: titles,
+            );
+            final cal = CalibrationSection(calibration: dash.calibration);
+            final bleed = BleedSection(
+              bleed: dash.bleed,
+              titles: titles,
+              onDrillTopic: (id) => _launchTopicDrill(context, id),
+            );
+            final roi = TopRoiSection(
+              topRoi: dash.topRoi,
+              titles: titles,
+              onDrillTopic: (id) => _launchTopicDrill(context, id),
+            );
+            if (c.maxWidth < 720) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  quad,
+                  const SizedBox(height: GraterTokens.xl),
+                  cal,
+                  const SizedBox(height: GraterTokens.sm),
+                  bleed,
+                  const SizedBox(height: GraterTokens.lg),
+                  roi,
+                ],
+              );
+            }
+            return Column(
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: quad),
+                    const SizedBox(width: GraterTokens.lg),
+                    Expanded(child: cal),
+                  ],
+                ),
+                const SizedBox(height: GraterTokens.lg),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: bleed),
+                    const SizedBox(width: GraterTokens.lg),
+                    Expanded(child: roi),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
   }
 
   @override
@@ -151,13 +284,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     final tt = Theme.of(context).textTheme;
     final days = ref.watch(diagnosticsWindowProvider);
     final dashAsync = ref.watch(diagnosticsProvider);
-    final syllabusAsync = ref.watch(syllabusProgressProvider);
     final checkpointsAsync = ref.watch(checkpointsProvider);
-    final syllabus = syllabusAsync.value ?? const [];
-    final checkpoints = checkpointsAsync.value ?? const [];
-    final activeTopics = syllabus.where((t) => !t.deprecated2027).toList();
-    final masteredTopics = activeTopics.where((t) => t.mastered).length;
-    final seenTopics = activeTopics.where((t) => t.seenN > 0).length;
     final titles = ref.watch(
       topicTitlesProvider.select((a) => a.value ?? const <String, String>{}),
     );
@@ -193,142 +320,10 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                     ),
                   ),
                 ),
-              // Tier 1: Primary Detox prescription + direct CTA
-              DetoxCalloutSection(
-                prescription: dash.recommendedDetox,
-                reason: dash.detoxReason,
-                busy: _startingDrill,
-                onStartDetoxDrill: () => _startDetoxOrCheckpointDrill(context),
-              ),
-              const SizedBox(height: GraterTokens.md),
-              // Tier 2: 2-up section entry cards (Mistakes | Syllabus) + Checkpoints
-              LayoutBuilder(
-                builder: (ctx, c) {
-                  final mistakesCard = SectionEntryCard(
-                    icon: PhosphorIconsRegular.clockCounterClockwise,
-                    title: 'Mistakes & History',
-                    subtitle:
-                        '${dash.mistakesCount} missed · ${dash.sprintsCount} sprints',
-                    onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const MistakesHistoryScreen(),
-                      ),
-                    ),
-                  );
-                  final syllabusCard = SectionEntryCard(
-                    icon: PhosphorIconsRegular.treeStructure,
-                    title: 'Syllabus & Coverage',
-                    subtitle: syllabusAsync.hasError
-                        ? 'Tap to retry loading'
-                        : activeTopics.isNotEmpty
-                        ? '$masteredTopics/${activeTopics.length} mastered · $seenTopics seen'
-                        : 'Active syllabus topics · PYQ sheets',
-                    onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SyllabusScreen(),
-                      ),
-                    ),
-                  );
-                  if (c.maxWidth < 520) {
-                    return Column(
-                      children: [
-                        mistakesCard,
-                        const SizedBox(height: GraterTokens.sm),
-                        syllabusCard,
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(child: mistakesCard),
-                      const SizedBox(width: GraterTokens.sm),
-                      Expanded(child: syllabusCard),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: GraterTokens.md),
-              CheckpointComparisonCard(
-                checkpoints: checkpoints,
-                saving: _savingCheckpoint,
-                startingDrill: _startingDrill,
-                error: checkpointsAsync.hasError
-                    ? '${checkpointsAsync.error}'
-                    : null,
-                onRetry: () => ref.invalidate(checkpointsProvider),
-                onSaveCheckpoint: () => _saveCheckpoint(context),
-                onStartWeeklyDrill: () => _startDetoxOrCheckpointDrill(context),
-              ),
-              const SizedBox(height: GraterTokens.lg),
-              // Tier 3: Time-window selector right above the 4 windowed charts
-              Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 384),
-                  child: GraterSegmentedControl<int>(
-                    semanticLabel: 'Diagnostic window',
-                    segments: const [(7, '7d'), (14, '14d'), (30, '30d')],
-                    selected: days,
-                    onChanged: (d) =>
-                        ref.read(diagnosticsWindowProvider.notifier).set(d),
-                  ),
-                ),
-              ),
-              const SizedBox(height: GraterTokens.md),
-              LayoutBuilder(
-                builder: (_, c) {
-                  final quad = QuadrantsSection(
-                    quadrants: dash.quadrants,
-                    titles: titles,
-                  );
-                  final cal = CalibrationSection(calibration: dash.calibration);
-                  final bleed = BleedSection(
-                    bleed: dash.bleed,
-                    titles: titles,
-                    onDrillTopic: (id) => _launchTopicDrill(context, id),
-                  );
-                  final roi = TopRoiSection(
-                    topRoi: dash.topRoi,
-                    titles: titles,
-                    onDrillTopic: (id) => _launchTopicDrill(context, id),
-                  );
-                  if (c.maxWidth < 720) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        quad,
-                        const SizedBox(height: GraterTokens.xl),
-                        cal,
-                        const SizedBox(height: GraterTokens.sm),
-                        bleed,
-                        const SizedBox(height: GraterTokens.lg),
-                        roi,
-                      ],
-                    );
-                  }
-                  return Column(
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: quad),
-                          const SizedBox(width: GraterTokens.lg),
-                          Expanded(child: cal),
-                        ],
-                      ),
-                      const SizedBox(height: GraterTokens.lg),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: bleed),
-                          const SizedBox(width: GraterTokens.lg),
-                          Expanded(child: roi),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
+              if (_section == 0)
+                _buildOverview(context, dash, checkpointsAsync)
+              else
+                _buildDiagnostics(context, days, dash, titles),
               const SizedBox(height: GraterTokens.lg),
             ],
           );
@@ -344,7 +339,22 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
             GraterTokens.pageMargin,
             GraterTokens.xl + MediaQuery.paddingOf(context).bottom,
           ),
-          children: [body],
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 384),
+                child: GraterSegmentedControl<int>(
+                  semanticLabel: 'Progress section',
+                  segments: const [(0, 'Overview'), (1, 'Diagnostics')],
+                  selected: _section,
+                  onChanged: (s) => setState(() => _section = s),
+                ),
+              ),
+            ),
+            const SizedBox(height: GraterTokens.lg),
+            body,
+          ],
         ),
       ),
     );

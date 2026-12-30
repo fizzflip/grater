@@ -836,7 +836,7 @@ void main() {
       await tester.tap(find.text('Practice'));
       await tester.pumpAndSettle();
       expect(find.byType(MistakesHistoryScreen), findsNothing);
-      expect(container.read(tabIndexProvider), 1);
+      expect(container.read(sprintOriginTabProvider), 3);
       expect(container.read(sprintQueueProvider), ['Q1']);
     },
   );

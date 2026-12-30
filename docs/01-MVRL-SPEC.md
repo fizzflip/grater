@@ -10,7 +10,7 @@ Solve questions in our own app by the end of the first working week, with every 
 
 1. **Today screen** — exam countdown, time budget selector (30/60/90/120 min), daily action plan with item rationale, one "Start Sprint" CTA.
 2. **Sprint runner** — question image as primary prompt + collapsible OCR text transcript; MCQ / MSQ / NAT input; instant verdict; mandatory confidence tag (`SURE` / `FIFTY` / `GUESS`); 1-tap post-mistake error tag; read-only guard for non-gradeable/deprecated items; read-only prior verdict on Previous (+ explicit Retry); worked solution. *(Question hints are deferred to post-Feb-2027.)*
-3. **Offline Search** — 3rd top-level tab (`Today | Sprint | Search | Progress`) running BM25-ranked (`ORDER BY rank`) SQLite FTS5 prefix search across all 3,406 questions, opening hits safely in Sprint.
+3. **Offline Search** — 3rd top-level tab (`Today | Syllabus | Search | Progress`; Sprint runs as a full-screen overlay) running BM25-ranked (`ORDER BY rank`) SQLite FTS5 prefix search across all 3,406 questions, opening hits safely in Sprint.
 4. **FSRS-7 scheduler** — auto-rating from `(correct, confidence, time_ratio)`; constant `0.90` target retention; exam clamping; question selection from decay rescue + ROI frontier + detox.
 5. **Progress & Diagnostics** — negative-marking bleed, confidence calibration (with false-mastery count), speed × accuracy quadrant plot (legend, tooltips, threshold lines, dynamic X scale), ROI opportunity table, each row tappable to launch a drill, plus Mistakes & Sprint History (implemented in T10 per D5).
 6. **Offline content pack** — full 3,406-question corpus in `content.db`, lazily loaded; graded default pool = `OFFICIAL` tier (D7/D8).

@@ -317,7 +317,7 @@ class TodayScreen extends ConsumerWidget {
                         icon: PhosphorIconsRegular.checkCircle,
                         title: 'Nothing queued right now',
                         subtitle:
-                            'Increase your daily budget in Settings or drill any topic from Progress → Syllabus.',
+                            'Increase your daily budget in Settings or drill any topic from Syllabus.',
                       ),
                     ),
                   )

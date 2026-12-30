@@ -130,8 +130,8 @@ void main() {
       expect(bridge.getDiagnosticsCalls, prevDiags);
       expect(container.read(dirtyTabsProvider), containsAll([0, 3]));
 
-      // Visiting Today and Progress refreshes each dirty tab on demand.
-      container.read(tabIndexProvider.notifier).set(0);
+      // Exiting the Sprint overlay refreshes Today immediately, and visiting Progress refreshes it on demand.
+      container.read(sprintQueueProvider.notifier).set(const []);
       await tester.pumpAndSettle();
       expect(bridge.getDailyPlanCalls, greaterThan(prevPlans));
       container.read(tabIndexProvider.notifier).set(3);
@@ -235,6 +235,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Progress'), findsWidgets);
       expect(find.text('Detox: Skip discipline'), findsOneWidget);
+      expect(find.text('Syllabus & Coverage'), findsNothing);
+      expect(find.text('Weekly checkpoint drill'), findsNothing);
+
+      // Switch to Diagnostics section for window selector and the 4 charts.
+      await tester.tap(find.text('Diagnostics'));
+      await tester.pumpAndSettle();
       expect(find.text('Fast Right'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Sure (n=4)'), 200);
       expect(find.text('Sure (n=4)'), findsOneWidget);
@@ -243,17 +249,16 @@ void main() {
         -200,
       );
 
-      // Day selector lives in the scrollable body right above Quadrants and stays mounted on reload.
-      final seg = find.byType(GraterSegmentedControl<int>);
-      await tester.scrollUntilVisible(
-        seg,
-        200,
-        scrollable: find.byType(Scrollable).first,
+      // Day selector lives in Diagnostics body right above Quadrants and stays mounted on reload.
+      final windowSeg = find.byWidgetPredicate(
+        (w) =>
+            w is GraterSegmentedControl<int> &&
+            w.semanticLabel == 'Diagnostic window',
       );
-      await tester.ensureVisible(seg);
+      await tester.ensureVisible(windowSeg);
       await tester.pumpAndSettle();
       expect(
-        find.descendant(of: find.byType(ListView), matching: seg),
+        find.descendant(of: find.byType(ListView), matching: windowSeg),
         findsOneWidget,
       );
       final reloadGate = Completer<rust_api.DiagnosticDashboardDto>();
@@ -261,7 +266,7 @@ void main() {
       await tester.tap(find.text('30d'));
       await tester.pump();
       expect(bridge.lastWindowDays, 30);
-      expect(seg, findsOneWidget);
+      expect(windowSeg, findsOneWidget);
       expect(find.byTooltip('Settings'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsWidgets);
       reloadGate.complete(bridge.dashboard);
@@ -370,7 +375,10 @@ void main() {
     expect(find.text('Cache & Memory Hierarchy · MCQ · 2m'), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
 
+    container.read(sprintQueueProvider.notifier).set(const []);
     container.read(tabIndexProvider.notifier).set(3);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Diagnostics'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Cache & Memory Hierarchy'), 200);
     expect(find.text('Cache & Memory Hierarchy'), findsOneWidget);
@@ -469,9 +477,12 @@ void main() {
       expect(find.text('$longTitle · MCQ · 2m'), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
 
+      container.read(sprintQueueProvider.notifier).set(const []);
       container.read(tabIndexProvider.notifier).set(3);
       await tester.pumpAndSettle();
       expect(find.text('Detox: MSQ deconstructor'), findsOneWidget);
+      await tester.tap(find.text('Diagnostics'));
+      await tester.pumpAndSettle();
       final bleedTile = find.text(longTitle);
       await tester.scrollUntilVisible(bleedTile, 200);
       await tester.drag(find.byType(ListView), const Offset(0, -200));
@@ -703,6 +714,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Diagnostics'));
+      await tester.pumpAndSettle();
 
       final chart = tester.widget<ScatterChart>(find.byType(ScatterChart));
       final spots = chart.data.scatterSpots;
@@ -746,14 +759,26 @@ void main() {
       await tester.pumpAndSettle();
 
       final headerRect = tester.getRect(find.byType(AppBar));
-      final detoxRect = tester.getRect(find.byType(DetoxCalloutSection));
-      final selectorRect = tester.getRect(
-        find.byType(GraterSegmentedControl<int>),
+      final sectionSeg = find.byWidgetPredicate(
+        (w) =>
+            w is GraterSegmentedControl<int> &&
+            w.semanticLabel == 'Progress section',
       );
-      final quadRect = tester.getRect(find.byType(QuadrantsSection));
+      final sectionRect = tester.getRect(sectionSeg);
+      final detoxRect = tester.getRect(find.byType(DetoxCalloutSection));
+      expect(sectionRect.top - headerRect.bottom, GraterTokens.pageMargin);
+      expect(sectionRect.bottom, lessThanOrEqualTo(detoxRect.top));
 
-      expect(detoxRect.top - headerRect.bottom, GraterTokens.pageMargin);
-      expect(selectorRect.bottom, lessThanOrEqualTo(quadRect.top));
+      await tester.tap(find.text('Diagnostics'));
+      await tester.pumpAndSettle();
+      final windowSeg = find.byWidgetPredicate(
+        (w) =>
+            w is GraterSegmentedControl<int> &&
+            w.semanticLabel == 'Diagnostic window',
+      );
+      final windowRect = tester.getRect(windowSeg);
+      final quadRect = tester.getRect(find.byType(QuadrantsSection));
+      expect(windowRect.bottom, lessThanOrEqualTo(quadRect.top));
       expect(tester.takeException(), isNull);
     },
   );

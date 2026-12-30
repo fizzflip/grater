@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grater/bridge/bridge.dart' as rust_api;
 import 'package:grater/features/search/question_viewer_screen.dart';
+import 'package:grater/features/search/search_screen.dart';
 import 'package:grater/main.dart';
 import 'package:grater/state/providers.dart';
 import 'package:material_ui/material_ui.dart';
@@ -95,7 +96,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Seed an active in-progress sprint with 1 submitted attempt.
+      // Mount SearchScreen directly while an active Sprint session is seeded
+      // so we verify QuestionViewerScreen leaves the active Sprint untouched
+      // (and tapping Practice drill prompts to replace it).
       container.read(sprintQueueProvider.notifier).set(['SPRINT-Q1']);
       container
           .read(activeSprintSessionProvider.notifier)
@@ -107,6 +110,12 @@ void main() {
             ),
           );
       container.read(tabIndexProvider.notifier).set(2); // Search tab
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: SearchScreen()),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Search offline corpus'), findsOneWidget);
@@ -206,12 +215,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(bridge.finishedSessions, ['sess-live']);
       expect(find.byType(QuestionViewerScreen), findsNothing);
-      expect(container.read(tabIndexProvider), 1);
+      expect(container.read(tabIndexProvider), 2);
       expect(container.read(sprintQueueProvider), ['DRILL-1', 'DRILL-2']);
-      expect(find.text('Drill prompt 1'), findsOneWidget);
 
-      // Switch back to Search and clear query.
-      container.read(tabIndexProvider.notifier).set(2);
+      // Clear active sprint queue and verify clear button behavior.
+      container.read(sprintQueueProvider.notifier).set(const []);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Clear search'));
       await tester.pump();

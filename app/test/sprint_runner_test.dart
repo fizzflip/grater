@@ -60,12 +60,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Initially empty queue inside IndexedStack.
-      container.read(tabIndexProvider.notifier).set(1);
-      await tester.pumpAndSettle();
-      expect(find.text('No active sprint queue'), findsOneWidget);
+      // Initially on Today with empty sprint queue (no empty Sprint tab).
+      expect(container.read(sprintQueueProvider), isEmpty);
+      expect(find.text('Syllabus'), findsOneWidget);
 
-      // Launch sprint queue -> must load Q1 automatically (Bug #1 regression).
+      // Launch sprint queue -> opens full-screen Sprint overlay and loads Q1.
       container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
       await tester.pumpAndSettle();
       expect(find.text('Prompt for Q1'), findsOneWidget);
@@ -256,7 +255,6 @@ void main() {
         child: const GraterApp(),
       ),
     );
-    staleContainer.read(tabIndexProvider.notifier).set(1);
     staleContainer.read(sprintQueueProvider.notifier).set(['Q1']);
     await tester.pump();
     staleContainer.read(sprintQueueProvider.notifier).set(['Q2']);
@@ -284,7 +282,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     container.read(sprintQueueProvider.notifier).set(['Q1']);
-    container.read(tabIndexProvider.notifier).set(1);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Skip'));
@@ -536,7 +533,6 @@ void main() {
       );
       addTearDown(container.dispose);
       container.read(sprintOriginTabProvider.notifier).set(3);
-      container.read(tabIndexProvider.notifier).set(1);
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -580,7 +576,6 @@ void main() {
       await tester.pumpAndSettle();
       container.read(sprintOriginTabProvider.notifier).set(2);
       container.read(sprintQueueProvider.notifier).set(['Q1']);
-      container.read(tabIndexProvider.notifier).set(1);
       await tester.pumpAndSettle();
 
       await tester.tap(find.widgetWithText(OutlinedButton, 'Skip'));
@@ -618,7 +613,6 @@ void main() {
       await tester.pumpAndSettle();
       container.read(sprintOriginTabProvider.notifier).set(3);
       container.read(sprintQueueProvider.notifier).set(['Q1']);
-      container.read(tabIndexProvider.notifier).set(1);
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('A'));

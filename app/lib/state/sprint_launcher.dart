@@ -105,7 +105,6 @@ Future<SprintLaunchResult> launchSprintQueue(
     container.read(sprintSessionModeProvider.notifier).set(mode);
     container.read(sprintOriginTabProvider.notifier).set(originTab);
     container.read(sprintStartIndexProvider.notifier).set(startIndex);
-    container.read(tabIndexProvider.notifier).set(1);
     return const SprintLaunched();
   }
 
@@ -122,7 +121,6 @@ Future<SprintLaunchResult> launchSprintQueue(
   container.read(sprintOriginTabProvider.notifier).set(originTab);
   container.read(sprintStartIndexProvider.notifier).set(startIndex);
   container.read(sprintQueueProvider.notifier).set(questionIds);
-  container.read(tabIndexProvider.notifier).set(1);
   return const SprintLaunched();
 }
 

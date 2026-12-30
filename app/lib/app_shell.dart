@@ -8,18 +8,21 @@ import 'features/analytics/analytics_screen.dart';
 import 'features/search/search_screen.dart';
 import 'features/sprint/sprint_jump_sheet.dart';
 import 'features/sprint/sprint_runner_screen.dart';
+import 'features/syllabus/syllabus_screen.dart';
 import 'features/today/today_screen.dart';
 import 'state/providers.dart';
 import 'state/sprint_launcher.dart';
 import 'theme/app_icons.dart';
 import 'theme/grater_theme.dart';
 
-/// Top-level 4-tab navigation shell with lazy tab mounting, dirty-tab refresh,
-/// and cross-platform exit & Back handling:
+/// Top-level 4-tab navigation shell (`Today`, `Syllabus`, `Search`, `Progress`)
+/// with a full-screen Sprint overlay driven solely by `sprintQueueProvider`.
+///
+/// - Lazy tab mounting + dirty-tab refresh across `Today`, `Syllabus`, `Progress`.
 /// - Desktop window close (`AppLifecycleListener.onExitRequested`): finalizes
 ///   any active sprint session cleanly before allowing exit.
-/// - Android system Back (`PopScope`): navigates back to `Today` from secondary
-///   tabs, prompts before leaving an active Sprint, and finalizes any active
+/// - Android system Back (`PopScope`): prompts before leaving an active Sprint,
+///   navigates back to `Today` from secondary tabs, and finalizes any active
 ///   session before closing on `Today`.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -35,7 +38,11 @@ class _AppShellState extends ConsumerState<AppShell> {
       PhosphorIconsFill.calendarCheck,
       'Today',
     ),
-    (PhosphorIconsRegular.lightning, PhosphorIconsFill.lightning, 'Sprint'),
+    (
+      PhosphorIconsRegular.treeStructure,
+      PhosphorIconsFill.treeStructure,
+      'Syllabus',
+    ),
     (
       PhosphorIconsRegular.magnifyingGlass,
       PhosphorIconsFill.magnifyingGlass,
@@ -44,9 +51,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     (PhosphorIconsRegular.chartBar, PhosphorIconsFill.chartBar, 'Progress'),
   ];
 
-  // Preserves tab state (stopwatch, selected answers, sprint index, scroll)
-  // when resizing/rotating across the 900px NavigationRail/NavigationBar split.
+  // Preserves both tab state and active Sprint state (stopwatch, selected
+  // answers, jump index, scroll) when resizing across the 900px breakpoint.
   final GlobalKey _stackKey = GlobalKey();
+  final GlobalKey _sprintKey = GlobalKey();
   final Set<int> _visitedTabs = {0};
   late final AppLifecycleListener _lifecycle;
 
@@ -70,14 +78,14 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   void _refreshIfDirty(int tab) {
     final notifier = ref.read(dirtyTabsProvider.notifier);
-    if ((tab == 0 || tab == 3) && notifier.consume(tab)) {
+    if ((tab == 0 || tab == 1 || tab == 3) && notifier.consume(tab)) {
       invalidateTabData(ref, tab);
     }
   }
 
-  Future<void> _handleBackPop(int tab) async {
+  Future<void> _handleBackPop(int tab, bool sprintActive) async {
     final active = ref.read(activeSprintSessionProvider);
-    if (tab == 1 && active != null) {
+    if (sprintActive && active != null) {
       final confirmed = await showSprintExitDialog(
         context,
         savedCount: active.savedCount,
@@ -89,7 +97,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       exitSprintToTab(ref);
       return;
     }
-    if (tab == 1) {
+    if (sprintActive) {
       exitSprintToTab(ref);
       return;
     }
@@ -112,23 +120,27 @@ class _AppShellState extends ConsumerState<AppShell> {
         _refreshIfDirty(next);
       }
     });
+    ref.listen<List<String>>(sprintQueueProvider, (prev, next) {
+      final wasActive = prev != null && prev.isNotEmpty;
+      final isActive = next.isNotEmpty;
+      if (wasActive && !isActive) {
+        _refreshIfDirty(ref.read(tabIndexProvider));
+      }
+    });
     final isWide =
         MediaQuery.sizeOf(context).width >= GraterTokens.wideBreakpoint;
-    final tab = ref.watch(tabIndexProvider);
+    final rawTab = ref.watch(tabIndexProvider);
+    final tab = rawTab.clamp(0, _destinations.length - 1);
     final queue = ref.watch(sprintQueueProvider);
     final startIdx = ref.watch(sprintStartIndexProvider);
     final hasActiveSession = ref.watch(
       activeSprintSessionProvider.select((s) => s != null),
     );
-    final hideNavChrome = tab == 1 && queue.isNotEmpty;
+    final sprintActive = queue.isNotEmpty;
     final pages = <Widget>[
       const TodayScreen(),
       _visitedTabs.contains(1)
-          ? SprintRunnerScreen(
-              questionIds: queue,
-              initialIndex: startIdx,
-              isActive: tab == 1,
-            )
+          ? const SyllabusScreen(embedded: true)
           : const SizedBox.shrink(),
       _visitedTabs.contains(2) ? const SearchScreen() : const SizedBox.shrink(),
       _visitedTabs.contains(3)
@@ -136,15 +148,34 @@ class _AppShellState extends ConsumerState<AppShell> {
           : const SizedBox.shrink(),
     ];
     final stack = IndexedStack(key: _stackKey, index: tab, children: pages);
+    final content = Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: sprintActive,
+          child: ExcludeFocus(
+            excluding: sprintActive,
+            child: TickerMode(enabled: !sprintActive, child: stack),
+          ),
+        ),
+        if (sprintActive)
+          SprintRunnerScreen(
+            key: _sprintKey,
+            questionIds: queue,
+            initialIndex: startIdx,
+            isActive: true,
+          ),
+      ],
+    );
 
     return PopScope(
-      canPop: tab == 0 && !hasActiveSession,
+      canPop: tab == 0 && !sprintActive && !hasActiveSession,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        _handleBackPop(tab);
+        _handleBackPop(tab, sprintActive);
       },
       child: Scaffold(
-        body: isWide && !hideNavChrome
+        body: isWide && !sprintActive
             ? Row(
                 children: [
                   NavigationRail(
@@ -163,11 +194,11 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ],
                   ),
                   const VerticalDivider(width: 1),
-                  Expanded(child: stack),
+                  Expanded(child: content),
                 ],
               )
-            : stack,
-        bottomNavigationBar: (isWide || hideNavChrome)
+            : content,
+        bottomNavigationBar: (isWide || sprintActive)
             ? null
             : NavigationBar(
                 selectedIndex: tab,

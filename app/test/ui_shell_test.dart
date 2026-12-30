@@ -26,9 +26,15 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
 
-    await tester.tap(find.text('Sprint'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Syllabus'),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('No active sprint queue'), findsOneWidget);
+    expect(find.text('Syllabus & Coverage'), findsOneWidget);
+    expect(find.byTooltip('Back to Progress'), findsNothing);
 
     await tester.tap(
       find.descendant(
@@ -137,7 +143,6 @@ void main() {
 
     // Start on Q2 and select Option B on desktop (NavigationRail).
     container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
-    container.read(tabIndexProvider.notifier).set(1);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();

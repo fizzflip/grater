@@ -12,7 +12,8 @@ import 'topic_pyq_sheet_screen.dart';
 
 /// Full 11-domain / 56-topic syllabus coverage view (54 active + 2 muted deprecated).
 class SyllabusScreen extends ConsumerWidget {
-  const SyllabusScreen({super.key});
+  final bool embedded;
+  const SyllabusScreen({super.key, this.embedded = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -23,11 +24,14 @@ class SyllabusScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back to Progress',
-          icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
-          onPressed: () => Navigator.pop(context),
-        ),
+        automaticallyImplyLeading: !embedded,
+        leading: embedded
+            ? null
+            : IconButton(
+                tooltip: 'Back to Progress',
+                icon: PhosphorIcon(PhosphorIconsRegular.arrowLeft, size: 20),
+                onPressed: () => Navigator.pop(context),
+              ),
         title: Text('Syllabus & Coverage', style: tt.headlineMedium),
       ),
       body: syllabusAsync.when(

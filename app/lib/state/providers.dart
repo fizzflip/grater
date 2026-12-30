@@ -357,6 +357,8 @@ void invalidateTabDataForContainer(ProviderContainer container, int tab) {
   if (tab == 0) {
     container.invalidate(dailyPlanProvider);
     container.invalidate(checkpointsProvider);
+  } else if (tab == 1) {
+    container.invalidate(syllabusProgressProvider);
   } else if (tab == 3) {
     container.invalidate(diagnosticsProvider);
     container.invalidate(allMistakesProvider);
@@ -369,21 +371,13 @@ void invalidateTabDataForContainer(ProviderContainer container, int tab) {
 
 /// Invalidates all backing providers for a top-level tab when it becomes active
 /// or when mutations happen while it is already visible.
-void invalidateTabData(WidgetRef ref, int tab) {
-  if (tab == 0) {
-    ref.invalidate(dailyPlanProvider);
-    ref.invalidate(checkpointsProvider);
-  } else if (tab == 3) {
-    ref.invalidate(diagnosticsProvider);
-    ref.invalidate(allMistakesProvider);
-    ref.invalidate(dueMistakesProvider);
-    ref.invalidate(syllabusProgressProvider);
-    ref.invalidate(checkpointsProvider);
-    ref.invalidate(sprintHistoryProvider);
-  }
-}
+void invalidateTabData(WidgetRef ref, int tab) => invalidateTabDataForContainer(
+  ProviderScope.containerOf(ref.context, listen: false),
+  tab,
+);
 
-/// Marks tab `0` (Today) and/or tab `3` (Progress) stale on a [ProviderContainer].
+/// Marks tabs stale on a [ProviderContainer] (`0` Today, `1` Syllabus, `3` Progress),
+/// invalidating immediately only when that tab is visible outside an active sprint.
 void markOrInvalidateTabsForContainer(
   ProviderContainer container, {
   bool today = false,
@@ -391,16 +385,24 @@ void markOrInvalidateTabsForContainer(
   bool history = false,
 }) {
   final currentTab = container.read(tabIndexProvider);
+  final sprintActive = container.read(sprintQueueProvider).isNotEmpty;
   final dirty = container.read(dirtyTabsProvider.notifier);
   if (today) {
-    if (currentTab == 0) {
+    if (!sprintActive && currentTab == 0) {
       invalidateTabDataForContainer(container, 0);
     } else {
       dirty.mark(0);
     }
   }
+  if (today || analytics) {
+    if (!sprintActive && currentTab == 1) {
+      invalidateTabDataForContainer(container, 1);
+    } else {
+      dirty.mark(1);
+    }
+  }
   if (analytics || history) {
-    if (currentTab == 3) {
+    if (!sprintActive && currentTab == 3) {
       invalidateTabDataForContainer(container, 3);
     } else {
       dirty.mark(3);
@@ -408,31 +410,19 @@ void markOrInvalidateTabsForContainer(
   }
 }
 
-/// Marks tab `0` (Today) and/or tab `3` (Progress) stale, invalidating immediately
-/// only when that tab is currently visible (otherwise deferred until next visit).
+/// Marks tabs stale (`0` Today, `1` Syllabus, `3` Progress), invalidating immediately
+/// only when that tab is currently visible outside an active sprint.
 void markOrInvalidateTabs(
   WidgetRef ref, {
   bool today = false,
   bool analytics = false,
   bool history = false,
-}) {
-  final currentTab = ref.read(tabIndexProvider);
-  final dirty = ref.read(dirtyTabsProvider.notifier);
-  if (today) {
-    if (currentTab == 0) {
-      invalidateTabData(ref, 0);
-    } else {
-      dirty.mark(0);
-    }
-  }
-  if (analytics || history) {
-    if (currentTab == 3) {
-      invalidateTabData(ref, 3);
-    } else {
-      dirty.mark(3);
-    }
-  }
-}
+}) => markOrInvalidateTabsForContainer(
+  ProviderScope.containerOf(ref.context, listen: false),
+  today: today,
+  analytics: analytics,
+  history: history,
+);
 
 /// Source-grounded syllabus titles (content.topics, from syllabus.yaml).
 final topicTitlesProvider = FutureProvider<Map<String, String>>((ref) async {

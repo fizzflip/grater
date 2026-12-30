@@ -59,7 +59,6 @@ void main() {
 
       container.read(sprintOriginTabProvider.notifier).set(3);
       container.read(sprintQueueProvider.notifier).set(['Q1', 'Q2']);
-      container.read(tabIndexProvider.notifier).set(1);
       container
           .read(activeSprintSessionProvider.notifier)
           .set(
@@ -81,7 +80,7 @@ void main() {
 
       await tester.tap(find.text('Keep going'));
       await tester.pumpAndSettle();
-      expect(container.read(tabIndexProvider), 1);
+      expect(container.read(sprintQueueProvider), ['Q1', 'Q2']);
       expect(bridge.finishedSessions, isEmpty);
 
       await tester.binding.handlePopRoute();
@@ -114,7 +113,6 @@ void main() {
 
       container.read(sprintOriginTabProvider.notifier).set(3);
       container.read(sprintQueueProvider.notifier).set(['Q1']);
-      container.read(tabIndexProvider.notifier).set(1);
       await tester.pumpAndSettle();
 
       await tester.binding.handlePopRoute();

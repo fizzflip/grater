@@ -573,7 +573,7 @@ class CheckpointComparisonCard extends StatelessWidget {
   final String? error;
   final VoidCallback? onRetry;
   final VoidCallback onSaveCheckpoint;
-  final VoidCallback onStartWeeklyDrill;
+  final VoidCallback? onStartWeeklyDrill;
 
   const CheckpointComparisonCard({
     super.key,
@@ -583,7 +583,7 @@ class CheckpointComparisonCard extends StatelessWidget {
     this.error,
     this.onRetry,
     required this.onSaveCheckpoint,
-    required this.onStartWeeklyDrill,
+    this.onStartWeeklyDrill,
   });
 
   @override
@@ -775,13 +775,14 @@ class CheckpointComparisonCard extends StatelessWidget {
                 onPressed: saving ? null : onSaveCheckpoint,
                 child: Text(saving ? 'Saving…' : 'Save checkpoint'),
               ),
-              FilledButton.tonalIcon(
-                onPressed: startingDrill ? null : onStartWeeklyDrill,
-                icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
-                label: Text(
-                  startingDrill ? 'Loading…' : 'Weekly checkpoint drill',
+              if (onStartWeeklyDrill != null)
+                FilledButton.tonalIcon(
+                  onPressed: startingDrill ? null : onStartWeeklyDrill,
+                  icon: PhosphorIcon(PhosphorIconsFill.play, size: 16),
+                  label: Text(
+                    startingDrill ? 'Loading…' : 'Weekly checkpoint drill',
+                  ),
                 ),
-              ),
             ],
           ),
         ],
