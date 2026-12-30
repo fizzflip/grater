@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import argparse
 import html
+import importlib.metadata
 import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import atomic_write_text
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / "target" / "parity-report" / "indra_cache.jsonl"
@@ -27,9 +31,11 @@ MIN_ALPHA_WORDS = 3
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MD_HEADING_RE = re.compile(r"(?m)^#+\s*")
-_Q_PREFIX_RE = re.compile(r"^\s*Q(?:\.\s*No\.?|\.)?\s*\d+\s*[:.)]?\s*", re.IGNORECASE)
+_Q_PREFIX_RE = re.compile(
+    r"^\s*Q(?:\.\s*No\.?|\.)?\s*\d+\s*[:.)]?\s*", re.IGNORECASE | re.MULTILINE
+)
 _LATEX_CMD_RE = re.compile(r"\\[A-Za-z]+")
-_RAW_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{2,24}")
+_RAW_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{2,23}")
 _TOKEN_OK_RE = re.compile(r"^(?:[a-z]{3,24}|[a-z]{2,5}[0-9]{1,2})$")
 _SPLIT_PROMPT_RE = re.compile(r"^###\s+Prompt\s*$", re.MULTILINE)
 _SPLIT_SOLUTION_RE = re.compile(r"^###\s+Solution\s*$", re.MULTILINE)
@@ -257,9 +263,16 @@ def build_ocr_fts_payload(
             tokens_by_question[q["id"]] = " ".join(novel)
             total_tokens += len(novel)
 
+    try:
+        indra_ver = importlib.metadata.version("indra-ocr")
+        source_label = (
+            f"indra-ocr {indra_ver} on gate-pyq/site-assets/q/*.webp (CC BY-NC-SA 4.0)"
+        )
+    except importlib.metadata.PackageNotFoundError:
+        source_label = "indra-ocr on gate-pyq/site-assets/q/*.webp (CC BY-NC-SA 4.0)"
     payload: dict[str, object] = {
         "schema_ver": SCHEMA_VER,
-        "source": "indra-ocr 1.3.1 on gate-pyq/site-assets/q/*.webp (CC BY-NC-SA 4.0)",
+        "source": source_label,
         "tokens_by_question": tokens_by_question,
     }
     stats = {
@@ -289,12 +302,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     payload, stats = build_ocr_fts_payload(args.repo, args.cache)
-    tmp = args.out.with_suffix(".json.tmp")
-    tmp.write_text(
+    atomic_write_text(
+        args.out,
         json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n",
-        encoding="utf-8",
     )
-    tmp.replace(args.out)
     size_kb = args.out.stat().st_size / 1024
     print(
         f"OK: wrote {args.out} ({size_kb:.1f} KiB) | "

@@ -17,11 +17,15 @@ import argparse
 import collections
 import json
 import re
-import resource
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:  # Windows lacks POSIX resource module
+    resource = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "target" / "parity-report"
@@ -177,7 +181,12 @@ def strip_katex_noise(text: str) -> str:
 
 
 def peak_rss_mb() -> float:
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    if resource is None:
+        return 0.0
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports bytes; Linux reports KiB.
+    divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+    return rss / divisor
 
 
 def load_cache(path: Path) -> dict[str, dict[str, Any]]:

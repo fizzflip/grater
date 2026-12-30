@@ -23,7 +23,7 @@ jobs:
       - uses: extractions/setup-crate@v2
         with:
           repo: tamasfe/taplo
-      - run: taplo fmt --check Cargo.toml crates/*/Cargo.toml
+      - run: taplo fmt --check Cargo.toml deny.toml .cargo/config.toml crates/*/Cargo.toml
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -45,9 +45,9 @@ jobs:
       - run: pip install -r tools/requirements.txt "ruff==0.17.4" "yamllint==1.38.0"
       - run: npm install -g markdownlint-cli2@0.24.2
       - run: ruff check tools && ruff format --check tools
-      - run: yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml AppImageBuilder.yml
+      - run: yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml AppImageBuilder.yml app/*.yaml
       - run: markdownlint-cli2
-      - run: shellcheck tools/_env.sh scripts/*.sh tools/*.sh
+      - run: shellcheck scripts/*.sh tools/*.sh
       - run: python3 tools/grater.py check --allow-missing-corpus && python3 tools/grater.py docs-check
       - run: python3 tools/check_content.py --db app/assets/content.db --repo content_repo
       - run: python3 -m unittest discover -s tools -p 'test_*.py' -v

@@ -35,7 +35,7 @@ deny:
 	@cargo deny check
 
 check-content:
-	@python3 tools/check_content.py --db out/content.db
+	@python3 tools/check_content.py --db app/assets/content.db --repo content_repo
 
 cache-stats:
 	@du -sh target .sccache 2>/dev/null || true

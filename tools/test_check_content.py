@@ -213,8 +213,10 @@ class TestCheckContent(unittest.TestCase):
             # Raw profile must reject valid WebP bytes whose SHA-256 differs from asset_id.
             self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
 
-            # Hybrid transformed profile allows transformed WebP when not allowlisted.
+            # Hybrid transformed profile requires keep_color_questions.txt to exist.
             _write_pack_manifest(db, asset_profile="hybrid_gray_l15_86_p6_vp8l")
+            self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 1)
+            (repo / "keep_color_questions.txt").write_text("", encoding="utf-8")
             self.assertEqual(check_content.check(db, repo, min_fts_domains=1), 0)
 
             # Allowlisted question must retain exact original SHA-256 bytes.

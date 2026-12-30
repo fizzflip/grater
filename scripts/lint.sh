@@ -12,14 +12,14 @@ echo "== clippy =="
 cargo clippy --workspace --all-targets -- -D warnings
 
 echo "== taplo (TOML) =="
-taplo fmt --check Cargo.toml crates/*/Cargo.toml
+taplo fmt --check Cargo.toml deny.toml .cargo/config.toml crates/*/Cargo.toml
 
 echo "== ruff (Python) =="
 ruff check tools
 ruff format --check tools
 
 echo "== yamllint (YAML) =="
-yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml AppImageBuilder.yml
+yamllint -c .yamllint.yml content_repo devenv.yaml .github/workflows lefthook.yml AppImageBuilder.yml app/*.yaml
 
 echo "== markdownlint (Markdown) =="
 markdownlint-cli2
@@ -30,7 +30,7 @@ python3 tools/grater.py docs-check
 python3 tools/check_content.py --db app/assets/content.db --repo content_repo
 
 echo "== shellcheck (Shell) =="
-shellcheck tools/_env.sh scripts/*.sh tools/*.sh
+shellcheck scripts/*.sh tools/*.sh
 
 if [ -f .fvmrc ] && [ -e .fvm/flutter_sdk ]; then
   FLUTTER_VERSION="$(grater_read_flutter_version .fvmrc)"

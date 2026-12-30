@@ -376,6 +376,73 @@ class TestCheckApk(unittest.TestCase):
             any("v3.2 (hybrid PQC) is not verified" in e for e in errs), errs
         )
 
+    def test_multiline_signer_blocks_and_strict_missing_tools(self) -> None:
+        standalone = "11" * 32
+        classical = "22" * 32
+        pqc = "33" * 32
+        multiline = (
+            "Verifies\n"
+            "Verified using v3.2 scheme (APK Signature Scheme v3.2): true\n"
+            "V3.2 Hybrid Classical Signer:\n"
+            f"    certificate SHA-256 digest: {classical}\n"
+            "V3.2 Hybrid PQC Signer:\n"
+            f"    certificate SHA-256 digest: {pqc}\n"
+            "V3.0 Signer:\n"
+            f"    certificate SHA-256 digest: {standalone}\n"
+        )
+        errs: list[str] = []
+        check_apk._check_signer_cert(
+            multiline,
+            standalone,
+            errs,
+            require_pqc_v32=True,
+            expected_pqc_cert_sha256=pqc,
+        )
+        self.assertEqual(errs, [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apk = root / "app.apk"
+            _build_fixture_apk(apk)
+            errs = check_apk.verify_apk(
+                apk,
+                expected_db=root / "does-not-exist.db",
+                skip_sdk_tools=True,
+            )
+            self.assertTrue(
+                any("Expected content.db not found" in e for e in errs), errs
+            )
+
+            with (
+                mock.patch.object(
+                    check_apk, "_find_latest_build_tool", return_value=None
+                ),
+                mock.patch.object(check_apk.shutil, "which", return_value=None),
+            ):
+                pqc_errs: list[str] = []
+                check_apk._check_sdk_tools(
+                    apk,
+                    {"arm64-v8a"},
+                    pqc_errs,
+                    require_pqc_v32=True,
+                )
+                self.assertTrue(
+                    any(
+                        "Missing required tool for requested signature verification"
+                        in e
+                        for e in pqc_errs
+                    ),
+                    pqc_errs,
+                )
+                strict_errs: list[str] = []
+                check_apk._check_sdk_tools(apk, {"arm64-v8a"}, strict_errs, strict=True)
+                self.assertTrue(
+                    any("aapt2 not found" in e for e in strict_errs), strict_errs
+                )
+                self.assertTrue(
+                    any("zipalign not found" in e for e in strict_errs), strict_errs
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

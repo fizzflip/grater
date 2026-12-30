@@ -25,7 +25,11 @@ grater_read_flutter_version() {
   if command -v python3 >/dev/null 2>&1; then
     ver="$(python3 -c 'import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
-    print(json.load(fh)["flutter"])' "$fvmrc")"
+    data = json.load(fh)
+val = data.get("flutter")
+if not isinstance(val, str) or not val.strip():
+    raise SystemExit(1)
+print(val.strip())' "$fvmrc")" || true
   else
     ver="$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$fvmrc" | head -n 1)"
   fi

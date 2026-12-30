@@ -26,7 +26,7 @@ devenv shell
 python3 tools/grater.py check
 python3 tools/grater.py lint
 python3 tools/grater.py test
-./tools/with-flutter.sh 'cd app && flutter build linux --debug'
+./tools/with-flutter.sh 'bash tools/build_rust_ffi.sh debug linux && cd app && flutter build linux --debug'
 make apk
 ```
 

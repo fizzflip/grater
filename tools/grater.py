@@ -59,16 +59,27 @@ REQUIRED = (
         "tools/import_nlplug.py",
         "tools/check_content.py",
         "tools/check_apk.py",
+        "tools/sign_apk_pqc.sh",
+        "tools/enrich_fts_from_indra.py",
+        "tools/clean_parity.py",
         "tools/build_rust_ffi.sh",
         "tools/requirements.txt",
+        "tools/appimage/AppRun",
         "tools/appimage/grater.png",
         ".fvmrc",
         "content_repo/syllabus.yaml",
         "content_repo/topic_aliases.yaml",
+        "content_repo/keep_color_questions.txt",
+        "content_repo/ocr_fts_tokens.json",
         "app/pubspec.yaml",
         "app/analysis_options.yaml",
         "app/flutter_rust_bridge.yaml",
+        "app/linux/CMakeLists.txt",
+        "app/windows/CMakeLists.txt",
         "app/android/app/build.gradle.kts",
+        "app/android/app/src/main/kotlin/com/grater/grater/MainActivity.kt",
+        "app/android/app/src/main/kotlin/com/grater/grater/AudioChannel.kt",
+        "app/android/app/src/main/kotlin/com/grater/grater/BackupChannel.kt",
         "app/android/app/src/main/kotlin/com/grater/grater/ContentAssetChannel.kt",
         "app/lib/main.dart",
         "app/lib/render/ast_model.dart",
@@ -253,8 +264,11 @@ def docs_check() -> int:
             continue
         checked += 1
         text = _strip_fenced_code_blocks(md.read_text(encoding="utf-8"))
-        for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
-            if link.startswith(("http://", "https://", "mailto:")):
+        text = re.sub(r"`[^`\n]+`", "", text)
+        for raw_link in re.findall(r"\]\(([^)]+)\)", text):
+            # Strip optional Markdown link titles (`path "title"`).
+            link = raw_link.strip().split(None, 1)[0].strip("<>").split("#", 1)[0]
+            if not link or link.startswith(("http://", "https://", "mailto:")):
                 continue
             target = (md.parent / link).resolve()
             if not target.exists():
@@ -288,19 +302,26 @@ def _link_or_copy_atomic(src: Path, dst: Path) -> None:
     atomic_copy_file(src, dst)
 
 
+def _is_strict_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
 def _sync_app_assets() -> None:
     """Keep app/assets/{content.db,assets.bin,pack_manifest.json} synced with out/ using SHA-256."""
     out_db = ROOT / "out" / "content.db"
     out_assets = ROOT / "out" / "assets.bin"
     out_manifest = ROOT / "out" / "pack_manifest.json"
     app_assets = ROOT / "app" / "assets"
-    if (
-        not app_assets.is_dir()
-        or not out_db.is_file()
-        or not out_assets.is_file()
-        or not out_manifest.is_file()
-    ):
+    if not app_assets.is_dir():
         return
+    present = [p for p in (out_db, out_assets, out_manifest) if p.is_file()]
+    if not present:
+        return
+    if len(present) != 3:
+        missing = [
+            p.name for p in (out_db, out_assets, out_manifest) if not p.is_file()
+        ]
+        raise ValueError(f"partial out/ content pack; missing: {', '.join(missing)}")
 
     dst_db = app_assets / "content.db"
     dst_assets = app_assets / "assets.bin"
@@ -321,12 +342,24 @@ def _sync_app_assets() -> None:
         raise TypeError(
             "corrupt out/pack_manifest.json: missing db_sha256 or assets_bin_sha256"
         )
-    if (expected_bytes is not None and not isinstance(expected_bytes, int)) or (
-        expected_assets_bytes is not None and not isinstance(expected_assets_bytes, int)
+    if (expected_bytes is not None and not _is_strict_int(expected_bytes)) or (
+        expected_assets_bytes is not None and not _is_strict_int(expected_assets_bytes)
     ):
         raise TypeError(
             "corrupt out/pack_manifest.json: db_bytes/assets_bin_bytes must be integers"
         )
+
+    out_db_sha = sha256_file(out_db)
+    out_assets_sha = sha256_file(out_assets)
+    if out_db_sha != expected_sha or (
+        expected_bytes is not None and out_db.stat().st_size != expected_bytes
+    ):
+        raise ValueError("out/content.db does not match out/pack_manifest.json")
+    if out_assets_sha != expected_assets_sha or (
+        expected_assets_bytes is not None
+        and out_assets.stat().st_size != expected_assets_bytes
+    ):
+        raise ValueError("out/assets.bin does not match out/pack_manifest.json")
 
     already_synced = (
         dst_manifest.is_file()
@@ -393,7 +426,7 @@ def run(
             env["PYTHONPATH"] = os.pathsep.join(str(p) for p in site_dirs)
     if env_overrides:
         env.update(env_overrides)
-    print("$", " ".join(cmd))
+    print("$", shlex.join(cmd))
     return subprocess.call(cmd, cwd=cwd or ROOT, env=env)
 
 
@@ -605,6 +638,11 @@ def main(argv: list[str] | None = None) -> int:
             ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
         )
     if args.command == "run-desktop":
+        if sys.platform != "linux":
+            print(
+                "FAIL: run-desktop wraps Linux Nix toolchain (tools/with-flutter.sh); run `flutter run` directly on this OS"
+            )
+            return 2
         rc = _ensure_app_assets()
         if rc != 0:
             return rc
@@ -625,6 +663,11 @@ def main(argv: list[str] | None = None) -> int:
             },
         )
     if args.command == "apk":
+        if sys.platform != "linux":
+            print(
+                "FAIL: apk wraps Linux Nix toolchain (tools/with-flutter.sh); run Android build directly on this OS"
+            )
+            return 2
         rc = _ensure_app_assets()
         if rc != 0:
             return rc
@@ -638,8 +681,8 @@ def main(argv: list[str] | None = None) -> int:
                     "cd app && flutter build apk --release --target-platform android-arm64 && "
                     f"cd .. && {py} tools/check_apk.py "
                     "--apk app/build/app/outputs/flutter-apk/app-release.apk "
-                    "--expected-db out/content.db "
-                    "--expected-assets-bin out/assets.bin"
+                    "--expected-db app/assets/content.db "
+                    "--expected-assets-bin app/assets/assets.bin"
                 ),
             ],
             cwd=ROOT,

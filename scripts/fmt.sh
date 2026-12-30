@@ -2,9 +2,11 @@
 # Auto-format all sources. Runs inside devenv shell.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=tools/_env.sh
+source "tools/_env.sh"
 
 cargo fmt --all
-taplo fmt Cargo.toml crates/*/Cargo.toml
+taplo fmt Cargo.toml deny.toml .cargo/config.toml crates/*/Cargo.toml
 ruff check --fix tools
 ruff format tools
 markdownlint-cli2 --fix

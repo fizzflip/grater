@@ -33,6 +33,8 @@ PKGS=(
   sqlite
   gnumake
   pkg-config
+  mold
+  imagemagick
   python3Packages.pyyaml
 )
 

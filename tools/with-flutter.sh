@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Project-local Flutter + Android toolchain (D16): fvm (pinned in .fvmrc), writable
-# .android-sdk, rust-overlay (for aarch64-linux-android std), cargo-ndk, jdk17,
-# and Linux desktop libs. Replaces the old `nix-shell -p flutter` wrapper.
+# .android-sdk, rust-overlay (for aarch64-linux-android std), cargo-ndk, jdk25,
+# mold, and Linux desktop libs. Replaces the old `nix-shell -p flutter` wrapper.
 #
 # Usage:
 #   tools/with-flutter.sh bootstrap          # one-time SDK + Flutter setup
@@ -48,7 +48,7 @@ let
   nixLibPath = lib.concatMapStringsSep ":" (p: "${p}/lib") nixLibs;
 in mkShell {
   packages = [
-    fvm unzip sdkmanager cargo-ndk jdk25 sccache patchelf
+    fvm unzip sdkmanager cargo-ndk jdk25 sccache patchelf mold
     gtk3 cmake ninja pkg-config clang
     rustToolchain
   ];

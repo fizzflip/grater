@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Verify release tag matches Cargo.toml and app/pubspec.yaml
+      - name: Verify release tag matches Cargo.toml, app/pubspec.yaml, and AppImageBuilder.yml
         run: |
           python3 - <<'PY'
           import os, pathlib, re, tomllib
@@ -30,11 +30,17 @@ jobs:
           if not m:
               raise SystemExit("FAIL: version field missing from app/pubspec.yaml")
           pubspec_ver = m.group(1)
-          if tag_ver != cargo_ver or tag_ver != pubspec_ver:
+          aib = pathlib.Path("AppImageBuilder.yml").read_text(encoding="utf-8")
+          am = re.search(r"^    version:\s*(\S+)", aib, re.MULTILINE)
+          if not am:
+              raise SystemExit("FAIL: version field missing from AppImageBuilder.yml")
+          aib_ver = am.group(1)
+          if tag_ver != cargo_ver or tag_ver != pubspec_ver or tag_ver != aib_ver:
               raise SystemExit(
-                  f"FAIL: version mismatch: tag={tag_ver!r}, Cargo.toml={cargo_ver!r}, app/pubspec.yaml={pubspec_ver!r}"
+                  f"FAIL: version mismatch: tag={tag_ver!r}, Cargo.toml={cargo_ver!r}, "
+                  f"app/pubspec.yaml={pubspec_ver!r}, AppImageBuilder.yml={aib_ver!r}"
               )
-          print(f"OK: release version {tag_ver} matches Cargo.toml and app/pubspec.yaml")
+          print(f"OK: release version {tag_ver} matches Cargo.toml, app/pubspec.yaml, and AppImageBuilder.yml")
           PY
 
   appimage:
@@ -96,6 +102,9 @@ jobs:
           pathlib.Path(sys.argv[1]).write_text(out, encoding="utf-8")
           PY
           ./appimage-builder --appimage-extract-and-run --skip-appimage --recipe "$recipe"
+          mv AppDir/AppRun AppDir/AppRun.wrapped
+          cp tools/appimage/AppRun AppDir/AppRun
+          chmod 0755 AppDir/AppRun
       - name: Verify AppDir ships Rust FFI library and compiled pack
         run: |
           test -f AppDir/usr/lib/grater/lib/libgate_ffi.so
@@ -113,14 +122,18 @@ jobs:
           log_file="$(mktemp)"
           trap 'rm -f "$log_file"' EXIT
           APPIMAGE="./grater-${TAG#v}-x86_64.AppImage"
-          LOG_FILE="$log_file" APPIMAGE="$APPIMAGE" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a bash -c '
+          LOG_FILE="$log_file" APPIMAGE="$APPIMAGE" APPIMAGE_EXTRACT_AND_RUN=1 env -u LD_LIBRARY_PATH -u XDG_DATA_DIRS xvfb-run -a bash -c '
             set -u
+            pid=""
+            cleanup() {
+              if [ -n "$pid" ]; then
+                kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+              fi
+            }
+            trap cleanup EXIT
             setsid "$APPIMAGE" > "$LOG_FILE" 2>&1 &
             pid=$!
-            cleanup() {
-              kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-            }
             alive_secs=0
             for _ in $(seq 1 10); do
               if ! kill -0 "$pid" 2>/dev/null; then
@@ -134,15 +147,12 @@ jobs:
             cat "$LOG_FILE"
             if [ "$alive_secs" -lt 10 ] || ! kill -0 "$pid" 2>/dev/null; then
               echo "FAIL: AppImage did not stay alive cleanly" >&2
-              cleanup
               exit 1
             fi
-            if grep -qiE "error while loading shared libraries|ERR_CORPUS_INIT|Fatal|Segmentation fault|core dumped|Failed to load|Unhandled Exception" "$LOG_FILE"; then
+            if grep -qiE "error while loading shared libraries|ERR_CORPUS_INIT|Fatal|Segmentation fault|core dumped|Failed to load|Unhandled Exception|panicked at|FlutterError|DatabaseException" "$LOG_FILE"; then
               echo "FAIL: crash or fatal error detected in AppImage log" >&2
-              cleanup
               exit 1
             fi
-            cleanup
           '
       - uses: actions/upload-artifact@v7
         with:
@@ -177,10 +187,13 @@ jobs:
           $redistRoot = Join-Path $vsPath "VC\Redist\MSVC"
           $crt = Get-ChildItem $redistRoot -Directory |
             Sort-Object Name -Descending |
-            ForEach-Object { Join-Path $_.FullName "x64\Microsoft.VC143.CRT" } |
-            Where-Object { Test-Path (Join-Path $_ "vcruntime140.dll") } |
-            Select-Object -First 1
-          if (-not $crt) { throw "Microsoft.VC143.CRT x64 not found under $redistRoot" }
+            ForEach-Object {
+              Get-ChildItem (Join-Path $_.FullName "x64") -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending
+            } |
+            Where-Object { Test-Path (Join-Path $_.FullName "vcruntime140.dll") } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $crt) { throw "Microsoft.VC*.CRT x64 not found under $redistRoot" }
           if (-not (Test-Path (Join-Path $release "gate_ffi.dll"))) {
             throw "gate_ffi.dll missing from Windows release bundle"
           }
@@ -193,9 +206,9 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
           try {
-            $entries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $entryMap = @{}
             foreach ($entry in $zip.Entries) {
-              [void]$entries.Add($entry.FullName.Replace('\', '/'))
+              $entryMap[$entry.FullName.Replace('\', '/').ToLowerInvariant()] = $entry
             }
             foreach ($required in @(
               "grater.exe",
@@ -204,8 +217,23 @@ jobs:
               "data/flutter_assets/assets/assets.bin",
               "data/flutter_assets/assets/pack_manifest.json"
             )) {
-              if (-not $entries.Contains($required)) {
+              if (-not $entryMap.ContainsKey($required.ToLowerInvariant())) {
                 throw "Missing required file in ${zipPath}: $required"
+              }
+            }
+            foreach ($asset in @("content.db", "assets.bin", "pack_manifest.json")) {
+              $srcPath = "app/assets/$asset"
+              $expectedHash = (Get-FileHash -Algorithm SHA256 -Path $srcPath).Hash.ToLowerInvariant()
+              $entry = $entryMap["data/flutter_assets/assets/$asset".ToLowerInvariant()]
+              $stream = $entry.Open()
+              try {
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                $actualHash = ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+                if ($actualHash -ne $expectedHash) {
+                  throw "SHA-256 mismatch in $zipPath for $asset : zip=$actualHash vs $srcPath=$expectedHash"
+                }
+              } finally {
+                $stream.Dispose()
               }
             }
           } finally {
@@ -235,7 +263,7 @@ jobs:
         run: |
           SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"
           { yes || true; } | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0"
+          "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0" "build-tools;37.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: bash tools/build_rust_ffi.sh release android
       - uses: subosito/flutter-action@v2
@@ -283,23 +311,24 @@ jobs:
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
           ANDROID_PQC_CERT_SHA256: ${{ vars.ANDROID_PQC_CERT_SHA256 }}
         run: |
+          for var in ANDROID_CERT_SHA256 ANDROID_PQC_CERT_SHA256; do
+            if [ -z "${!var}" ]; then
+              echo "FAIL: missing required GitHub variable $var" >&2
+              exit 1
+            fi
+          done
           VERSION="${TAG#v}"
-          args=(
-            --apk "grater-${VERSION}-arm64-v8a.apk"
-            --expected-db app/assets/content.db
-            --expected-assets-bin app/assets/assets.bin
-            --require-pqc-v32
-          )
-          if [ -n "$ANDROID_CERT_SHA256" ]; then
-            args+=(--expected-cert-sha256 "$ANDROID_CERT_SHA256")
-          fi
-          if [ -n "$ANDROID_PQC_CERT_SHA256" ]; then
-            args+=(--expected-pqc-cert-sha256 "$ANDROID_PQC_CERT_SHA256")
-          fi
-          python3 tools/check_apk.py "${args[@]}"
+          python3 tools/check_apk.py \
+            --apk "grater-${VERSION}-arm64-v8a.apk" \
+            --expected-db app/assets/content.db \
+            --expected-assets-bin app/assets/assets.bin \
+            --strict \
+            --require-pqc-v32 \
+            --expected-cert-sha256 "$ANDROID_CERT_SHA256" \
+            --expected-pqc-cert-sha256 "$ANDROID_PQC_CERT_SHA256"
       - name: Clean up release keystore and lineage material
         if: always()
-        run: rm -f app/android/key.properties "${RUNNER_TEMP}/grater-release-pqc.jks" "${RUNNER_TEMP}/grater-classical-lineage" "${RUNNER_TEMP}/grater-pqc-lineage"
+        run: rm -f "${RUNNER_TEMP}/grater-release-pqc.jks" "${RUNNER_TEMP}/grater-classical-lineage" "${RUNNER_TEMP}/grater-pqc-lineage"
       - uses: actions/upload-artifact@v7
         with:
           name: android
@@ -309,7 +338,7 @@ jobs:
     needs: [appimage, windows, android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true

@@ -9,7 +9,7 @@ pre-commit:
       run: cargo clippy --workspace --all-targets -- -D warnings
     taplo:
       glob: "*.toml"
-      run: taplo fmt --check Cargo.toml crates/*/Cargo.toml
+      run: taplo fmt --check Cargo.toml deny.toml .cargo/config.toml crates/*/Cargo.toml
     ruff:
       glob: "*.py"
       run: ruff check {staged_files} && ruff format --check {staged_files}
@@ -21,7 +21,7 @@ pre-commit:
       run: markdownlint-cli2 {staged_files}
     shellcheck:
       glob: "*.sh"
-      run: 'if command -v shellcheck >/dev/null 2>&1; then shellcheck tools/_env.sh scripts/*.sh tools/*.sh; else echo "shellcheck: skipped"; fi'
+      run: shellcheck scripts/*.sh tools/*.sh
     dart:
       glob: "*.dart"
-      run: 'if command -v dart >/dev/null 2>&1; then (cd app && dart format --output=none --set-exit-if-changed lib test); else echo "dart: skipped"; fi'
+      run: 'if [ -x .fvm/flutter_sdk/bin/dart ]; then (cd app && ../.fvm/flutter_sdk/bin/dart format --output=none --set-exit-if-changed lib test && ../.fvm/flutter_sdk/bin/flutter analyze); elif [ -f .fvmrc ] && [ -e .fvm/flutter_sdk ]; then ./tools/with-flutter.sh "cd app && dart format --output=none --set-exit-if-changed lib test && flutter analyze"; else echo "dart: skipped (bootstrap with ./tools/with-flutter.sh bootstrap)"; fi'

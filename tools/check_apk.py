@@ -37,6 +37,12 @@ EXPECTED_DEX_STRINGS = (
     b"BAD_ARGS",
 )
 ALLOWED_NEEDED_LIBS = {"liblog.so", "libdl.so", "libm.so", "libc.so"}
+REQUIRED_MANIFEST_KEYS = (
+    "db_bytes",
+    "db_sha256",
+    "assets_bin_bytes",
+    "assets_bin_sha256",
+)
 
 
 def _android_sdk_root() -> Path:
@@ -110,12 +116,17 @@ def _find_latest_build_tool(name: str) -> Path | None:
     return candidates[-1] if candidates else None
 
 
+def _ndk_llvm_tool_name(stem: str) -> str:
+    return f"{stem}.exe" if os.name == "nt" else stem
+
+
 def _find_readelf(sdk_root: Path) -> Path | None:
     system_readelf = shutil.which("readelf")
     if system_readelf:
         return Path(system_readelf)
+    exe_name = _ndk_llvm_tool_name("llvm-readelf")
     ndk_readelfs = sorted(
-        sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf*"),
+        sdk_root.glob(f"ndk/*/toolchains/llvm/prebuilt/*/bin/{exe_name}"),
         key=lambda p: _ndk_version_key(p, sdk_root),
     )
     if ndk_readelfs:
@@ -124,8 +135,54 @@ def _find_readelf(sdk_root: Path) -> Path | None:
     return devenv_readelf if devenv_readelf.is_file() else None
 
 
+def _find_llvm_objdump(sdk_root: Path) -> Path | None:
+    exe_name = _ndk_llvm_tool_name("llvm-objdump")
+    objdumps = sorted(
+        sdk_root.glob(f"ndk/*/toolchains/llvm/prebuilt/*/bin/{exe_name}"),
+        key=lambda p: _ndk_version_key(p, sdk_root),
+    )
+    return objdumps[-1] if objdumps else None
+
+
 def _normalize_hex_digest(raw: str) -> str:
     return re.sub(r"[^0-9a-fA-F]", "", raw).lower()
+
+
+def _parse_apksigner_signers(apksigner_stdout: str) -> dict[str, str]:
+    """Parse signer SHA-256 digests from single- or multi-line apksigner blocks."""
+    digests: dict[str, str] = {}
+    current: str | None = None
+    digest_re = re.compile(r"certificate SHA-256 digest:\s*([0-9a-fA-F:]+)")
+    header_patterns = (
+        ("pqc", re.compile(r"^V3\.2 Hybrid PQC Signer:")),
+        ("classical", re.compile(r"^V3\.2 Hybrid Classical Signer:")),
+        ("standalone", re.compile(r"^(?:V3\.0 Signer:|Signer #1\b)")),
+    )
+    for raw_line in apksigner_stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        matched_header = False
+        for key, pattern in header_patterns:
+            if pattern.search(line):
+                current = key
+                matched_header = True
+                break
+        if matched_header:
+            m = digest_re.search(line)
+            if m and current is not None:
+                digests.setdefault(current, _normalize_hex_digest(m.group(1)))
+                current = None
+            continue
+        if re.match(r"^(?:V\d+(?:\.\d+)?\s+|Signer\s+#\d+)", line):
+            current = None
+            continue
+        if current is not None:
+            m = digest_re.search(line)
+            if m:
+                digests.setdefault(current, _normalize_hex_digest(m.group(1)))
+                current = None
+    return digests
 
 
 def _check_signer_cert(
@@ -142,28 +199,10 @@ def _check_signer_cert(
             apksigner_stdout,
         )
     )
-    standalone_m = re.search(
-        r"(?:V3\.0 Signer:|Signer #1)\s*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
-        apksigner_stdout,
-    )
-    hybrid_classical_m = re.search(
-        r"V3\.2 Hybrid Classical Signer:[^\n]*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
-        apksigner_stdout,
-    )
-    pqc_m = re.search(
-        r"V3\.2 Hybrid PQC Signer:[^\n]*certificate SHA-256 digest:\s*([0-9a-fA-F:]+)",
-        apksigner_stdout,
-    )
-
-    standalone_actual = (
-        _normalize_hex_digest(standalone_m.group(1)) if standalone_m else None
-    )
-    hybrid_classical_actual = (
-        _normalize_hex_digest(hybrid_classical_m.group(1))
-        if hybrid_classical_m
-        else None
-    )
-    pqc_actual = _normalize_hex_digest(pqc_m.group(1)) if pqc_m else None
+    signers = _parse_apksigner_signers(apksigner_stdout)
+    standalone_actual = signers.get("standalone")
+    hybrid_classical_actual = signers.get("classical")
+    pqc_actual = signers.get("pqc")
 
     if standalone_actual:
         print(f"APK signer SHA-256: {standalone_actual}")
@@ -211,10 +250,15 @@ def _check_sdk_tools(
     expected_cert_sha256: str | None = None,
     require_pqc_v32: bool = False,
     expected_pqc_cert_sha256: str | None = None,
+    strict: bool = False,
 ) -> None:
     aapt2 = _find_latest_build_tool("aapt2")
     if aapt2 is None:
-        print("WARN: aapt2 not found; skipping manifest/badging checks")
+        msg = "aapt2 not found"
+        if strict:
+            errors.append(f"Missing required tool: {msg}")
+        else:
+            print(f"WARN: {msg}; skipping manifest/badging checks")
     else:
         badging = _check_output(
             [str(aapt2), "dump", "badging", str(apk)], "aapt2 dump badging", errors
@@ -257,7 +301,11 @@ def _check_sdk_tools(
 
     zipalign = _find_latest_build_tool("zipalign")
     if zipalign is None:
-        print("WARN: zipalign not found; skipping 16KB page-alignment verification")
+        msg = "zipalign not found"
+        if strict:
+            errors.append(f"Missing required tool: {msg}")
+        else:
+            print(f"WARN: {msg}; skipping 16KB page-alignment verification")
     else:
         proc = subprocess.run(
             [str(zipalign), "-c", "-P", "16", "4", str(apk)],
@@ -272,14 +320,22 @@ def _check_sdk_tools(
             errors.append(f"zipalign -c -P 16 4 verification failed: {detail[0]}")
 
     apksigner = _find_latest_build_tool("apksigner")
+    signer_required = bool(
+        strict or require_pqc_v32 or expected_cert_sha256 or expected_pqc_cert_sha256
+    )
     if apksigner is None or shutil.which("java") is None:
-        print("WARN: apksigner or java not found; skipping APK signature verification")
+        msg = "apksigner or java not found"
+        if signer_required:
+            errors.append(
+                f"Missing required tool for requested signature verification: {msg}"
+            )
+        else:
+            print(f"WARN: {msg}; skipping APK signature verification")
     else:
-        cmd = (
-            [str(apksigner), "verify", "-v", "--print-certs", str(apk)]
-            if apksigner.suffix.lower() == ".bat"
-            else ["bash", str(apksigner), "verify", "-v", "--print-certs", str(apk)]
-        )
+        if apksigner.suffix.lower() == ".bat" or os.path.exists("/bin/bash"):
+            cmd = [str(apksigner), "verify", "-v", "--print-certs", str(apk)]
+        else:
+            cmd = ["bash", str(apksigner), "verify", "-v", "--print-certs", str(apk)]
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [
@@ -302,13 +358,18 @@ def _check_elf_needed_and_frb_hash(
     errors: list[str],
     *,
     abi: str = "arm64-v8a",
+    strict: bool = False,
 ) -> None:
     if so_path is None or not so_path.is_file():
         return
     sdk_root = _android_sdk_root()
     readelf = _find_readelf(sdk_root)
     if readelf is None:
-        print("WARN: readelf not found; skipping DT_NEEDED library check")
+        msg = "readelf not found"
+        if strict:
+            errors.append(f"Missing required tool: {msg}")
+        else:
+            print(f"WARN: {msg}; skipping DT_NEEDED library check")
     else:
         dyn = _check_output([str(readelf), "-d", str(so_path)], "readelf -d", errors)
         if dyn is not None:
@@ -331,16 +392,17 @@ def _check_elf_needed_and_frb_hash(
         return
     expected_u32 = int(hash_m.group(1)) & 0xFFFFFFFF
 
-    objdumps = sorted(
-        sdk_root.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-objdump*"),
-        key=lambda p: _ndk_version_key(p, sdk_root),
-    )
-    if not objdumps:
-        print("WARN: llvm-objdump not found; skipping FRB content hash verification")
+    objdump = _find_llvm_objdump(sdk_root)
+    if objdump is None:
+        msg = "llvm-objdump not found"
+        if strict:
+            errors.append(f"Missing required tool: {msg}")
+        else:
+            print(f"WARN: {msg}; skipping FRB content hash verification")
     else:
         dis = _check_output(
             [
-                str(objdumps[-1]),
+                str(objdump),
                 "-d",
                 "--disassemble-symbols=frb_get_rust_content_hash",
                 str(so_path),
@@ -385,11 +447,16 @@ def verify_apk(
     expected_pqc_cert_sha256: str | None = None,
     frb_dart: Path | None = None,
     skip_sdk_tools: bool = False,
+    strict: bool = False,
 ) -> list[str]:
     allowed = allowed_abis or {"arm64-v8a"}
     errors: list[str] = []
     if not apk.is_file():
         return [f"APK not found: {apk}"]
+    if expected_db is not None and not expected_db.is_file():
+        errors.append(f"Expected content.db not found: {expected_db}")
+    if expected_assets_bin is not None and not expected_assets_bin.is_file():
+        errors.append(f"Expected assets.bin not found: {expected_assets_bin}")
 
     apk_gate_ffi_by_abi: dict[str, bytes] = {}
     with zipfile.ZipFile(apk) as z:
@@ -430,7 +497,7 @@ def verify_apk(
         manifest_name = "assets/flutter_assets/assets/pack_manifest.json"
         db_name = "assets/flutter_assets/assets/content.db"
         assets_bin_name = "assets/flutter_assets/assets/assets.bin"
-        manifest: dict[str, object] = {}
+        manifest: dict[str, object] | None = None
         if manifest_name not in names:
             errors.append(f"Missing asset: {manifest_name}")
         else:
@@ -443,13 +510,20 @@ def verify_apk(
                     errors.append(f"Corrupt {manifest_name}: expected JSON object")
                 else:
                     manifest = parsed
+                    missing_keys = [
+                        k for k in REQUIRED_MANIFEST_KEYS if k not in parsed
+                    ]
+                    if missing_keys:
+                        errors.append(
+                            f"Corrupt {manifest_name}: missing keys {missing_keys}"
+                        )
 
         if db_name not in names:
             errors.append(f"Missing asset: {db_name}")
         else:
             with z.open(db_name) as f:
                 db_len, db_sha = sha256_stream(f)
-            if manifest:
+            if manifest is not None:
                 if manifest.get("db_bytes") != db_len:
                     errors.append(
                         f"content.db size mismatch: apk={db_len}, manifest={manifest.get('db_bytes')}"
@@ -458,7 +532,7 @@ def verify_apk(
                     errors.append(
                         f"content.db SHA-256 mismatch: apk={db_sha}, manifest={manifest.get('db_sha256')}"
                     )
-            if expected_db is not None:
+            if expected_db is not None and expected_db.is_file():
                 exp_len, exp_sha = sha256_file_with_size(expected_db)
                 if db_len != exp_len or db_sha != exp_sha:
                     errors.append(
@@ -475,7 +549,7 @@ def verify_apk(
                 )
             with z.open(assets_bin_name) as f:
                 a_len, a_sha = sha256_stream(f)
-            if manifest:
+            if manifest is not None:
                 if manifest.get("assets_bin_bytes") != a_len:
                     errors.append(
                         f"assets.bin size mismatch: apk={a_len}, manifest={manifest.get('assets_bin_bytes')}"
@@ -484,7 +558,7 @@ def verify_apk(
                     errors.append(
                         f"assets.bin SHA-256 mismatch: apk={a_sha}, manifest={manifest.get('assets_bin_sha256')}"
                     )
-            if expected_assets_bin is not None:
+            if expected_assets_bin is not None and expected_assets_bin.is_file():
                 exp_len, exp_sha = sha256_file_with_size(expected_assets_bin)
                 if a_len != exp_len or a_sha != exp_sha:
                     errors.append(
@@ -511,13 +585,16 @@ def verify_apk(
             expected_cert_sha256=expected_cert_sha256,
             require_pqc_v32=require_pqc_v32,
             expected_pqc_cert_sha256=expected_pqc_cert_sha256,
+            strict=strict,
         )
     # Inspect only libgate_ffi.so entries extracted from the APK (never fall back to disk).
     for abi, so_bytes in sorted(apk_gate_ffi_by_abi.items()):
         with tempfile.TemporaryDirectory() as tmp:
             extracted_so = Path(tmp) / "libgate_ffi.so"
             extracted_so.write_bytes(so_bytes)
-            _check_elf_needed_and_frb_hash(extracted_so, frb_dart, errors, abi=abi)
+            _check_elf_needed_and_frb_hash(
+                extracted_so, frb_dart, errors, abi=abi, strict=strict
+            )
     return errors
 
 
@@ -528,8 +605,8 @@ def main() -> int:
         type=Path,
         default=ROOT / "app/build/app/outputs/flutter-apk/app-release.apk",
     )
-    ap.add_argument("--expected-db", type=Path, default=ROOT / "out/content.db")
-    ap.add_argument("--expected-assets-bin", type=Path, default=ROOT / "out/assets.bin")
+    ap.add_argument("--expected-db", type=Path, default=None)
+    ap.add_argument("--expected-assets-bin", type=Path, default=None)
     ap.add_argument("--expected-cert-sha256", type=str, default=None)
     ap.add_argument("--require-pqc-v32", action="store_true")
     ap.add_argument("--expected-pqc-cert-sha256", type=str, default=None)
@@ -540,21 +617,38 @@ def main() -> int:
     )
     ap.add_argument("--abi", action="append", default=None)
     ap.add_argument("--skip-sdk-tools", action="store_true")
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail instead of warning when SDK/ELF inspection tools are unavailable",
+    )
     args = ap.parse_args()
+
+    default_db = ROOT / "out/content.db"
+    default_assets = ROOT / "out/assets.bin"
+    expected_db = (
+        args.expected_db
+        if args.expected_db is not None
+        else (default_db if default_db.is_file() else None)
+    )
+    expected_assets = (
+        args.expected_assets_bin
+        if args.expected_assets_bin is not None
+        else (default_assets if default_assets.is_file() else None)
+    )
 
     allowed = set(args.abi) if args.abi else {"arm64-v8a"}
     errors = verify_apk(
         args.apk,
         allowed_abis=allowed,
-        expected_db=args.expected_db if args.expected_db.is_file() else None,
-        expected_assets_bin=(
-            args.expected_assets_bin if args.expected_assets_bin.is_file() else None
-        ),
+        expected_db=expected_db,
+        expected_assets_bin=expected_assets,
         expected_cert_sha256=args.expected_cert_sha256,
         require_pqc_v32=args.require_pqc_v32,
         expected_pqc_cert_sha256=args.expected_pqc_cert_sha256,
         frb_dart=args.frb_dart,
         skip_sdk_tools=args.skip_sdk_tools,
+        strict=args.strict,
     )
     if errors:
         for err in errors:

@@ -57,14 +57,31 @@ def _hash_span(af, offset: int, length: int) -> str:
     return h.hexdigest()
 
 
-def _expected_topic_count(repo: Path, counts: dict[str, object]) -> int | None:
+def _expected_topic_and_prereq_counts(
+    repo: Path, counts: dict[str, object]
+) -> tuple[int | None, int | None]:
     syllabus_yaml = repo / "syllabus.yaml"
     if syllabus_yaml.is_file():
         text = syllabus_yaml.read_text(encoding="utf-8")
         # Support both flow-style `- { id: ... }` and block-style `- id: ...` YAML entries.
-        return len(re.findall(r"^\s*-\s*(?:\{\s*)?id\s*:", text, re.MULTILINE))
+        topic_count = len(re.findall(r"^\s*-\s*(?:\{\s*)?id\s*:", text, re.MULTILINE))
+        prereq_count = 0
+        for m in re.finditer(r"prereqs:\s*\[([^\]]*)\]", text):
+            prereq_count += len([p.strip() for p in m.group(1).split(",") if p.strip()])
+        return topic_count, prereq_count
     raw = counts.get("topics")
-    return raw if isinstance(raw, int) else None
+    return (raw if isinstance(raw, int) else None), None
+
+
+def _walk_ast_blocks(blocks: list[object]):
+    for blk in blocks:
+        if not isinstance(blk, dict):
+            continue
+        yield blk
+        if blk.get("t") == "callout":
+            inner = blk.get("blocks")
+            if isinstance(inner, list):
+                yield from _walk_ast_blocks(inner)
 
 
 def _balanced_tex_braces(tex: str) -> bool:
@@ -174,14 +191,15 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
 
     keep_color_path = repo / "keep_color_questions.txt"
     keep_color_asset_ids: set[str] = set()
-    if (
-        isinstance(asset_profile, str)
-        and asset_profile.startswith("hybrid_")
-        and keep_color_path.is_file()
-    ):
-        keep_color_asset_ids = _load_keep_color_asset_ids(
-            keep_color_path, manifest_by_id, errors
-        )
+    if isinstance(asset_profile, str) and asset_profile.startswith("hybrid_"):
+        if not keep_color_path.is_file():
+            errors.append(
+                f"keep_color_questions.txt missing for hybrid asset_profile {asset_profile!r}"
+            )
+        else:
+            keep_color_asset_ids = _load_keep_color_asset_ids(
+                keep_color_path, manifest_by_id, errors
+            )
 
     stray_tmps = sorted(p.name for p in db_path.parent.glob("*.tmp"))
     if stray_tmps:
@@ -230,7 +248,9 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         }
         got = {k: conn.execute(sql).fetchone()[0] for k, sql in queries.items()}
 
-        expected_topics = _expected_topic_count(repo, counts)
+        expected_topics, expected_prereqs = _expected_topic_and_prereq_counts(
+            repo, counts
+        )
         if expected_topics is None:
             errors.append(
                 "cannot determine expected topic count: missing syllabus.yaml and manifest counts.topics"
@@ -253,8 +273,10 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
         for k, expected in want.items():
             if got[k] != expected:
                 errors.append(f"{k}: got {got[k]}, expected {expected}")
-        if min_fts_domains >= 11 and got["topic_prereqs"] < 50:
-            errors.append(f"topic_prereqs={got['topic_prereqs']} too few")
+        if expected_prereqs is not None and got["topic_prereqs"] < expected_prereqs:
+            errors.append(
+                f"topic_prereqs={got['topic_prereqs']} < syllabus.yaml declared {expected_prereqs}"
+            )
 
         tiers_db = dict(
             conn.execute(
@@ -359,15 +381,13 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             if not isinstance(c_blocks, list) or not c_blocks:
                 errors.append(f"concept_card {cid}: empty or non-list ast_json")
                 continue
-            for blk in c_blocks:
-                if blk.get("t") == "callout":
-                    for inner in blk.get("blocks", []):
-                        if inner.get("t") == "display_math":
-                            tex = inner.get("tex", "")
-                            if not _balanced_tex_braces(tex):
-                                errors.append(
-                                    f"concept_card {cid}: unbalanced TeX braces in {tex!r}"
-                                )
+            for blk in _walk_ast_blocks(c_blocks):
+                if blk.get("t") == "display_math":
+                    tex = blk.get("tex", "")
+                    if not _balanced_tex_braces(tex):
+                        errors.append(
+                            f"concept_card {cid}: unbalanced TeX braces in {tex!r}"
+                        )
         if expected_cards is not None and db_card_ids != expected_cards:
             errors.append(
                 f"concept_cards IDs diverge from cards/*.yaml: db={len(db_card_ids)} yaml={len(expected_cards)}"
@@ -441,7 +461,7 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                 continue
 
             row_crops: list[str] = []
-            for block in p_blocks:
+            for block in _walk_ast_blocks(p_blocks):
                 if block.get("t") == "asset_image":
                     aid = block.get("asset_id")
                     row_crops.append(aid)
@@ -451,7 +471,7 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
             if mq is not None and row_crops != mq["crops"]:
                 errors.append(f"{qid}: crop order mismatch vs manifest.json")
 
-            for block in s_blocks:
+            for block in _walk_ast_blocks(s_blocks):
                 if block.get("t") == "bullet_list":
                     empty_list_items += sum(
                         1 for item in block.get("items", []) if not item
@@ -514,9 +534,11 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
                         )
                         continue
                     body_val = fts_q_body.get(oqid, "")
-                    if otext and otext not in body_val:
+                    if otext and not (
+                        body_val == otext or body_val.endswith(f"\n{otext}")
+                    ):
                         errors.append(
-                            f"ocr_fts_tokens.json: missing OCR FTS tokens for {oqid}"
+                            f"ocr_fts_tokens.json: missing OCR FTS suffix for {oqid}"
                         )
     finally:
         conn.close()
@@ -561,6 +583,8 @@ def check(db_path: Path, repo: Path, *, min_fts_domains: int = 11) -> int:
     if errors:
         for e in errors[:30]:
             fail(e)
+        if len(errors) > 30:
+            fail(f"... and {len(errors) - 30} more errors")
         return 1
     print(
         f"OK: content.db ({db_bytes / 1e6:.2f} MB) + assets.bin "
